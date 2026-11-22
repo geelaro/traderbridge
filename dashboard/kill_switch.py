@@ -159,8 +159,8 @@ def _render_recent_history(cache):
                 "时间": r["ts"].replace("T", " "),
                 "事件": "触发" if r["alert_type"] == "kill_switch" else "重置",
                 "原因": payload.get("reason", ""),
-                "下单数": len(payload.get("orders", [])) if r["alert_type"] == "kill_switch" else "—",
-                "错误数": len(payload.get("errors", [])) if r["alert_type"] == "kill_switch" else "—",
+                "下单数": str(len(payload.get("orders", []))) if r["alert_type"] == "kill_switch" else "—",
+                "错误数": str(len(payload.get("errors", []))) if r["alert_type"] == "kill_switch" else "—",
                 "Dry Run": "是" if payload.get("dry_run") else "否",
             })
     except Exception as exc:

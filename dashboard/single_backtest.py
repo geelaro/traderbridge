@@ -212,8 +212,8 @@ def _render_risk_adjusted_section(result):
                     "谷底日": ep["trough_date"].strftime("%Y-%m-%d") if hasattr(ep["trough_date"], "strftime") else str(ep["trough_date"])[:10],
                     "恢复日": rec_str,
                     "深度": f"{ep['depth_pct']:.2f}%",
-                    "至谷底天数": int(ep["duration_to_trough_days"]) if not pd.isna(ep["duration_to_trough_days"]) else "-",
-                    "回本天数": int(ep["duration_to_recovery_days"]) if not pd.isna(ep["duration_to_recovery_days"]) else "-",
+                    "至谷底天数": str(int(ep["duration_to_trough_days"])) if not pd.isna(ep["duration_to_trough_days"]) else "-",
+                    "回本天数": str(int(ep["duration_to_recovery_days"])) if not pd.isna(ep["duration_to_recovery_days"]) else "-",
                 })
             st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 

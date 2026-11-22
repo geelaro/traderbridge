@@ -577,7 +577,7 @@ def render_position_watch(config, target_date, provider):
         "浮盈%": f"{r['pnl_pct']:+.2f}%" if r["pnl_pct"] is not None else "—",
         "参考止损": f"${r['stop_price']:.2f}" if r["stop_price"] is not None else "—",
         "距止损%": f"{r['distance_pct']:.2f}%" if r["distance_pct"] is not None else "—",
-        "持仓天": r["days_held"] if r["days_held"] is not None else "—",
+        "持仓天": str(r["days_held"]) if r["days_held"] is not None else "—",
     } for r in rows])
     st.dataframe(
         df_display.style.map(sentiment_cell_style, subset=["个股情绪"]),
