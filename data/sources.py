@@ -339,6 +339,8 @@ class AKShareSource(DataSource):
                 if df is not None and not df.empty:
                     return self._transform_akshare(df, market, start, end)
 
+        except requests.RequestException as exc:
+            logger.warning("akshare fetch failed for %s: %s", symbol, exc)
         except Exception:
             logger.exception("akshare fetch failed for %s", symbol)
 

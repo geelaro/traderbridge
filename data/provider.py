@@ -108,7 +108,9 @@ class DataProvider:
         # a symbol whose sources recover is retried instead of being silently
         # short-circuited to cache for the rest of the session.
         self._fetch_failures: Dict[str, float] = {}
-        self._tail_attempted: set = set()  # (symbol, end) pairs already attempted
+        # (symbol, end) -> last incremental-fetch attempt; expire just like
+        # full-fetch failures so a transient outage cannot stale a long-lived UI.
+        self._tail_attempted: Dict[Tuple[str, str], float] = {}
         # Deduplicate cross-source drift warnings — only warn once per
         # (symbol, source) pair per session.
         self._cross_source_warned: set = set()
@@ -157,11 +159,15 @@ class DataProvider:
             if self._is_complete(df, start, end, market):
                 return df
             # Tail-incomplete but no internal gaps → incremental fetch only
-            if not df.empty and not self._has_internal_gaps(df):
+            if not df.empty and not self._has_internal_gaps(df, market):
                 tail_start = (df.index[-1] + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
                 dedup_key = (sym, end)
-                if tail_start <= end and dedup_key not in self._tail_attempted:
-                    self._tail_attempted.add(dedup_key)
+                last_attempt = self._tail_attempted.get(dedup_key)
+                if tail_start <= end and (
+                    last_attempt is None
+                    or time.monotonic() - last_attempt >= _SYMBOL_RETRY_WINDOW_SECONDS
+                ):
+                    self._tail_attempted[dedup_key] = time.monotonic()
                     fetched, src = self._fetch_from_sources(sym, tail_start, end)
                     if fetched is not None and not fetched.empty:
                         self._check_cross_source_drift(sym, fetched, src)
@@ -263,7 +269,19 @@ class DataProvider:
         """Determine date ranges that need fetching."""
         if force:
             return [(start, end)]
-        return self.cache.missing_ranges(symbol, start, end)
+        gaps = self.cache.missing_ranges(symbol, start, end)
+        cal = _get_calendar(classify_symbol(symbol))
+        if cal is None:
+            return gaps
+        trading_gaps = []
+        for gap_start, gap_end in gaps:
+            try:
+                if len(cal.sessions_in_range(gap_start, gap_end)):
+                    trading_gaps.append((gap_start, gap_end))
+            except Exception:
+                # Out-of-range calendars must not hide a real data gap.
+                trading_gaps.append((gap_start, gap_end))
+        return trading_gaps
 
     def _fetch_from_sources(
         self, symbol: str, start: str, end: str, bypass_cooldown: bool = False,
@@ -407,13 +425,26 @@ class DataProvider:
             self._cross_source_warned.add(key)
 
     @staticmethod
-    def _has_internal_gaps(df: pd.DataFrame) -> bool:
-        """Check for gaps > 7 days between consecutive cached bars."""
+    def _has_internal_gaps(df: pd.DataFrame, market: str = "us") -> bool:
+        """Check for long gaps that contain an actual trading session."""
         if df is None or df.empty or len(df) < 2:
             return False
         dates = pd.DatetimeIndex(df.index).sort_values().normalize()
-        max_gap = dates.to_series().diff().dt.days.max()
-        return pd.notna(max_gap) and max_gap > 7
+        cal = _get_calendar(market)
+        for previous, current in zip(dates[:-1], dates[1:]):
+            if (current - previous).days <= 7:
+                continue
+            if cal is None:
+                return True
+            try:
+                if len(cal.sessions_in_range(
+                    previous + pd.Timedelta(days=1),
+                    current - pd.Timedelta(days=1),
+                )):
+                    return True
+            except Exception:
+                return True
+        return False
 
     @staticmethod
     def _is_complete(df: pd.DataFrame, start: str, end: str, market: str = "us") -> bool:
@@ -455,10 +486,4 @@ class DataProvider:
             if gap > allowed:
                 return False
 
-        # Internal data quality check — suspicious gaps > 7 days
-        dates = pd.DatetimeIndex(df.index).sort_values().normalize()
-        if len(dates) > 1:
-            max_gap_days = dates.to_series().diff().dt.days.max()
-            if pd.notna(max_gap_days) and max_gap_days > 7:
-                return False
-        return True
+        return not DataProvider._has_internal_gaps(df, market)

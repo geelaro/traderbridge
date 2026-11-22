@@ -1,10 +1,12 @@
 """Tests for data/provider.py and data/sources.py — routing, validation, classify."""
 
 import json
+import logging
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
+import requests
 
 from data.protocol import (
     DataSource,
@@ -234,6 +236,14 @@ class TestIsComplete:
         df = self._df(["2026-05-28", "2026-05-29"])
         assert DataProvider._is_complete(df, "2020-01-01", "2026-06-01", "cn") is False
 
+    def test_calendar_cn_spring_festival_is_not_an_internal_gap(self):
+        df = self._df(["2024-02-08", "2024-02-19"])
+        assert DataProvider._is_complete(df, "2024-02-08", "2024-02-19", "cn") is True
+
+    def test_calendar_cn_trading_days_before_holiday_are_missing(self):
+        df = self._df(["2024-02-06", "2024-02-19"])
+        assert DataProvider._is_complete(df, "2024-02-06", "2024-02-19", "cn") is False
+
     # -- fallback weekday heuristic -----------------------------------------
 
     def test_fallback_monday_allows_3_days(self, monkeypatch):
@@ -275,6 +285,34 @@ class TestIsComplete:
 # ===================================================================
 # DataProvider with mock source
 # ===================================================================
+
+
+class TestCalendarAwareGaps:
+    def _seed(self, cache, dates):
+        df = pd.DataFrame({
+            "Open": 100, "High": 101, "Low": 99, "Close": 100, "Volume": 1000,
+        }, index=pd.DatetimeIndex(dates, name="date"))
+        cache.save("SH510300", df, source="sina")
+
+    def test_holiday_gap_does_not_fetch(self, temp_cache):
+        self._seed(temp_cache, ["2024-02-08", "2024-02-19"])
+        source = _MockSource(name="sina")
+        source.fetch = MagicMock()
+        provider = DataProvider(cache=temp_cache, sources=[source])
+
+        result = provider.get_daily("510300", start="2024-02-08", end="2024-02-19")
+
+        assert len(result) == 2
+        assert provider._find_gaps("SH510300", "2024-02-08", "2024-02-19", False) == []
+        source.fetch.assert_not_called()
+
+    def test_missing_trading_sessions_remain_fetchable(self, temp_cache):
+        self._seed(temp_cache, ["2024-02-06", "2024-02-19"])
+        provider = DataProvider(cache=temp_cache)
+
+        assert provider._find_gaps("SH510300", "2024-02-06", "2024-02-19", False) == [
+            ("2024-02-07", "2024-02-18"),
+        ]
 
 
 class _MockSource(DataSource):
@@ -493,6 +531,18 @@ class TestSinaSourceFetch:
 
 
 class TestAKShareSourceFetch:
+    def test_proxy_failure_is_a_warning_without_traceback(self, caplog):
+        with patch("akshare.fund_etf_hist_em", side_effect=requests.exceptions.ProxyError("proxy closed")):
+            with caplog.at_level(logging.WARNING, logger="data.sources"):
+                df = AKShareSource().fetch("SH510300", "2024-02-09", "2024-02-18")
+
+        assert df.empty
+        records = [record for record in caplog.records if record.name == "data.sources"]
+        assert len(records) == 1
+        assert records[0].levelno == logging.WARNING
+        assert records[0].exc_info is None
+        assert "proxy closed" in records[0].getMessage()
+
     def test_fetch_returns_dataframe(self):
         from data.sources import AKShareSource
 

@@ -254,6 +254,33 @@ class TestSymbolRetryWindow:
         assert calls != []  # explicit force_refresh must always re-attempt
 
 
+class TestTailRetryWindow:
+    def test_failed_incremental_fetch_retries_after_window(self, temp_cache, monkeypatch):
+        def bar(day, close):
+            return pd.DataFrame({
+                "Open": [close], "High": [close], "Low": [close],
+                "Close": [close], "Volume": [1000],
+            }, index=pd.DatetimeIndex([day], name="date"))
+
+        temp_cache.save("AAPL", bar("2026-05-28", 100), source="test")
+        provider = DataProvider(cache=temp_cache)
+        fetch = MagicMock(side_effect=[
+            (pd.DataFrame(), None),
+            (bar("2026-05-29", 101), "test"),
+        ])
+        monkeypatch.setattr(provider, "_fetch_from_sources", fetch)
+
+        kwargs = {"start": "2026-05-28", "end": "2026-05-29"}
+        provider.get_daily("AAPL", **kwargs)
+        provider.get_daily("AAPL", **kwargs)
+        assert fetch.call_count == 1
+
+        monkeypatch.setattr(provider_module, "_SYMBOL_RETRY_WINDOW_SECONDS", -1)
+        result = provider.get_daily("AAPL", **kwargs)
+        assert fetch.call_count == 2
+        assert result.index[-1] == pd.Timestamp("2026-05-29")
+
+
 class TestProviderHealthTrackingBestEffort:
     def test_cache_write_failure_does_not_break_fetch(self, temp_cache, monkeypatch):
         """The critical safety property from the plan: a bug in health
