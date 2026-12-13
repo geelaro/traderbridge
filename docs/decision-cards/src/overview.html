@@ -1,0 +1,19 @@
+<article class="view overview" id="panel-all"><main><section class="sheet">
+<header class="mast"><div><div class="kicker">TRADERBRIDGE　/　策略模拟持仓</div><h1>持仓个股决策卡</h1><p>建卡日期 2026-12-13　·　周线 MACD / KDJ　·　财务数据截至 2026 年第三季度</p></div>
+<div class="price"><div class="kicker">美股收盘快照</div><b>12.11</b><p>2026 年　/　美元</p></div></header>
+<div class="lens"><div><span>模拟持有个股</span><b>{count} 只</b></div><div><span>低于参考线</span><b>{below}</b></div><div><span>高于参考线不足 5%</span><b>{near}</b></div></div>
+<div class="section-title"><h2>模拟持仓一览</h2><span class="aside">2026-12-11　·　按距参考线从低到高排列<span class="screen-only">　·　点击代码查看</span></span></div>
+<table class="list"><thead><tr><th>个股</th><th>入场日期</th><th>入场价</th><th>收盘价</th><th>模拟浮盈亏</th><th>参考线</th><th>距参考线</th></tr></thead><tbody>{rows}</tbody></table>
+<p class="notes">距参考线 ＝（收盘价 − 参考止损线）÷ 收盘价。负值表示收盘价已低于参考线。模拟浮盈亏仅按价格计算，不含股息和费用。</p>
+<div class="summary"><b>本周先看 GOOGL 和 BRK.B</b>GOOGL 收盘价比参考线低 42.02 美元，近两季自由现金流均为负。BRK.B 距线 4.01%，已进入 5% 预警区间。两者仍为模拟持有，周线策略按 MACD 死叉退出，参考线只用于预警。</div>
+<div class="section-title"><h2>下次财报重点核对</h2><span class="aside">收盘价隐含的利润年增速</span></div>
+{briefs}
+<p class="notes" style="margin-top:9px">按建卡时的收盘价、持有 5 年、要求年化回报 10%、期末市盈率 25 倍测算。以上为统一情景，忽略股息与股本变动。BRK.B 采用报表利润，若期末市盈率改为 15 倍，所需增速为 10.70%。其余四家扣除了税后非常规损益。</p>
+<div class="section-title"><h2>如何复盘</h2><span class="aside">每周收盘复查风险　·　每季更新经营判断</span></div>
+<div class="manual">
+<p><b>核实范围　</b>按 watchlist.toml 回放 2023-12-11 至 2026-12-11 的行情。18 个标的中有 10 个模拟持仓，剔除 5 只 ETF 后保留以上个股。全部按周线 KDJ 金叉入场，参考线为入场以来最高价减去 3 倍的 14 周平均真实波幅。</p>
+<p><b>检查仓位　</b>策略记录不含账户持股数量与实际权重。各卡按假设下跌 25%、组合目标损失 0.75%、上限损失 1.25% 演示仓位计算。需先核实其他仓位、关联敞口及可承受损失，再使用测算结果。</p>
+<p><b>记录变化　</b>逐项核对公司披露，在复盘表中记录判断、依据及后续结果。初始记录为研究判断，所有价格及财务数据均为建卡快照。<span class="screen-only">修改单卡参数不会改变本页的统一测算。点击“保存整套”可下载含全部编辑的副本。</span></p>
+</div>
+<footer class="foot"><span>TraderBridge　/　策略模拟持仓</span><span>2026 年 12 月　·　总览</span></footer>
+</section></main></article>
