@@ -268,6 +268,9 @@ print_result(r)
 pipenv run streamlit run dashboard.py --server.port 8501 --server.headless true  # http://localhost:8501
 ```
 
+正在分批迁移到本地只读 API；第一批市场状态、信号和假设持仓接口见
+[本地 Dashboard API](docs/local_api.md)。旧界面在迁移完成前继续可用。
+
 - **单标 Tab**：选标的/策略 → 权益曲线 + 买卖点 + 策略对比
 - **组合 Tab**：多标组合回测 → 风险看板 + PnL 归因 + 交易明细筛选导出
 
