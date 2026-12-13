@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from datetime import date
 from math import isfinite
 
 import pandas as pd
 
 from analysis.hypothetical_positions import compute_hypothetical_positions
+from analysis.proximity import proximity_summary_by_symbol
 from analysis.risk_monitor import (
     compute_china_market_state,
     compute_directional_risk,
@@ -207,6 +209,9 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
         results = []
 
     observed = {item["symbol"] for item in results}
+    all_by_symbol = {}
+    for result in results:
+        all_by_symbol.setdefault(result["symbol"], []).append(result)
     context = {}
     counts = {action.value: 0 for action in TradeAction if action != TradeAction.HOLD}
     items = []
@@ -219,6 +224,13 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
         sentiment, directional, _ = context[symbol]
         action = result["action"]
         action_value = action.value if isinstance(action, TradeAction) else str(action)
+        price = _number(result.get("price")) or 0.0
+        atr = _number(result.get("atr")) or 0.0
+        is_entry = action_value in ("open_long", "open_short")
+        stop_factor, target_factor = ((-2.0, 3.0) if action_value == "open_long"
+                                      else (2.0, -3.0))
+        stop = price + stop_factor * atr if is_entry and price > 0 and atr > 0 else None
+        target = price + target_factor * atr if stop is not None else None
         counts[action_value] = counts.get(action_value, 0) + 1
         items.append({
             "symbol": symbol,
@@ -229,14 +241,28 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
             "action_label": action_label(result),
             "action_reason": result.get("action_reason") or "",
             "bar_date": result["bar_date"],
-            "price": _number(result.get("price")) or 0.0,
-            "atr": _number(result.get("atr")) or 0.0,
+            "price": price,
+            "atr": atr,
             "indicators": {
                 key: number for key, value in (result.get("indicators") or {}).items()
                 if (number := _number(value)) is not None
             },
             "sentiment": _sentiment(sentiment) if sentiment else None,
             "directional_risk": _directional_risk(directional),
+            "stop_price": stop,
+            "target_price": target,
+            "stop_pct": (stop / price - 1) * 100 if stop is not None else None,
+            "target_pct": (target / price - 1) * 100 if target is not None else None,
+            "other_strategies": [
+                {
+                    "strategy": other["strategy"],
+                    "primary": other["strategy"] == active_map.get(symbol),
+                    "action_label": action_label(other),
+                    "bar_date": other.get("bar_date"),
+                }
+                for other in all_by_symbol[symbol]
+                if other["strategy"] != result["strategy"]
+            ],
         })
     items.sort(key=lambda item: (item["symbol"], not item["primary"], item["strategy"]))
     return {
@@ -245,6 +271,9 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
         "observed_symbols": len(observed),
         "missing_symbols": sorted(set(active_map) - observed),
         "counts": counts,
+        "scan_count": len(results),
+        "strategy_distribution": dict(Counter(result["strategy"] for result in results)),
+        "proximity": proximity_summary_by_symbol(results),
         "items": items,
         "errors": errors,
     }

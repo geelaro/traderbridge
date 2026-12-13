@@ -1,7 +1,8 @@
-# 本地 Dashboard API（迁移中）
+# 本地 Dashboard API
 
-新版界面先复用项目原有的数据、策略与分析模块。此阶段只提供只读数据接口，
-旧 Streamlit Dashboard 继续保留用于数据对照；尚未迁移回测、风险报告和设置页。
+旧 Dashboard 所需的只读数据与分析已迁入本地 API。新版 UI 将分批接入；
+旧 Streamlit Dashboard 暂时保留用于对照。此阶段不迁移任何交易、配置保存、
+飞书推送或 Kill Switch 触发/重置操作。
 
 ## 启动
 
@@ -15,15 +16,36 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 接口文档：`http://127.0.0.1:8000/docs`。只绑定本机回环地址，不要将
 Uvicorn 改为 `--host 0.0.0.0`；当前没有鉴权。
 
-## 第一批接口
+## 接口
 
 | 路径 | 内容 |
 | --- | --- |
 | `GET /api/v1/health` | 服务状态 |
 | `GET /api/v1/context` | Watchlist 的标的、名称和主策略 |
+| `GET /api/v1/config` | Watchlist、可选策略、策略参数及非敏感配置（只读） |
 | `GET /api/v1/market-state?date=YYYY-MM-DD` | SPY/QQQ/中国大盘压力与情绪、VIX、近 90 根相对走势 |
-| `GET /api/v1/signals?date=YYYY-MM-DD` | 当日研究信号、实际 K 线日期、个股情绪和数据覆盖 |
+| `GET /api/v1/decision-summary?date=YYYY-MM-DD` | 今日风险、信号门禁、暂停状态和与上次持久化快照的风险差异；不保存新快照 |
+| `GET /api/v1/signals?date=YYYY-MM-DD` | 当日研究信号、实际 K 线日期、个股情绪、策略观察、接近触发提示和参考止损/止盈 |
 | `GET /api/v1/position-watch?date=YYYY-MM-DD` | 收盘价假设持仓、止损距离和个股情绪 |
+| `GET /api/v1/backtest/single?symbol=AAPL&strategy=turtle_trading&years=4&date=YYYY-MM-DD` | 单标的回测、买入持有对照、交易与回撤 |
+| `GET /api/v1/research/strategy-comparison?symbol=AAPL&strategy=turtle_trading&strategy=weekly_macd_kdj&years=4` | 多策略 Sharpe、收益、回撤、胜率对照 |
+| `GET /api/v1/backtest/portfolio?strategy=turtle_trading&allocation=dynamic_equal&years=4&date=YYYY-MM-DD` | Watchlist 组合回测、风险、盈亏与回撤归因 |
+| `GET /api/v1/pnl?period=30d&date=YYYY-MM-DD` | 已实现交易盈亏和每股假设持仓浮盈亏 |
+| `GET /api/v1/risk-report` | 当前日期的结构化风险报告（不推送） |
+| `GET /api/v1/research/forward-returns?symbol=AAPL&strategy=turtle_trading&direction=1&horizon=30&horizon=90&years=4&date=YYYY-MM-DD` | 信号前瞻收益分布、各窗口统计和原始样本 |
+| `GET /api/v1/research/brinson?source=hypothetical&period=180d&date=YYYY-MM-DD` | 行业配置、选股和交互效应的 Brinson 分解 |
+| `GET /api/v1/research/factor-attribution?strategy=turtle_trading&allocation=equal&mode=ff3&years=4&rolling_window=252&date=YYYY-MM-DD` | ETF 代理因子回归、年度收益贡献和滚动 alpha |
+| `GET /api/v1/research/historical-analog?symbol=AAPL&years=20&threshold_pct=-3&top_n=10&date=YYYY-MM-DD` | 历史回撤类比与后续表现；目标日不计入历史样本 |
+| `GET /api/v1/research/monte-carlo?symbol=AAPL&strategy=turtle_trading&years=4&simulations=1000&date=YYYY-MM-DD` | 交易顺序重排的蒙特卡洛回撤分布；固定随机种子 |
+| `GET /api/v1/risk/analytics?source=hypothetical&years=5&coverage_confidence=0.95&date=YYYY-MM-DD` | 集中度、相关性、VaR/EVT/GARCH、覆盖率、压力场景与风险贡献 |
+| `GET /api/v1/risk/what-if?source=hypothetical&preset=risk_parity&years=5&date=YYYY-MM-DD` | 当前、等权、风险平价、移除/减半最大风险贡献标的的纯分析比较 |
+| `GET /api/v1/history/signals?days=90&symbol=AAPL&only_active=true` | 已保存信号事件去重、确认天数与指标快照；不重新扫描 |
+| `GET /api/v1/history/decisions?days=90&risk_light=red` | 决策明细、风险灯分布与已实现盈亏匹配 |
+| `GET /api/v1/history/alerts?days=30&alert_type=risk_light` | 告警时间线、类型及每日计数 |
+| `GET /api/v1/operations?date=YYYY-MM-DD&source_health_days=7` | Watchlist 行业、交易记录、运行事件、数据源健康和近 90 天数据质量 |
+| `GET /api/v1/kill-switch/status` | 当前停机状态及触发/重置历史，不连接券商 |
+| `GET /api/v1/decision-cards` | 静态决策卡文件列表及可用性 |
+| `GET /api/v1/decision-cards/{html,pdf,zip}` | 固定白名单内的决策卡文件 |
 
 `date` 可省略，默认为运行机器的当前日期。历史日期只使用当时的日线 VIX，
 不会混入今天的实时 VIX。市场和个股情绪分数为 0–100，响应只返回数字，
@@ -31,9 +53,57 @@ Uvicorn 改为 `--host 0.0.0.0`；当前没有鉴权。
 VIX 另给出日线日期及当前值来源。接口不会把
 “无信号”与“某标的数据缺失”混为一谈。
 
-这些接口不会提交订单、修改 watchlist、推送飞书或写入信号历史。
+这些接口不会提交订单、修改 watchlist、推送飞书、写入信号历史或持久化
+新的组合风险快照。`config` 仅返回 `watchlist.toml` 中的界面配置，
+不读取 `.env` 或代理/券商凭据。`kill-switch/status` 不读取真实券商持仓。
 `position-watch` 仅表示策略回放后的假设持仓，不是券商实盘持仓。
-行情源如需更新，`DataProvider` 仍可能写入原有 OHLCV 缓存。
+行情源如需更新，`DataProvider` 仍可能写入原有 OHLCV 缓存和数据源健康记录。
+
+回测年数范围为 1–10 年；策略名必须存在于 `STRATEGY_MAP`；组合分配模式
+仅支持 `equal` 和 `dynamic_equal`。缺数据、数据不足或非法参数返回 422。
+回测的 `profit_factor` 等无穷值在 JSON 中表示为 `null`。回测只模拟交易，
+不会触发任何券商接口；结果包含行情截止日 `data_as_of`，便于识别陈旧数据。
+
+`pnl` 的已实现部分来自 `trade_pnl`，历史查询不会包含目标日期之后的成交；
+未实现部分来自策略假设持仓，统一按 **1 股**计算，不代表真实账户规模。
+响应中的 `mixed_total` 仅为两部分的机械相加，不能当作真实组合总盈亏。
+风险报告返回结构化章节，不生成飞书消息或交易操作；目前只支持当前日期。
+
+`forward-returns` 的 `direction=1` 为买入信号，`-1` 为卖出/做空信号；
+空头前瞻收益已取反，因此价格下跌对应正收益。可重复传入 `horizon`，
+最多 6 个不同窗口，每个 1–504 个交易日；未传时为 30/90/180。
+样本收益和统计收益均是小数（`0.05` 表示 5%），未到期的样本值为
+`null`，不会用于对应窗口的统计。`data_as_of` 是实际最新 K 线日期。
+
+`brinson` 的 `source` 可为 `hypothetical` 或 `watchlist`；假设持仓为空时
+回退到等权 watchlist，假设空头则排除在这项仅支持多头的归因之外。
+`period` 支持 `30d`、`90d`、`180d`、`1y`、`ytd`。响应包含参与计算的
+标的、行情日期和缺失的 ETF；基准为有数据的 SPDR 行业 ETF 等权组合，
+所有收益与效应也使用小数单位。三效应之和应等于 `active_return`。
+
+`factor-attribution` 用同一组合回测的权益曲线做回归；`mode=full` 为
+MKT/SMB/HML/MOM/QMJ/BAB 六因子，`mode=ff3` 为前三个因子，均使用
+SHV 作为无风险利率代理。`rolling_window` 为 60–750 个交易日（默认 252）。
+缺少任何请求的因子或重叠观测不足时返回 422；只有滚动窗口样本不足时，
+主回归仍返回，`rolling` 为空并附 `rolling_warning`。响应分别列出组合和
+因子数据的截止日。组合收益字段以百分数表示，alpha、年度贡献和回归载荷
+以小数表示（`0.05` 表示 5%）；非有限数值为 `null`。
+
+`risk/analytics` 与 `risk/what-if` 目前只分析多头；假设持仓为空时回退到
+等权 watchlist，空头和缺少行情的标的会在响应中单独列出。风险分析的
+`errors` 列出无法计算的局部模块，其他模块仍会返回。压力场景额外读取
+最长 18 年行情。`history/signals` 的重复周线确认按标的、策略、K 线日期、
+动作分组，`confirmations` 为不同扫描日的数量。历史查询默认只看近 90 天，
+最多 365 天；响应条数有上限。`operations.splits_changed` 只比较已保存哈希，
+不会像旧页面那样自动确认变更。
+
+旧界面与接口对应：今日头部使用 `decision-summary`、`market-state`、
+`signals`、`position-watch`；研究页使用 `backtest/*`、`research/*`、
+`history/signals`、`decision-cards/*`；绩效页使用 `pnl`、
+`history/decisions`、`operations`；风控页使用 `risk/*`、`risk-report`、
+`history/alerts`、`kill-switch/status`；设置页使用 `config`。
+旧页面仍负责 Kill Switch 触发/重置、Watchlist 保存和风险报告飞书推送；
+这些写操作按当前范围不提供 API。
 
 运行接口契约测试：
 

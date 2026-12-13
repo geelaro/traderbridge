@@ -289,7 +289,8 @@ class PortfolioBacktest:
         return max(0, min(shares, max_shares))
 
     def run(
-        self, start: str = "2018-01-01", end: Optional[str] = None
+        self, start: str = "2018-01-01", end: Optional[str] = None,
+        provider: Optional[DataProvider] = None,
     ) -> "PortfolioResult":
         if end is None:
             end = date.today().isoformat()
@@ -309,7 +310,7 @@ class PortfolioBacktest:
                     total_deployable * 100, (1 - total_deployable) * 100,
                 )
 
-        provider = DataProvider()
+        provider = provider if provider is not None else DataProvider()
 
         # Fetch proxy data once if any leg is an ensemble
         proxy_df = None

@@ -1,0 +1,133 @@
+"""Read-only history views backed by the existing cache tables."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from datetime import date, timedelta
+
+from analysis.decision_attribution import decision_attribution_summary
+from api.services.json_values import json_value
+from utils.trade_actions import action_label, has_action, restore_action
+
+
+def build_signal_history(
+    cache, days: int, symbol: str | None, strategy: str | None,
+    action: str | None, only_active: bool, limit: int,
+) -> dict:
+    since = (date.today() - timedelta(days=days)).isoformat()
+    rows = cache.query_signals(scan_date=since, symbol=symbol)
+    events = {}
+    for row in rows:
+        record = restore_action(row)
+        active = has_action(record)
+        resolved = record.get("action") or {
+            1: "legacy_buy", -1: "legacy_sell", 0: "hold",
+        }.get(row["signal"], "hold")
+        if (strategy and row["strategy"] != strategy
+                or action and resolved != action
+                or only_active and not active):
+            continue
+        key = (row["symbol"], row["strategy"], row["bar_date"], row["signal"], resolved)
+        event = events.get(key)
+        if event is None:
+            event = {
+                "symbol": row["symbol"], "strategy": row["strategy"],
+                "bar_date": row["bar_date"], "signal": row["signal"],
+                "action": resolved, "action_label": action_label(record),
+                "price": row["price"], "atr": row["atr"],
+                "first_seen": row["scan_date"],
+                "last_confirmed": row["scan_date"],
+                "latest_id": row["id"], "confirmations": 0,
+                "indicators": {}, "_scan_dates": set(),
+            }
+            events[key] = event
+        event["first_seen"] = min(event["first_seen"], row["scan_date"])
+        event["last_confirmed"] = max(event["last_confirmed"], row["scan_date"])
+        event["_scan_dates"].add(row["scan_date"])
+        if row["id"] >= event["latest_id"]:
+            event["latest_id"] = row["id"]
+            event["price"] = row["price"]
+            event["atr"] = row["atr"]
+            try:
+                indicators = json.loads(row.get("indicators") or "{}")
+            except (TypeError, ValueError):
+                indicators = {}
+            event["indicators"] = indicators if isinstance(indicators, dict) else {}
+
+    ordered = sorted(events.values(), key=lambda item: (
+        item["bar_date"], item["last_confirmed"], item["latest_id"],
+    ), reverse=True)
+    for event in ordered:
+        event["confirmations"] = len(event.pop("_scan_dates"))
+    return json_value({
+        "days": days, "event_count": len(ordered),
+        "symbol_count": len({item["symbol"] for item in ordered}),
+        "open_count": sum(item["action"] in ("open_long", "open_short") for item in ordered),
+        "close_count": sum(item["action"] in ("close_long", "close_short") for item in ordered),
+        "items": ordered[:limit],
+    })
+
+
+def build_decision_history(
+    cache, days: int, decision_type: str | None,
+    symbol: str | None, risk_light: str | None, limit: int,
+) -> dict:
+    decisions = cache.query_decisions(
+        days=days, decision_type=decision_type, symbol=symbol,
+        risk_light=risk_light, limit=limit,
+    )
+    by_light = {}
+    for row in decisions:
+        light = row.get("risk_light") or "unknown"
+        bucket = by_light.setdefault(light, {})
+        kind = row["decision_type"]
+        bucket[kind] = bucket.get(kind, 0) + 1
+    trades = cache.query_trade_pnl(limit=5000) if decisions else []
+    attribution = decision_attribution_summary(decisions, trades, group_by="risk_light")
+    return json_value({
+        "days": days,
+        "counts": dict(Counter(row["decision_type"] for row in decisions)),
+        "by_risk_light": by_light,
+        "attribution": attribution,
+        "items": decisions,
+    })
+
+
+def build_alert_history(cache, days: int, alert_type: str | None, limit: int) -> dict:
+    rows = cache.load_alert_history(days=days, alert_type=alert_type)
+    return json_value({
+        "days": days,
+        "total": len(rows),
+        "by_type": dict(Counter(row["alert_type"] for row in rows)),
+        "by_day": dict(sorted(Counter(row["ts"][:10] for row in rows).items())),
+        "items": rows[:limit],
+    })
+
+
+def build_kill_switch_status(cache) -> dict:
+    raw = cache.load_risk_state("kill_switch:state")
+    state = None
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                state = parsed
+        except (TypeError, ValueError):
+            pass
+    if state is None:
+        state = {
+            "active": cache.load_risk_state("kill_switch:active") == "1",
+            "reason": cache.load_risk_state("kill_switch:reason") or "",
+            "triggered_at": cache.load_risk_state("kill_switch:triggered_at") or "",
+        }
+    history = [
+        row for row in cache.load_alert_history(days=365)
+        if row["alert_type"] in ("kill_switch", "kill_switch_reset")
+    ][:20]
+    return {
+        "active": bool(state.get("active")),
+        "reason": str(state.get("reason") or ""),
+        "triggered_at": str(state.get("triggered_at") or ""),
+        "history": history,
+    }

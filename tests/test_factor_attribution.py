@@ -94,6 +94,18 @@ class TestFactorReturnsLoad:
         df = fr.load("2018-01-01", "2020-12-31")
         assert not df.isna().any().any()
 
+    def test_missing_risk_free_proxy_returns_empty(self, mock_provider, caplog):
+        original = mock_provider.get_daily.side_effect
+        mock_provider.get_daily.side_effect = lambda symbol, **kwargs: (
+            pd.DataFrame() if symbol == "SHV" else original(symbol, **kwargs)
+        )
+        with caplog.at_level("WARNING"):
+            result = FactorReturns(mode="ff3", provider=mock_provider).load(
+                "2018-01-01", "2020-12-31",
+            )
+        assert result.empty
+        assert "SHV" in caplog.text
+
 
 # ===================================================================
 # FactorAttribution — synthetic alpha/beta recovery

@@ -114,6 +114,9 @@ class FactorReturns:
         rets = self._fetch_etf_returns(start_ts.strftime("%Y-%m-%d"), end)
         if rets.empty:
             return pd.DataFrame()
+        if "SHV" not in rets:
+            logger.warning("risk-free proxy ETF SHV is unavailable")
+            return pd.DataFrame()
 
         # Risk-free daily rate: SHV total return ≈ T-bill yield / 252.
         # (SHV is a 1-month T-bill ETF; its daily return approximates rf_t.)
@@ -144,8 +147,8 @@ class FactorReturns:
         for ticker in self._tickers:
             try:
                 df = self.provider.get_daily(ticker, start=start, end=end)
-            except Exception:
-                logger.exception("provider failed for %s", ticker)
+            except Exception as exc:
+                logger.warning("provider failed for factor proxy ETF %s: %s", ticker, exc)
                 continue
             if df is None or df.empty:
                 logger.warning("no data for factor proxy ETF %s — factor "
