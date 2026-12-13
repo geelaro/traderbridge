@@ -33,6 +33,7 @@ from data.protocol import DataSource
 DASHBOARD_MODULES = [
     "dashboard.brinson_attribution",
     "dashboard.config_editor",
+    "dashboard.decision_cards",
     "dashboard.decision_review",
     "dashboard.decision_summary",
     "dashboard.factor_attribution",

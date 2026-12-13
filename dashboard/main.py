@@ -13,6 +13,7 @@ from data import DataProvider
 from data.cache import CacheManager
 from strategy import STRATEGY_MAP
 
+from dashboard.decision_cards import render_decision_cards
 from dashboard.decision_summary import build_decision_summary, render_decision_summary
 from dashboard.signals import render_market_state, render_todays_signals, render_risk_light, render_signal_detail, render_position_watch, render_alert_history
 from dashboard.single_backtest import render_single_backtest
@@ -116,9 +117,9 @@ def main():
     # ─── 研究 ───────────────────────────────────────────────────────
     with tab_research:
         (sub_single, sub_portfolio, sub_factors, sub_brinson, sub_signal_eff,
-         sub_signal_hist, sub_analog) = st.tabs(
+         sub_signal_hist, sub_analog, sub_cards) = st.tabs(
             ["单标的回测", "组合回测", "因子归因", "业绩归因 Brinson",
-             "信号有效性", "历史信号", "历史类比"]
+             "信号有效性", "历史信号", "历史类比", "持仓决策卡"]
         )
 
         with sub_single:
@@ -157,6 +158,9 @@ def main():
 
         with sub_analog:
             render_historical_analog(selected_symbol, target_date, provider)
+
+        with sub_cards:
+            render_decision_cards()
 
     # ─── 绩效 ───────────────────────────────────────────────────────
     with tab_perf:
