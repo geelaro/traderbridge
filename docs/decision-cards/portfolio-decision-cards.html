@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>持仓个股决策卡</title><style>
+:root{--ink:#172f40;--deep:#112d40;--green:#006c60;--mint:#e9f5f0;--muted:#4e6571;--line:#d6e1e3;--slate:#f3f6f7;--amber:#8c491a;--paper:#fff}
+*{box-sizing:border-box}
+body{background:#e9eff1;color:var(--ink);margin:0;font:15px/1.62 "Segoe UI",Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,.tools{max-width:960px;margin:0 auto}
+.tools,.mast,.section-title,.row,.foot,.minor-head,.legend{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.tools{padding:18px 0 14px}
+.tools p{margin:0;font-size:13px;color:var(--muted)}
+.actions{display:flex;gap:8px;flex-shrink:0}
+button{background:white;border:1px solid #b5c9ce;border-radius:6px;font:inherit;padding:7px 13px;cursor:pointer;color:var(--deep);font-size:14px;font-weight:600}
+button.primary{background:var(--green);color:white;border-color:var(--green)}
+button:hover{box-shadow:0 0 0 2px #419e9740}
+.sheet{background:var(--paper);margin-bottom:22px;padding:40px 48px 32px;box-shadow:0 4px 15px #152f4510;border-radius:8px}
+.mast{color:white;background:var(--deep);margin:-40px -48px 24px;padding:32px 48px;border-radius:8px 8px 0 0}
+h1,h2,h3,p{margin:0}
+h1{font-size:32px;line-height:1.3;letter-spacing:.4px;margin:6px 0}
+h2{font-size:19px;line-height:1.45;font-weight:700}
+h3{font-size:15px;line-height:1.5;margin-bottom:5px}
+.kicker{font-size:12px;font-weight:650;letter-spacing:1.35px;color:#95dbce}
+.mast p{font-size:13px;color:#cfdee5}
+.price{text-align:right}
+.price b{display:block;font:600 32px/1.35 "Segoe UI",Arial,sans-serif;margin:4px 0}
+.summary{border-left:4px solid var(--green);background:var(--mint);padding:15px 18px;margin:0 0 22px}
+.summary b{font-size:16px;color:#005f56;display:block;margin-bottom:3px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.section-title{border-bottom:1px solid var(--line);padding-bottom:8px;margin:24px 0 12px}
+.aside,.muted,.small{color:var(--muted);font-size:13px}
+.notes,.source{font-size:12.5px;color:var(--muted);line-height:1.65}
+.inputs{display:grid;gap:10px;grid-template-columns:repeat(4,minmax(0,1fr));margin:10px 0 14px}
+label{display:block;font-size:13px;color:var(--muted);font-weight:500}
+input,textarea{font:inherit;font-variant-numeric:tabular-nums;border:1px solid #b6cbd0;background:#f8fbfc;color:var(--deep);border-radius:5px;padding:7px 8px;width:100%;display:block;margin-top:5px}
+input[type=number]{font-size:16px;line-height:1.35;font-weight:600}
+input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+input:invalid{border-color:#ba4829;background:#fff8f4}
+input::placeholder,textarea::placeholder{color:#71828b;font-size:13px;font-weight:400}
+.metrics{display:grid;grid-template-columns:1.1fr 1fr 1fr;margin:8px 0 12px;background:var(--slate);border-radius:6px;overflow:hidden}
+.metric{padding:14px 17px}
+.metric span{display:block;color:var(--muted);font-size:13px}
+.metric strong{display:block;color:var(--deep);font-size:25px;font-weight:650;line-height:1.4;margin-top:3px}
+.metric.main{background:var(--mint)}
+.metric.main strong,.metric.main span{color:var(--green)}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;line-height:1.5}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:500;color:var(--muted);font-size:13px;background:var(--slate)}
+td:first-child{font-weight:600}
+.scenario th:not(:first-child),.scenario td:not(:first-child){text-align:right}
+.scenario tr.focus td{color:var(--green);background:var(--mint);font-weight:700}
+.valuation-note{margin:11px 0 7px}
+.formula{border-left:2px solid #b4cacd;padding-left:11px}
+.cash{display:grid;grid-template-columns:1.1fr 1fr;gap:26px;margin:6px 0 15px}
+.cash .item{padding:6px 0;display:flex;justify-content:space-between;border-bottom:1px solid var(--line);font-size:14px}
+.item:last-child{font-weight:bold;border-bottom:0}
+.bars{padding-top:5px}
+.bar-row{display:grid;grid-template-columns:53px 1fr 61px;gap:9px;align-items:center;font-size:13px;margin-top:6px}
+.track{height:11px;position:relative;background:linear-gradient(to right,transparent 29.9%,#93a7af 29.9%,#93a7af 30.6%,transparent 30.6%)}
+.track i{height:100%;display:block;position:absolute;left:30%;background:#258c7b;border-radius:2px}
+.bar-row.loss .track i{background:#b76e42;right:70%;left:auto}
+.bar-row b{text-align:right;font-weight:600}
+.loss b,.warn{color:var(--amber)}
+.foot{border-top:1px solid var(--line);margin-top:19px;padding-top:11px;font-size:12px;color:var(--muted)}
+a{color:var(--green);text-decoration:underline;text-underline-offset:2px}
+.minor-head{border-bottom:2px solid var(--deep);padding-bottom:13px;margin-bottom:16px}
+.minor-head h2{font-size:24px}
+.minor-head p{color:var(--muted);font-size:13px}
+.watch th:first-child{width:21%}
+.watch th:nth-child(2){width:39%}
+.watch td:first-child{color:var(--deep)}
+.watch td{font-size:14px}
+.flag{margin-top:12px;background:#fcf4e9;color:#6a401f;padding:12px 15px;border-left:3px solid #c48650;font-size:14px}
+.rule{display:grid;grid-template-columns:74px 1fr;gap:8px;padding:6px 0;font-size:14px}
+.rule b{color:var(--green)}
+.weight{background:var(--slate);padding:12px 14px;display:flex;flex-wrap:wrap;gap:10px 25px;font-size:14px;margin-bottom:7px;align-items:center}
+.weight strong{font-size:20px;color:var(--green);margin-left:6px}
+.risk{margin:7px 0 11px}
+.error{font-size:13px;color:#a63112;margin:6px 0}
+.error:empty{display:none}
+.record th:first-child{width:19%}
+.record th:nth-child(2){width:19%}
+.record th:nth-child(3){width:37%}
+.record td{padding:8px;font-size:13px}
+.record input,.record textarea{font-size:13px;font-weight:400;margin:0;padding:5px;resize:vertical;min-height:36px}
+.record input{min-width:0}
+.record td:first-child{white-space:nowrap}
+.print-text{display:none}
+button[id$="-add"]{font-weight:500;font-size:13px;padding:4px 10px}
+.source{margin-top:13px}
+.source p+p{margin-top:4px}
+.mobile-only{display:none}
+@media screen and (max-width:990px){main,.tools{margin-left:16px;margin-right:16px}}
+@media screen and (max-width:700px){
+ body{font-size:14px}.sheet{padding:22px 16px;margin-bottom:14px}.tools{padding-top:13px;align-items:flex-start;flex-direction:column;gap:9px}
+ main,.tools{margin-left:9px;margin-right:9px}.tools p{font-size:12px}.actions{width:100%}.actions button{flex:1;font-size:13px;padding:8px 4px}
+ .mast{margin:-22px -16px 18px;padding:20px 16px;align-items:flex-start;flex-wrap:wrap}.price{text-align:left}.price b{font-size:26px}
+ h1{font-size:26px}.mast p{font-size:12px}.grid2,.cash{grid-template-columns:1fr;gap:12px}.summary{padding:12px 13px}
+ .inputs{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:1fr 1fr}.metric.main{grid-column:1/-1}
+ .metric{padding:10px 12px}.metric strong{font-size:21px}.metric span{font-size:12px}.minor-head h2{font-size:20px}
+ .aside{font-size:12px}.section-title,.minor-head,.foot{flex-wrap:wrap;gap:5px}.section-title{margin-top:20px}
+ th,td{font-size:12px;padding:8px 5px}.scenario{table-layout:fixed}.scenario th:first-child{width:18%}.scenario th:nth-child(2){width:25%}
+ .scenario th,.scenario td{overflow-wrap:anywhere}.watch th,.watch td{font-size:12.5px}.watch th:first-child{width:22%}
+ .weight{gap:5px 15px}.weight strong{font-size:18px}.rule{grid-template-columns:58px 1fr}
+ .record thead{display:none}.record,.record tbody,.record tr,.record td{display:block;width:100%}.record tr{margin:8px 0;padding:8px;background:var(--slate);border-radius:4px}
+ .record td:first-child{white-space:normal}.record td{border:0;display:grid;grid-template-columns:30% 1fr;gap:6px;padding:6px;align-items:start}
+ .record td:before{content:attr(data-label);font-weight:600;color:var(--muted)}.record textarea{min-height:55px}
+}
+@page{size:A4;margin:13mm 14mm}
+@media print{
+ body{font-size:9.45pt;line-height:1.52;background:white;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ .tools,.hide-print,button{display:none!important}main{margin:0;max-width:none}.sheet{padding:0;margin:0;box-shadow:none;border-radius:0}
+ .sheet+.sheet{break-before:page}.mast{margin:0 0 12px;border-radius:0;padding:17px 22px}.mast h1{font-size:21pt}.price b{font-size:21pt}.kicker,.mast p,.minor-head p{font-size:8.4pt}
+ .summary{padding:10px 13px;margin-bottom:13px}.summary b{font-size:11pt}.grid2{gap:18px}
+ .section-title{margin:14px 0 8px;padding-bottom:5px}h2{font-size:12pt}h3{font-size:10pt;margin-bottom:3px}
+ .aside,.small,.muted,.metric span,.foot,label,.notes,.source{font-size:8.2pt}
+ .inputs{margin:4px 0 8px;gap:10px}.inputs input{display:none}.inputs .print-text{display:block;color:var(--ink);font-size:11pt;font-weight:600;padding:1px 0 3px}
+ .metrics{margin:5px 0 10px}.metric{padding:8px 11px}.metric strong{font-size:16pt}
+ table,.watch td,.item,.cash .item,.flag,.rule,.weight{font-size:9.1pt}
+ th,td{padding:6px 7px}th,.record td{font-size:8.35pt}
+ .flag{padding:8px 11px;margin-top:9px}.bar-row{font-size:8.4pt;margin-top:5px}
+ .cash{gap:22px;margin-bottom:8px}.bars{padding-top:2px}.cash .item{padding:4px 0}
+ .weight{padding:8px 11px;margin:4px 0 6px}.weight strong{font-size:13pt}.rule{padding:4px 0;grid-template-columns:63px 1fr}
+ .minor-head{padding-bottom:9px;margin-bottom:10px}.minor-head h2{font-size:15.5pt}
+ .foot{margin-top:12px;padding-top:7px}.valuation-note{margin-top:7px}.source{margin-top:10px}
+ .record tr,.flag,.foot,.source,.grid2,.metrics,.cash{break-inside:avoid}
+ .record td{padding:6px}.record textarea,.record input{display:none}.record .print-text{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+ .record .print-text:empty{min-height:30px}.record th:first-child{width:16%}
+}
+[hidden]{display:none!important}
+.strip{display:grid;grid-template-columns:1.12fr 1fr .94fr 1fr 1fr 1fr;gap:6px;border-bottom:1px solid var(--line);padding:0 0 12px;margin-bottom:6px}
+.strip span{font-size:13px;color:var(--muted)}
+.strip b{display:block;color:var(--deep);font-size:16px}
+.strip .warn,.warn{color:var(--amber)}
+.gain{color:var(--green)}
+.strip+.notes{margin:7px 0 15px}
+.track{background:transparent}
+.track:before{content:'';background:#93a7af;width:1px;position:absolute;height:115%;top:-7%;left:var(--axis)}
+.bar-row{grid-template-columns:54px 1fr 66px}
+.tabbar{max-width:960px;margin:0 auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:16px 0 0}
+.tabbar button{padding:7px 15px}
+.tabbar button[aria-pressed=true]{background:var(--deep);color:white;border-color:var(--deep)}
+.tabbar b{font-size:15px;color:var(--deep);margin-right:auto}
+.list td,.list th{white-space:nowrap;text-align:right;vertical-align:middle;padding:12px 7px}
+.list td:first-child,.list th:first-child{text-align:left}
+.list button{min-width:78px;padding:5px 8px;display:inline-block;color:var(--green);background:var(--mint);border-color:#c9e6de}
+.lens{display:grid;grid-template-columns:1fr 1fr 1fr;margin:8px 0 22px;gap:12px}
+.lens>div{background:var(--slate);padding:12px 17px;border-radius:5px}
+.lens span{display:block;font-size:13px;color:var(--muted)}
+.lens b{font-size:24px;display:block}
+.lens>div:nth-child(2){background:#fcf4e9;color:#7d3b0c}
+.lens>div:first-child{background:var(--mint);color:var(--green)}
+.list+.notes{margin:9px 0 16px}
+.brief{display:grid;grid-template-columns:78px 1fr 125px;align-items:center;gap:10px;padding:12px 6px;border-bottom:1px solid var(--line);font-size:14px}
+.brief b{color:var(--green)}.brief span:last-child{text-align:right;font-weight:600}
+.manual p+p{margin-top:6px}
+.manual{font-size:14px}
+.overview .aside{font-variant-numeric:tabular-nums}
+.overview .section-title{margin-bottom:4px}
+.overview .summary{margin:14px 0}
+.pdf-only{display:none}
+@media screen and (max-width:990px){.tabbar{margin-left:16px;margin-right:16px}}
+@media screen and (max-width:740px){
+.tabbar{justify-content:space-between;margin:0 9px;gap:4px;padding-top:11px}.tabbar b{display:none}.tabbar button{font-size:12px;padding:8px 2px;flex:1;white-space:nowrap}
+.strip{grid-template-columns:repeat(3,1fr);row-gap:10px}.strip b{font-size:14px}.strip span,.lens span{font-size:12px}
+.lens{gap:6px;margin-bottom:12px}.lens>div{padding:9px}.lens b{font-size:18px}
+.list,.list tbody,.list tr{width:100%;display:block}.list thead{display:none}.list tr{border-bottom:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);align-items:center;gap:0 4px;padding:7px 0}
+.list td:nth-child(2){display:none}.list td{display:block;border:0;padding:4px 0;text-align:left;font-size:13px}.list td:not(:first-child):before{content:attr(data-label);font-size:11px;color:var(--muted);display:block;font-weight:400}.list button{min-width:0;width:100%;font-size:12px}
+.brief{grid-template-columns:62px 1fr;font-size:13px;gap:2px 7px;padding:9px 0}.brief span:last-child{grid-row:2;text-align:left;grid-column:1}.brief span:nth-child(2){grid-row:1/3;grid-column:2}
+}
+@media print{
+ .tabbar{display:none}.pdf-only{display:inline}.screen-only{display:none}
+ .strip{margin:0 0 3px;padding:0 0 5px}.strip span{font-size:8.1pt}.strip b{font-size:9.8pt}.strip+.notes{margin:4px 0 8px}
+ .summary{padding:8px 11px;margin-bottom:9px}.section-title{margin:12px 0 6px;padding-bottom:4px}
+ .mast{padding:13px 18px;margin-bottom:10px}
+ .bar-row{grid-template-columns:46px 1fr 53px}
+ .valuation-note{margin:7px 0 4px}
+ .overview .mast{padding:22px 23px;margin-bottom:16px}.overview .section-title{margin:18px 0 5px}
+ .lens{margin:10px 0 18px;gap:10px}.lens span{font-size:8.5pt}.lens b{font-size:15pt}.lens>div{padding:12px}
+ .list th,.list td{padding:9px 7px}.list td:first-child{color:var(--green)}
+ .overview .summary{padding:12px 14px}.manual,.brief{font-size:9.5pt}.brief{padding:10px 8px;grid-template-columns:65px 1fr 95px}
+ .manual{padding:7px 0}.manual p+p{margin-top:6px}
+}
+@media print{
+ .overview .mast{padding:14px 18px;margin-bottom:10px}
+ .overview .lens{margin:6px 0 10px}
+ .lens>div{padding:8px 12px}
+ .overview .section-title{margin:12px 0 5px}
+ .list td,.list th{padding:6px 7px}
+ .overview .list+.notes{margin:7px 0}
+ .overview .brief{padding:6px 7px}
+ .overview .summary{padding:9px 12px;margin:9px 0}
+ .overview .manual{padding:3px 0;font-size:9.1pt}
+ .overview .manual p+p{margin-top:4px}
+ .overview .foot{margin-top:8px}
+}
+</style></head><body data-view="all" data-filename="portfolio-decision-cards"><nav aria-label="选择决策卡" class="tabbar"><b>TraderBridge　/　模拟持仓</b><button data-open="all">总览</button><button data-open="GOOGL">GOOGL</button><button data-open="BRK-B">BRK.B</button><button data-open="KO">KO</button><button data-open="TSLA">TSLA</button><button data-open="AMZN">AMZN</button></nav><div class="tools"><p>每张卡可单独测算和复盘。离开前请保存整套，保留全部修改。</p><div class="actions"><button id="print">打印当前内容</button><button class="primary" id="save">保存整套</button></div></div><article class="view overview" id="panel-all"><main><section class="sheet">
+<header class="mast"><div><div class="kicker">TRADERBRIDGE　/　策略模拟持仓</div><h1>持仓个股决策卡</h1><p>建卡日期 2026-12-13　·　周线 MACD / KDJ　·　财务数据截至 2026 年第三季度</p></div>
+<div class="price"><div class="kicker">美股收盘快照</div><b>12.11</b><p>2026 年　/　美元</p></div></header>
+<div class="lens"><div><span>模拟持有个股</span><b>5 只</b></div><div><span>低于参考线</span><b>GOOGL</b></div><div><span>高于参考线不足 5%</span><b>BRK.B</b></div></div>
+<div class="section-title"><h2>模拟持仓一览</h2><span class="aside">2026-12-11　·　按距参考线从低到高排列<span class="screen-only">　·　点击代码查看</span></span></div>
+<table class="list"><thead><tr><th>个股</th><th>入场日期</th><th>入场价</th><th>收盘价</th><th>模拟浮盈亏</th><th>参考线</th><th>距参考线</th></tr></thead><tbody><tr><td><button data-open="GOOGL" aria-label="查看 GOOGL 决策卡">GOOGL</button><span class="pdf-only">GOOGL</span></td><td data-label="入场日期" class="">2026-07-31</td><td data-label="入场价" class="">356.13</td><td data-label="收盘价" class="">268.85</td><td data-label="模拟浮盈亏" class="warn">−24.51%</td><td data-label="参考线" class="">310.87</td><td data-label="距参考线" class="warn">−15.63%</td></tr><tr><td><button data-open="BRK-B" aria-label="查看 BRK.B 决策卡">BRK.B</button><span class="pdf-only">BRK.B</span></td><td data-label="入场日期" class="">2026-05-15</td><td data-label="入场价" class="">482.70</td><td data-label="收盘价" class="">560.72</td><td data-label="模拟浮盈亏" class="gain">+16.16%</td><td data-label="参考线" class="">538.21</td><td data-label="距参考线" class="warn">+4.01%</td></tr><tr><td><button data-open="KO" aria-label="查看 KO 决策卡">KO</button><span class="pdf-only">KO</span></td><td data-label="入场日期" class="">2026-10-16</td><td data-label="入场价" class="">93.90</td><td data-label="收盘价" class="">94.18</td><td data-label="模拟浮盈亏" class="gain">+0.30%</td><td data-label="参考线" class="">89.30</td><td data-label="距参考线" class="">+5.18%</td></tr><tr><td><button data-open="TSLA" aria-label="查看 TSLA 决策卡">TSLA</button><span class="pdf-only">TSLA</span></td><td data-label="入场日期" class="">2026-08-21</td><td data-label="入场价" class="">362.86</td><td data-label="收盘价" class="">349.17</td><td data-label="模拟浮盈亏" class="warn">−3.77%</td><td data-label="参考线" class="">310.13</td><td data-label="距参考线" class="">+11.18%</td></tr><tr><td><button data-open="AMZN" aria-label="查看 AMZN 决策卡">AMZN</button><span class="pdf-only">AMZN</span></td><td data-label="入场日期" class="">2026-11-06</td><td data-label="入场价" class="">259.30</td><td data-label="收盘价" class="">252.39</td><td data-label="模拟浮盈亏" class="warn">−2.66%</td><td data-label="参考线" class="">220.91</td><td data-label="距参考线" class="">+12.47%</td></tr></tbody></table>
+<p class="notes">距参考线 ＝（收盘价 − 参考止损线）÷ 收盘价。负值表示收盘价已低于参考线。模拟浮盈亏仅按价格计算，不含股息和费用。</p>
+<div class="summary"><b>本周先看 GOOGL 和 BRK.B</b>GOOGL 收盘价比参考线低 42.02 美元，近两季自由现金流均为负。BRK.B 距线 4.01%，已进入 5% 预警区间。两者仍为模拟持有，周线策略按 MACD 死叉退出，参考线只用于预警。</div>
+<div class="section-title"><h2>下次财报重点核对</h2><span class="aside">收盘价隐含的利润年增速</span></div>
+<div class="brief"><b>GOOGL</b><span>先核对搜索变现，再看资本开支何时转化为现金。</span><span>10.45%</span></div><div class="brief"><b>BRK.B</b><span>重点看承保纪律、每股净资产和闲置资金的再投资回报。</span><span>−0.05%</span></div><div class="brief"><b>KO</b><span>核对销量与提价的组合，检查自由现金流对分红的覆盖。</span><span>12.58%</span></div><div class="brief"><b>TSLA</b><span>对照利润增速门槛，核实汽车毛利及软件、储能实际贡献。</span><span>92.70%</span></div><div class="brief"><b>AMZN</b><span>复核 AWS 新增算力利用率与零售履约效率，跟踪现金缺口。</span><span>16.86%</span></div>
+<p class="notes" style="margin-top:9px">按建卡时的收盘价、持有 5 年、要求年化回报 10%、期末市盈率 25 倍测算。以上为统一情景，忽略股息与股本变动。BRK.B 采用报表利润，若期末市盈率改为 15 倍，所需增速为 10.70%。其余四家扣除了税后非常规损益。</p>
+<div class="section-title"><h2>如何复盘</h2><span class="aside">每周收盘复查风险　·　每季更新经营判断</span></div>
+<div class="manual">
+<p><b>核实范围　</b>按 watchlist.toml 回放 2023-12-11 至 2026-12-11 的行情。18 个标的中有 10 个模拟持仓，剔除 5 只 ETF 后保留以上个股。全部按周线 KDJ 金叉入场，参考线为入场以来最高价减去 3 倍的 14 周平均真实波幅。</p>
+<p><b>检查仓位　</b>策略记录不含账户持股数量与实际权重。各卡按假设下跌 25%、组合目标损失 0.75%、上限损失 1.25% 演示仓位计算。需先核实其他仓位、关联敞口及可承受损失，再使用测算结果。</p>
+<p><b>记录变化　</b>逐项核对公司披露，在复盘表中记录判断、依据及后续结果。初始记录为研究判断，所有价格及财务数据均为建卡快照。<span class="screen-only">修改单卡参数不会改变本页的统一测算。点击“保存整套”可下载含全部编辑的副本。</span></p>
+</div>
+<footer class="foot"><span>TraderBridge　/　策略模拟持仓</span><span>2026 年 12 月　·　总览</span></footer>
+</section></main></article><article hidden class="view card" id="panel-GOOGL" data-prefix="GOOGL-" data-price="268.85" data-profit="1295.628878829914" data-shares="122.94" data-reported="2353.1"><div class="tools" style="padding:0 0 10px"><p>修改下方测算参数，不影响建卡时的行情和持仓记录。</p><button id="GOOGL-reset">重置本卡参数</button></div><main>
+<section class="sheet">
+<header class="mast"><div><div class="kicker">NASDAQ　·　Alphabet　/　策略模拟持仓</div><h1>GOOGL 投资决策卡</h1><p>建卡日期 2026-12-13　·　财务数据截至 2026 年第三季度</p></div>
+<div class="price"><div class="kicker">2026-12-11 美股收盘</div><b>$268.85</b><p>美元 / 股</p></div></header>
+<div class="strip">
+<span>模拟入场日<b>2026-07-31</b></span><span>入场价<b>$356.13</b></span><span>持有天数<b>133 天</b></span>
+<span>模拟浮盈亏<b class="warn">−24.51%</b></span><span>参考止损线<b>$310.87</b></span><span>低于参考线<b class="warn">−15.63%</b></span></div>
+<p class="notes"><b>模拟多头 · 持有</b>　周线策略按 KDJ 金叉入场、MACD 死叉退出。参考线仅用于预警，跌破后不会自动平仓。</p>
+<div class="summary"><b>优先复核　收盘价低于参考线，现金流连续两季为负</b>三季度营收同比增长 24.7%，营业利润增长 29.9%。搜索与云的增长需要覆盖新增算力投入。先核查 AI 搜索的变现能力，再判断盈利增长能否转化为现金。</div>
+<div class="grid2"><div><h3>核心投资逻辑与竞争优势</h3><p>搜索与 YouTube 汇聚了用户和广告主。广告竞价系统、搜索分发和全球算力网络，既支撑广告业务，也为云计算及 AI 服务提供客户与基础设施。</p></div><div><h3>增长假设</h3><p>AI 答案能带来更多有商业价值的查询，广告增量覆盖点击流失与推理成本。云业务提高现有算力的利用率，并在计入折旧后维持利润率。</p></div></div>
+<div class="section-title"><h2>估值隐含预期</h2><span class="aside">反推普通股股东应占利润的年复合增速</span></div>
+ <div class="inputs">
+  <label>测算股价（美元）<input id="GOOGL-price" type="number" min="0.01" max="100000" step="any" value="268.85" required></label>
+  <label>持有期（年）<input id="GOOGL-years" type="number" min="1" max="30" step="1" value="5" required></label>
+  <label>要求年化回报（%）<input id="GOOGL-rate" type="number" min="0" max="60" step="any" value="10" required></label>
+  <label>期末市盈率（倍）<input id="GOOGL-pe" type="number" min="1" max="100" step="any" value="25" required></label>
+ </div>
+ <div class="error" id="GOOGL-valuationError" role="alert"></div>
+ <div class="metrics" aria-live="polite">
+  <div class="metric main"><span>隐含年增速 · 调整后利润</span><strong id="GOOGL-growth">10.45%</strong></div>
+  <div class="metric"><span>期末所需利润（亿美元）</span><strong id="GOOGL-needed">2,129.25</strong></div>
+  <div class="metric"><span>测算股价对应的调整后市盈率</span><strong id="GOOGL-multiple">25.51 倍</strong></div>
+ </div>
+ <table class="scenario" aria-label="期末市盈率敏感性分析">
+ <thead><tr><th>期末市盈率</th><th>隐含年增速</th><th>所需期末每股利润</th><th>若利润年增 12%，年化回报</th></tr></thead>
+ <tbody id="GOOGL-sensitivity"></tbody>
+ </table>
+
+<p class="valuation-note">按报表利润 2,353.10 亿美元反推，隐含年增速为 <b id="GOOGL-rawGrowth">−1.98%</b>。调整后利润为 <b>1,295.63 亿美元</b>，每股 10.54 美元。剔除数据商列示的税后非常规净收益 1,057.47 亿美元，主要涉及证券投资损益。直接使用报表利润会显著降低增长门槛。</p>
+<div class="formula notes"><p>隐含年增速 ＝（测算股价 ÷ 调整后每股利润 ÷ 期末市盈率）<sup>1 / 持有年数</sup> ×（1 ＋ 要求年化回报）− 1。</p>
+<p>按期末普通股 122.94 亿股估算，假设股本不变，不计股息、税费及汇率。调整后利润扣除数据商列示的税后非常规损益。</p></div>
+<div class="section-title"><h2>利润能转化为多少现金？</h2><span class="aside">截至 2026-09-30　·　单位为亿美元</span></div>
+<div class="cash"><div><h3>过去四季现金流</h3><div class="item"><span>经营现金流</span><b>1,795.51</b></div>
+<div class="item"><span>减去资本开支</span><b>1,598.04</b></div>
+<div class="item"><span>自由现金流</span><b>197.47</b></div></div>
+<div class="bars"><h3>各季度自由现金流</h3><div class="bar-row"><span>25 Q4</span><div class="track" style="--axis:27.93%"><i style="left:27.93%;right:auto;width:70.22%"></i></div><b>245.51</b></div><div class="bar-row"><span>26 Q1</span><div class="track" style="--axis:27.93%"><i style="left:27.93%;right:auto;width:28.94%"></i></div><b>101.16</b></div><div class="bar-row loss"><span>26 Q2</span><div class="track" style="--axis:27.93%"><i style="left:11.18%;right:auto;width:16.75%"></i></div><b>−58.55</b></div><div class="bar-row loss"><span>26 Q3</span><div class="track" style="--axis:27.93%"><i style="left:2.00%;right:auto;width:25.93%"></i></div><b>−90.65</b></div></div></div>
+<p>资本开支占经营现金流的 89.0%。二、三季度自由现金流分别为 −58.55 亿和 −90.65 亿美元。若支出高位持续，需要验证云订单能否带来足够回款。</p>
+<footer class="foot"><span>GOOGL　/　估值与现金流</span><span>TraderBridge　·　模拟持仓　/　01</span></footer>
+</section>
+<section class="sheet">
+<header class="minor-head"><h2>GOOGL　季度决策与复盘</h2><p>复核时间　每周收盘及 2026 年第四季度财报披露后</p></header>
+<div class="section-title"><h2>确认指标</h2><span class="aside">研究判断与复核条件，可按投资期限调整</span></div>
+<table class="watch"><thead><tr><th>跟踪项</th><th>每季记录</th><th>何时重新评估</th></tr></thead><tbody><tr><td>搜索与 YouTube</td><td>分别跟踪搜索及其他广告、YouTube 广告收入同比，并用固定地区和设备口径看搜索份额。</td><td>搜索收入连续两季同比下滑，且同期份额下降时，区分广告周期与用户流失。</td></tr><tr><td>AI 搜索变现</td><td>优先核对每次查询收入与推理成本。数据不足时，参考付费点击、点击单价和流量获取成本。</td><td>AI 使用量上升但广告收入与利润率同步下降时，检查新增查询是否足以补偿点击流失。</td></tr><tr><td>Google Cloud</td><td>跟踪云收入增速和云营业利润率，核对新增折旧、订单交付及算力利用率。</td><td>云收入增长而利润率连续两季同比收缩，检查定价、客户结构和闲置产能。</td></tr><tr><td>自由现金流</td><td>近四季自由现金流率为 4.2%。持续跟踪资本开支占经营现金流比重和投入资本回报率。</td><td>连续两季现金流为负已触发复核。观察负值是否收窄、投入回报能否回升。</td></tr></tbody></table>
+<div class="flag"><b>逻辑失效条件</b>　搜索份额持续流失，AI 广告贡献无法弥补传统搜索损失，或新增基础设施的长期资本回报持续低于资本成本。</div>
+<div class="section-title"><h2>仓位管理</h2><span class="aside">压力测试示例　·　按组合净值计算</span></div>
+ <div class="inputs risk">
+  <label>个股假设跌幅（%）<input id="GOOGL-shock" type="number" min="0.01" max="100" step="any" value="25" required></label>
+  <label>目标损失预算（%）<input id="GOOGL-targetRisk" type="number" min="0" max="100" step="any" value="0.75" required></label>
+  <label>上限损失预算（%）<input id="GOOGL-maxRisk" type="number" min="0" max="100" step="any" value="1.25" required></label>
+  <label>其他仓位合计（%）<input id="GOOGL-other" type="number" min="0" max="100" step="any" placeholder="未提供"></label>
+ </div>
+ <div class="error" id="GOOGL-riskError" role="alert"></div>
+ <div class="weight" aria-live="polite"><span>条件满足后目标权重<strong id="GOOGL-target">3.00%</strong></span><span>最大权重<strong id="GOOGL-cap">5.00%</strong></span><span>压力情景损失上限<strong id="GOOGL-loss">1.25%</strong></span></div>
+
+<p class="notes">示例权重 ＝ 损失预算 ÷ 假设跌幅，受单股 30% 和组合总敞口 80% 限制。<span id="GOOGL-exposureNote"></span>实盘权重未知，实际亏损可能超出预算。应合并计算 GOOG 等同一发行人的敞口。</p>
+<div class="rule"><b>考虑加仓</b><span>搜索广告连续两季增长，云利润率企稳，自由现金流连续两季转正，且周线风险提示解除后，再评估增持。若利润年增 12%，按上页参数折现并留出 15% 安全边际，情景测算价为 <b id="GOOGL-entry">245.06 美元</b>。</span></div>
+<div class="rule"><b>考虑减仓</b><span>先复核参考线下方的风险。若搜索变现和现金流继续同步恶化，降低风险预算。跟踪周线退出信号。</span></div>
+<div class="section-title"><h2>复盘记录</h2><button id="GOOGL-add">＋ 添加记录</button></div>
+ <table class="record" aria-label="复盘记录">
+  <thead><tr><th>日期</th><th>判断或调整</th><th>理由与待验证事项</th><th>后续结果</th></tr></thead>
+  <tbody id="GOOGL-records">
+   <tr><td data-label="日期">2026-12-13</td><td data-label="判断或调整">建卡 · 优先复核</td><td data-label="理由">收盘价已低于参考线。复核搜索广告、云利润率及自由现金流改善幅度。</td><td data-label="后续结果"><textarea rows="2" aria-label="初始判断的后续结果" placeholder="待下期财报验证"></textarea></td></tr>
+  </tbody>
+ </table>
+
+<div class="source">
+<p><b>数据边界</b>　搜索份额、AI 单次查询收益和云利润率需从分部披露及运营数据进一步核实。</p>
+<p><b>模拟口径</b>　TraderBridge 按 watchlist.toml 回放三年周线。距线 ＝（收盘价 − 参考线）÷ 收盘价，浮盈亏未计股息及交易费用。</p>
+<p><b>来源</b>　新浪美股及 Yahoo Finance 的<a href="https://query1.finance.yahoo.com/v8/finance/chart/GOOGL?period1=1785470400&amp;period2=1797206400&amp;interval=1d&amp;events=div,splits" rel="noopener noreferrer" target="_blank">日线行情</a>。财务数据取自 Yahoo Finance 的<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber" rel="noopener noreferrer" target="_blank">利润与股本</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome" rel="noopener noreferrer" target="_blank">营收与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders" rel="noopener noreferrer" target="_blank">非常规损益</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue" rel="noopener noreferrer" target="_blank">分红与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense" rel="noopener noreferrer" target="_blank">资产负债表</a>。另可查阅<a href="https://abc.xyz/investor/" rel="noopener noreferrer" target="_blank">公司披露</a>。</p></div>
+<footer class="foot"><span>GOOGL　/　跟踪与仓位</span><span>TraderBridge　·　模拟持仓　/　02</span></footer>
+</section></main></article><article hidden class="view card" id="panel-BRK-B" data-prefix="BRK-B-" data-price="560.72" data-profit="770.84" data-shares="21.2835" data-reported="770.84"><div class="tools" style="padding:0 0 10px"><p>修改下方测算参数，不影响建卡时的行情和持仓记录。</p><button id="BRK-B-reset">重置本卡参数</button></div><main>
+<section class="sheet">
+<header class="mast"><div><div class="kicker">NYSE　·　伯克希尔·哈撒韦 B　/　策略模拟持仓</div><h1>BRK.B 投资决策卡</h1><p>建卡日期 2026-12-13　·　财务数据截至 2026 年第三季度</p></div>
+<div class="price"><div class="kicker">2026-12-11 美股收盘</div><b>$560.72</b><p>美元 / 股</p></div></header>
+<div class="strip">
+<span>模拟入场日<b>2026-05-15</b></span><span>入场价<b>$482.70</b></span><span>持有天数<b>210 天</b></span>
+<span>模拟浮盈亏<b class="">+16.16%</b></span><span>参考止损线<b>$538.21</b></span><span>临近参考线<b class="warn">+4.01%</b></span></div>
+<p class="notes"><b>模拟多头 · 持有</b>　周线策略按 KDJ 金叉入场、MACD 死叉退出。参考线仅用于预警，跌破后不会自动平仓。</p>
+<div class="summary"><b>临近参考线　用每股净资产交叉核对估值</b>三季度末股东权益为 7,613.68 亿美元，折合每股 B 股净资产约 357.73 美元，收盘市净率约 1.57 倍。按五年、年化 10%、期末 1.5 倍市净率测算，每股净资产需年增约 10.97%。</div>
+<div class="grid2"><div><h3>核心投资逻辑与竞争优势</h3><p>保险浮存金提供可投资资金，铁路、能源及制造业务贡献经营现金。分散的业务组合和充足流动性，使公司有能力在市场低迷时收购资产或回购股票。</p></div><div><h3>增长假设</h3><p>承保长期盈利，使浮存金成本维持低位。管理层能在收购、回购和保留现金之间合理分配资金，推动每股经营收益与净资产增长。</p></div></div>
+<div class="section-title"><h2>估值隐含预期</h2><span class="aside">反推普通股股东应占利润的年复合增速</span></div>
+ <div class="inputs">
+  <label>测算股价（美元）<input id="BRK-B-price" type="number" min="0.01" max="100000" step="any" value="560.72" required></label>
+  <label>持有期（年）<input id="BRK-B-years" type="number" min="1" max="30" step="1" value="5" required></label>
+  <label>要求年化回报（%）<input id="BRK-B-rate" type="number" min="0" max="60" step="any" value="10" required></label>
+  <label>期末市盈率（倍）<input id="BRK-B-pe" type="number" min="1" max="100" step="any" value="25" required></label>
+ </div>
+ <div class="error" id="BRK-B-valuationError" role="alert"></div>
+ <div class="metrics" aria-live="polite">
+  <div class="metric main"><span>隐含年增速 · 报表利润</span><strong id="BRK-B-growth">−0.05%</strong></div>
+  <div class="metric"><span>期末所需利润（亿美元）</span><strong id="BRK-B-needed">768.80</strong></div>
+  <div class="metric"><span>测算股价对应的报表市盈率</span><strong id="BRK-B-multiple">15.48 倍</strong></div>
+ </div>
+ <table class="scenario" aria-label="期末市盈率敏感性分析">
+ <thead><tr><th>期末市盈率</th><th>隐含年增速</th><th>所需期末每股利润</th><th>若利润年增 12%，年化回报</th></tr></thead>
+ <tbody id="BRK-B-sensitivity"></tbody>
+ </table>
+
+<p class="valuation-note">近四季报表利润为 <b>770.84 亿美元</b>，每股 36.22 美元。模型反推的年增速为 <b id="BRK-B-rawGrowth">−0.05%</b>。采用报表归母利润，包含投资公允价值波动。统一使用 25 倍期末市盈率时门槛可能偏低。若改为 15 倍，五年年化 10% 所需利润增速为 10.70%。</p>
+<div class="formula notes"><p>隐含年增速 ＝（测算股价 ÷ 报表每股利润 ÷ 期末市盈率）<sup>1 / 持有年数</sup> ×（1 ＋ 要求年化回报）− 1。</p>
+<p>按期末B 股等值股本 21.2835 亿股估算，假设股本不变，不计股息、税费及汇率。投资损益随市场波动，须结合每股净资产复核。</p></div>
+<div class="section-title"><h2>利润能转化为多少现金？</h2><span class="aside">截至 2026-09-30　·　单位为亿美元</span></div>
+<div class="cash"><div><h3>过去四季现金流</h3><div class="item"><span>经营现金流</span><b>451.06</b></div>
+<div class="item"><span>减去资本开支</span><b>223.39</b></div>
+<div class="item"><span>自由现金流</span><b>227.67</b></div></div>
+<div class="bars"><h3>各季度自由现金流</h3><div class="bar-row"><span>25 Q4</span><div class="track" style="--axis:2.00%"><i style="left:2.00%;right:auto;width:71.03%"></i></div><b>49.90</b></div><div class="bar-row"><span>26 Q1</span><div class="track" style="--axis:2.00%"><i style="left:2.00%;right:auto;width:77.61%"></i></div><b>54.52</b></div><div class="bar-row"><span>26 Q2</span><div class="track" style="--axis:2.00%"><i style="left:2.00%;right:auto;width:79.29%"></i></div><b>55.70</b></div><div class="bar-row"><span>26 Q3</span><div class="track" style="--axis:2.00%"><i style="left:2.00%;right:auto;width:96.15%"></i></div><b>67.55</b></div></div></div>
+<p>保险赔付、浮存金和证券投资会影响现金流的解释。应同时检查保险承保结果、铁路和能源资本开支，以及每股净资产的长期变化。</p>
+<footer class="foot"><span>BRK.B　/　估值与现金流</span><span>TraderBridge　·　模拟持仓　/　01</span></footer>
+</section>
+<section class="sheet">
+<header class="minor-head"><h2>BRK.B　季度决策与复盘</h2><p>复核时间　每周收盘及 2026 年第四季度财报披露后</p></header>
+<div class="section-title"><h2>确认指标</h2><span class="aside">研究判断与复核条件，可按投资期限调整</span></div>
+<table class="watch"><thead><tr><th>跟踪项</th><th>每季记录</th><th>何时重新评估</th></tr></thead><tbody><tr><td>保险承保</td><td>分别跟踪 GEICO 与再保险承保利润、综合成本率及准备金变化。</td><td>剔除巨灾单次冲击后，综合成本率多季高于 100%，且准备金持续补提。</td></tr><tr><td>浮存金与投资</td><td>记录浮存金规模、承保资金成本，以及现金和短期投资的可用规模。</td><td>浮存金增长伴随持续承保亏损，或现金收益下降且长期找不到合适的再投资机会。</td></tr><tr><td>铁路与能源</td><td>检查 BNSF 运量与经营成本率、能源业务资本回报及监管成本回收。</td><td>多季运量走弱且单位成本上升，或监管与赔付风险持续吞噬项目收益。</td></tr><tr><td>每股资本回报</td><td>按 A、B 股经济权益统一股本，跟踪每股净资产、每股经营利润和回购价格。</td><td>每股价值长期停滞，或回购溢价与并购成本持续高于可验证的资产回报。</td></tr></tbody></table>
+<div class="flag"><b>逻辑失效条件</b>　承保纪律长期恶化，浮存金成本持续上升，同时主要经营子公司的现金回报和管理层资本配置能力明显下降。</div>
+<div class="section-title"><h2>仓位管理</h2><span class="aside">压力测试示例　·　按组合净值计算</span></div>
+ <div class="inputs risk">
+  <label>个股假设跌幅（%）<input id="BRK-B-shock" type="number" min="0.01" max="100" step="any" value="25" required></label>
+  <label>目标损失预算（%）<input id="BRK-B-targetRisk" type="number" min="0" max="100" step="any" value="0.75" required></label>
+  <label>上限损失预算（%）<input id="BRK-B-maxRisk" type="number" min="0" max="100" step="any" value="1.25" required></label>
+  <label>其他仓位合计（%）<input id="BRK-B-other" type="number" min="0" max="100" step="any" placeholder="未提供"></label>
+ </div>
+ <div class="error" id="BRK-B-riskError" role="alert"></div>
+ <div class="weight" aria-live="polite"><span>条件满足后目标权重<strong id="BRK-B-target">3.00%</strong></span><span>最大权重<strong id="BRK-B-cap">5.00%</strong></span><span>压力情景损失上限<strong id="BRK-B-loss">1.25%</strong></span></div>
+
+<p class="notes">示例权重 ＝ 损失预算 ÷ 假设跌幅，受单股 30% 和组合总敞口 80% 限制。<span id="BRK-B-exposureNote"></span>实盘权重未知，实际亏损可能超出预算。A、B 股应合并计算。</p>
+<div class="rule"><b>考虑加仓</b><span>承保盈利持续、经营子公司回报稳定，且每股净资产估值也提供安全边际时，再评估增持。若利润年增 12%，按上页参数折现并留出 15% 安全边际，情景测算价为 <b id="BRK-B-entry">842.18 美元</b>。</span></div>
+<div class="rule"><b>考虑减仓</b><span>距参考线不足 5%，优先复核。若承保亏损常态化或每股价值长期停滞，调低目标权重。</span></div>
+<div class="section-title"><h2>复盘记录</h2><button id="BRK-B-add">＋ 添加记录</button></div>
+ <table class="record" aria-label="复盘记录">
+  <thead><tr><th>日期</th><th>判断或调整</th><th>理由与待验证事项</th><th>后续结果</th></tr></thead>
+  <tbody id="BRK-B-records">
+   <tr><td data-label="日期">2026-12-13</td><td data-label="判断或调整">建卡 · 优先复核</td><td data-label="理由">确认承保利润与每股净资产的增长，跟踪 538.21 美元参考线附近的周线变化。</td><td data-label="后续结果"><textarea rows="2" aria-label="初始判断的后续结果" placeholder="待下期财报验证"></textarea></td></tr>
+  </tbody>
+ </table>
+
+<div class="source">
+<p><b>数据边界</b>　合并报表利润含投资波动。股本按 1 股 A 股相当于 1,500 股 B 股的经济权益折算，分部承保利润仍需核实。</p>
+<p><b>模拟口径</b>　TraderBridge 按 watchlist.toml 回放三年周线。距线 ＝（收盘价 − 参考线）÷ 收盘价，浮盈亏未计股息及交易费用。</p>
+<p><b>来源</b>　新浪美股及 Yahoo Finance 的<a href="https://query1.finance.yahoo.com/v8/finance/chart/BRK-B?period1=1778817600&amp;period2=1797206400&amp;interval=1d&amp;events=div,splits" rel="noopener noreferrer" target="_blank">日线行情</a>。财务数据取自 Yahoo Finance 的<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber" rel="noopener noreferrer" target="_blank">利润与股本</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome" rel="noopener noreferrer" target="_blank">营收与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders" rel="noopener noreferrer" target="_blank">非常规损益</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue" rel="noopener noreferrer" target="_blank">分红与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense" rel="noopener noreferrer" target="_blank">资产负债表</a>。另可查阅<a href="https://www.berkshirehathaway.com/reports.html" rel="noopener noreferrer" target="_blank">公司披露</a>。</p></div>
+<footer class="foot"><span>BRK.B　/　跟踪与仓位</span><span>TraderBridge　·　模拟持仓　/　02</span></footer>
+</section></main></article><article hidden class="view card" id="panel-KO" data-prefix="KO-" data-price="94.18" data-profit="144.2819646552206" data-shares="43.01549243" data-reported="146.29"><div class="tools" style="padding:0 0 10px"><p>修改下方测算参数，不影响建卡时的行情和持仓记录。</p><button id="KO-reset">重置本卡参数</button></div><main>
+<section class="sheet">
+<header class="mast"><div><div class="kicker">NYSE　·　可口可乐　/　策略模拟持仓</div><h1>KO 投资决策卡</h1><p>建卡日期 2026-12-13　·　财务数据截至 2026 年第三季度</p></div>
+<div class="price"><div class="kicker">2026-12-11 美股收盘</div><b>$94.18</b><p>美元 / 股</p></div></header>
+<div class="strip">
+<span>模拟入场日<b>2026-10-16</b></span><span>入场价<b>$93.90</b></span><span>持有天数<b>56 天</b></span>
+<span>模拟浮盈亏<b class="">+0.30%</b></span><span>参考止损线<b>$89.30</b></span><span>距参考线<b class="">+5.18%</b></span></div>
+<p class="notes"><b>模拟多头 · 持有</b>　周线策略按 KDJ 金叉入场、MACD 死叉退出。参考线仅用于预警，跌破后不会自动平仓。</p>
+<div class="summary"><b>观察定价能力　分红有现金覆盖，估值仍要求增长</b>三季度营收同比增长 7.4%，营业利润增长 11.3%，营业利润率由上年同期 32.2% 升至 33.4%。下一步要区分销量增长、提价、产品结构和汇率的贡献。</div>
+<div class="grid2"><div><h3>核心投资逻辑与竞争优势</h3><p>品牌、浓缩液配方、装瓶伙伴和零售渠道构成分销优势。核心饮料的高频消费与较轻的品牌运营模式，有利于把经营利润转化为可分配现金。</p></div><div><h3>增长假设</h3><p>无糖产品和新兴市场带动销量，适度提价和包装组合抵消糖、包装与物流成本。销量保持韧性，才能在维持利润率的同时支持分红增长。</p></div></div>
+<div class="section-title"><h2>估值隐含预期</h2><span class="aside">反推普通股股东应占利润的年复合增速</span></div>
+ <div class="inputs">
+  <label>测算股价（美元）<input id="KO-price" type="number" min="0.01" max="100000" step="any" value="94.18" required></label>
+  <label>持有期（年）<input id="KO-years" type="number" min="1" max="30" step="1" value="5" required></label>
+  <label>要求年化回报（%）<input id="KO-rate" type="number" min="0" max="60" step="any" value="10" required></label>
+  <label>期末市盈率（倍）<input id="KO-pe" type="number" min="1" max="100" step="any" value="25" required></label>
+ </div>
+ <div class="error" id="KO-valuationError" role="alert"></div>
+ <div class="metrics" aria-live="polite">
+  <div class="metric main"><span>隐含年增速 · 调整后利润</span><strong id="KO-growth">12.58%</strong></div>
+  <div class="metric"><span>期末所需利润（亿美元）</span><strong id="KO-needed">260.98</strong></div>
+  <div class="metric"><span>测算股价对应的调整后市盈率</span><strong id="KO-multiple">28.08 倍</strong></div>
+ </div>
+ <table class="scenario" aria-label="期末市盈率敏感性分析">
+ <thead><tr><th>期末市盈率</th><th>隐含年增速</th><th>所需期末每股利润</th><th>若利润年增 12%，年化回报</th></tr></thead>
+ <tbody id="KO-sensitivity"></tbody>
+ </table>
+
+<p class="valuation-note">按报表利润 146.29 亿美元反推，隐含年增速为 <b id="KO-rawGrowth">12.27%</b>。调整后利润为 <b>144.28 亿美元</b>，每股 3.35 美元。扣除约 2.01 亿美元税后非常规净收益。模型仅估算股价回报，未计分红。若 10% 目标包含现金股息，所需利润增速会相应降低。</p>
+<div class="formula notes"><p>隐含年增速 ＝（测算股价 ÷ 调整后每股利润 ÷ 期末市盈率）<sup>1 / 持有年数</sup> ×（1 ＋ 要求年化回报）− 1。</p>
+<p>按期末普通股 43.02 亿股估算，假设股本不变，不计股息、税费及汇率。调整后利润扣除数据商列示的税后非常规损益。</p></div>
+<div class="section-title"><h2>利润能转化为多少现金？</h2><span class="aside">截至 2026-09-30　·　单位为亿美元</span></div>
+<div class="cash"><div><h3>过去四季现金流</h3><div class="item"><span>经营现金流</span><b>162.27</b></div>
+<div class="item"><span>减去资本开支</span><b>19.45</b></div>
+<div class="item"><span>自由现金流</span><b>142.82</b></div></div>
+<div class="bars"><h3>各季度自由现金流</h3><div class="bar-row"><span>25 Q4</span><div class="track" style="--axis:2.00%"><i style="left:2.00%;right:auto;width:54.14%"></i></div><b>28.74</b></div><div class="bar-row"><span>26 Q1</span><div class="track" style="--axis:2.00%"><i style="left:2.00%;right:auto;width:33.06%"></i></div><b>17.55</b></div><div class="bar-row"><span>26 Q2</span><div class="track" style="--axis:2.00%"><i style="left:2.00%;right:auto;width:96.15%"></i></div><b>51.04</b></div><div class="bar-row"><span>26 Q3</span><div class="track" style="--axis:2.00%"><i style="left:2.00%;right:auto;width:85.70%"></i></div><b>45.49</b></div></div></div>
+<p>近四季现金分红合计 112.30 亿美元，自由现金流覆盖约 1.27 倍，分红后余约 30.52 亿美元。复核时需剔除季节性收款与一次性支付影响。</p>
+<footer class="foot"><span>KO　/　估值与现金流</span><span>TraderBridge　·　模拟持仓　/　01</span></footer>
+</section>
+<section class="sheet">
+<header class="minor-head"><h2>KO　季度决策与复盘</h2><p>复核时间　每周收盘及 2026 年第四季度财报披露后</p></header>
+<div class="section-title"><h2>确认指标</h2><span class="aside">研究判断与复核条件，可按投资期限调整</span></div>
+<table class="watch"><thead><tr><th>跟踪项</th><th>每季记录</th><th>何时重新评估</th></tr></thead><tbody><tr><td>销量与定价</td><td>拆分有机收入增速中的单箱销量、价格与产品组合，尤其关注北美和新兴市场。</td><td>连续两季价格上升而销量下降、市场份额走弱时，重新估计提价空间。</td></tr><tr><td>品牌与渠道</td><td>核对无糖饮料销量、重点品类份额、装瓶商库存和终端动销。</td><td>出货增长长期快于终端销售，或无糖新品无法抵消传统产品的销量下滑。</td></tr><tr><td>利润率</td><td>核对可比汇率下的营业利润率，区分原料成本、汇率和装瓶业务变动。</td><td>三季度报表营业利润率为 33.4%。若可比利润率连续两季同比下降，排查成本转嫁能力。</td></tr><tr><td>分红覆盖</td><td>跟踪近四季自由现金流与现金分红之比、净债务和利息负担。</td><td>覆盖倍数连续两个报告期低于 1，且借款上升，检查分红可持续性。</td></tr></tbody></table>
+<div class="flag"><b>逻辑失效条件</b>　核心品牌失去定价权，提价持续损害销量和份额，且经营现金流长期不足以承担必要投资和现金分红。</div>
+<div class="section-title"><h2>仓位管理</h2><span class="aside">压力测试示例　·　按组合净值计算</span></div>
+ <div class="inputs risk">
+  <label>个股假设跌幅（%）<input id="KO-shock" type="number" min="0.01" max="100" step="any" value="25" required></label>
+  <label>目标损失预算（%）<input id="KO-targetRisk" type="number" min="0" max="100" step="any" value="0.75" required></label>
+  <label>上限损失预算（%）<input id="KO-maxRisk" type="number" min="0" max="100" step="any" value="1.25" required></label>
+  <label>其他仓位合计（%）<input id="KO-other" type="number" min="0" max="100" step="any" placeholder="未提供"></label>
+ </div>
+ <div class="error" id="KO-riskError" role="alert"></div>
+ <div class="weight" aria-live="polite"><span>条件满足后目标权重<strong id="KO-target">3.00%</strong></span><span>最大权重<strong id="KO-cap">5.00%</strong></span><span>压力情景损失上限<strong id="KO-loss">1.25%</strong></span></div>
+
+<p class="notes">示例权重 ＝ 损失预算 ÷ 假设跌幅，受单股 30% 和组合总敞口 80% 限制。<span id="KO-exposureNote"></span>实盘权重未知，实际亏损可能超出预算。</p>
+<div class="rule"><b>考虑加仓</b><span>销量恢复、可比利润率企稳、现金分红持续有覆盖，并计入股息重新评估总回报后，再考虑加仓。若利润年增 12%，按上页参数折现并留出 15% 安全边际，情景测算价为 <b id="KO-entry">78.00 美元</b>。</span></div>
+<div class="rule"><b>考虑减仓</b><span>若销量与份额持续下降，或靠举债维持分红，调低权重。距参考线接近 5%，下一周复查。</span></div>
+<div class="section-title"><h2>复盘记录</h2><button id="KO-add">＋ 添加记录</button></div>
+ <table class="record" aria-label="复盘记录">
+  <thead><tr><th>日期</th><th>判断或调整</th><th>理由与待验证事项</th><th>后续结果</th></tr></thead>
+  <tbody id="KO-records">
+   <tr><td data-label="日期">2026-12-13</td><td data-label="判断或调整">建卡 · 跟踪</td><td data-label="理由">核实增长中销量与提价各占多少，检查自由现金流能否继续覆盖分红。</td><td data-label="后续结果"><textarea rows="2" aria-label="初始判断的后续结果" placeholder="待下期财报验证"></textarea></td></tr>
+  </tbody>
+ </table>
+
+<div class="source">
+<p><b>数据边界</b>　有机收入、单箱销量和汇率影响待分部披露核实。模拟浮盈及估值回报均未计股息。</p>
+<p><b>模拟口径</b>　TraderBridge 按 watchlist.toml 回放三年周线。距线 ＝（收盘价 − 参考线）÷ 收盘价，浮盈亏未计股息及交易费用。</p>
+<p><b>来源</b>　新浪美股及 Yahoo Finance 的<a href="https://query1.finance.yahoo.com/v8/finance/chart/KO?period1=1792123200&amp;period2=1797206400&amp;interval=1d&amp;events=div,splits" rel="noopener noreferrer" target="_blank">日线行情</a>。财务数据取自 Yahoo Finance 的<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber" rel="noopener noreferrer" target="_blank">利润与股本</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome" rel="noopener noreferrer" target="_blank">营收与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders" rel="noopener noreferrer" target="_blank">非常规损益</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue" rel="noopener noreferrer" target="_blank">分红与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense" rel="noopener noreferrer" target="_blank">资产负债表</a>。另可查阅<a href="https://investors.coca-colacompany.com/filings-reports" rel="noopener noreferrer" target="_blank">公司披露</a>。</p></div>
+<footer class="foot"><span>KO　/　跟踪与仓位</span><span>TraderBridge　·　模拟持仓　/　02</span></footer>
+</section></main></article><article hidden class="view card" id="panel-TSLA" data-prefix="TSLA-" data-price="349.17" data-profit="33.4605552918842" data-shares="39.52648559" data-reported="32.2"><div class="tools" style="padding:0 0 10px"><p>修改下方测算参数，不影响建卡时的行情和持仓记录。</p><button id="TSLA-reset">重置本卡参数</button></div><main>
+<section class="sheet">
+<header class="mast"><div><div class="kicker">NASDAQ　·　特斯拉　/　策略模拟持仓</div><h1>TSLA 投资决策卡</h1><p>建卡日期 2026-12-13　·　财务数据截至 2026 年第三季度</p></div>
+<div class="price"><div class="kicker">2026-12-11 美股收盘</div><b>$349.17</b><p>美元 / 股</p></div></header>
+<div class="strip">
+<span>模拟入场日<b>2026-08-21</b></span><span>入场价<b>$362.86</b></span><span>持有天数<b>112 天</b></span>
+<span>模拟浮盈亏<b class="warn">−3.77%</b></span><span>参考止损线<b>$310.13</b></span><span>距参考线<b class="">+11.18%</b></span></div>
+<p class="notes"><b>模拟多头 · 持有</b>　周线策略按 KDJ 金叉入场、MACD 死叉退出。参考线仅用于预警，跌破后不会自动平仓。</p>
+<div class="summary"><b>增长门槛很高　先验证汽车利润与新业务兑现</b>三季度营收同比下降 0.2%，营业利润下降 61.4%，营业利润率从上年同期 6.6% 降至 2.6%。利润基数较低，当前价格对未来利润恢复及新业务规模化十分敏感。</div>
+<div class="grid2"><div><h3>核心投资逻辑与竞争优势</h3><p>整车制造、电池和软件协同有机会降低单位成本。车队规模与充电网络支持软件服务，储能则提供独立于新车销售周期的第二条收入来源。</p></div><div><h3>增长假设</h3><p>汽车降本快于售价下调，储能交付增长并维持毛利。自动驾驶相关软件和服务要有可验证的付费、审批进展和单位盈利，才能纳入持续利润。</p></div></div>
+<div class="section-title"><h2>估值隐含预期</h2><span class="aside">反推普通股股东应占利润的年复合增速</span></div>
+ <div class="inputs">
+  <label>测算股价（美元）<input id="TSLA-price" type="number" min="0.01" max="100000" step="any" value="349.17" required></label>
+  <label>持有期（年）<input id="TSLA-years" type="number" min="1" max="30" step="1" value="5" required></label>
+  <label>要求年化回报（%）<input id="TSLA-rate" type="number" min="0" max="60" step="any" value="10" required></label>
+  <label>期末市盈率（倍）<input id="TSLA-pe" type="number" min="1" max="100" step="any" value="25" required></label>
+ </div>
+ <div class="error" id="TSLA-valuationError" role="alert"></div>
+ <div class="metrics" aria-live="polite">
+  <div class="metric main"><span>隐含年增速 · 调整后利润</span><strong id="TSLA-growth">92.70%</strong></div>
+  <div class="metric"><span>期末所需利润（亿美元）</span><strong id="TSLA-needed">889.10</strong></div>
+  <div class="metric"><span>测算股价对应的调整后市盈率</span><strong id="TSLA-multiple">412.47 倍</strong></div>
+ </div>
+ <table class="scenario" aria-label="期末市盈率敏感性分析">
+ <thead><tr><th>期末市盈率</th><th>隐含年增速</th><th>所需期末每股利润</th><th>若利润年增 12%，年化回报</th></tr></thead>
+ <tbody id="TSLA-sensitivity"></tbody>
+ </table>
+
+<p class="valuation-note">按报表利润 32.20 亿美元反推，隐含年增速为 <b id="TSLA-rawGrowth">94.19%</b>。调整后利润为 <b>33.46 亿美元</b>，每股 0.85 美元。加回约 1.26 亿美元税后非常规净损失。即便期末市盈率达到 50 倍，按五年、年化 10% 测算，所需利润增速仍约 67.76%。低基数放大了反推结果。</p>
+<div class="formula notes"><p>隐含年增速 ＝（测算股价 ÷ 调整后每股利润 ÷ 期末市盈率）<sup>1 / 持有年数</sup> ×（1 ＋ 要求年化回报）− 1。</p>
+<p>按期末普通股 39.53 亿股估算，假设股本不变，不计股息、税费及汇率。调整后利润扣除数据商列示的税后非常规损益。</p></div>
+<div class="section-title"><h2>利润能转化为多少现金？</h2><span class="aside">截至 2026-09-30　·　单位为亿美元</span></div>
+<div class="cash"><div><h3>过去四季现金流</h3><div class="item"><span>经营现金流</span><b>187.10</b></div>
+<div class="item"><span>减去资本开支</span><b>154.14</b></div>
+<div class="item"><span>自由现金流</span><b>32.96</b></div></div>
+<div class="bars"><h3>各季度自由现金流</h3><div class="bar-row"><span>25 Q4</span><div class="track" style="--axis:42.18%"><i style="left:42.18%;right:auto;width:51.92%"></i></div><b>14.20</b></div><div class="bar-row"><span>26 Q1</span><div class="track" style="--axis:42.18%"><i style="left:42.18%;right:auto;width:52.79%"></i></div><b>14.44</b></div><div class="bar-row loss"><span>26 Q2</span><div class="track" style="--axis:42.18%"><i style="left:2.00%;right:auto;width:40.18%"></i></div><b>−10.99</b></div><div class="bar-row"><span>26 Q3</span><div class="track" style="--axis:42.18%"><i style="left:42.18%;right:auto;width:55.97%"></i></div><b>15.31</b></div></div></div>
+<p>三季度自由现金流由二季度的 −10.99 亿美元回升至 15.31 亿美元。近四季自由现金流率约 3.2%，需观察资本开支和库存变化会否再次挤压现金。</p>
+<footer class="foot"><span>TSLA　/　估值与现金流</span><span>TraderBridge　·　模拟持仓　/　01</span></footer>
+</section>
+<section class="sheet">
+<header class="minor-head"><h2>TSLA　季度决策与复盘</h2><p>复核时间　每周收盘及 2026 年第四季度财报披露后</p></header>
+<div class="section-title"><h2>确认指标</h2><span class="aside">研究判断与复核条件，可按投资期限调整</span></div>
+<table class="watch"><thead><tr><th>跟踪项</th><th>每季记录</th><th>何时重新评估</th></tr></thead><tbody><tr><td>汽车业务</td><td>跟踪交付量、平均售价、库存天数和剔除监管积分的汽车毛利率。</td><td>降价后交付未改善，且连续两季汽车毛利率同比下行，检查固定成本利用率。</td></tr><tr><td>储能业务</td><td>核对储能部署量、分部毛利额及回款，区分项目交付节奏与持续增长。</td><td>部署增长但毛利额或现金回款没有同步改善，复核价格竞争和营运资本。</td></tr><tr><td>软件与自动驾驶</td><td>记录付费渗透率、确认的软件收入、监管许可和实际运营的单位经济性。</td><td>商业化时间反复推迟，或实际运营成本使毛利难以达到假设。相应下调增量利润。</td></tr><tr><td>现金与股本</td><td>比较自由现金流、资本开支和稀释后股数。三季度末普通股约 39.53 亿股。</td><td>新业务持续消耗现金且股本继续扩大，需上调每股盈利增长门槛。</td></tr></tbody></table>
+<div class="flag"><b>逻辑失效条件</b>　汽车业务无法通过降本修复利润率，储能与付费软件也未形成足够的新增利润，扩张长期依赖外部融资或股权稀释。</div>
+<div class="section-title"><h2>仓位管理</h2><span class="aside">压力测试示例　·　按组合净值计算</span></div>
+ <div class="inputs risk">
+  <label>个股假设跌幅（%）<input id="TSLA-shock" type="number" min="0.01" max="100" step="any" value="25" required></label>
+  <label>目标损失预算（%）<input id="TSLA-targetRisk" type="number" min="0" max="100" step="any" value="0.75" required></label>
+  <label>上限损失预算（%）<input id="TSLA-maxRisk" type="number" min="0" max="100" step="any" value="1.25" required></label>
+  <label>其他仓位合计（%）<input id="TSLA-other" type="number" min="0" max="100" step="any" placeholder="未提供"></label>
+ </div>
+ <div class="error" id="TSLA-riskError" role="alert"></div>
+ <div class="weight" aria-live="polite"><span>条件满足后目标权重<strong id="TSLA-target">3.00%</strong></span><span>最大权重<strong id="TSLA-cap">5.00%</strong></span><span>压力情景损失上限<strong id="TSLA-loss">1.25%</strong></span></div>
+
+<p class="notes">示例权重 ＝ 损失预算 ÷ 假设跌幅，受单股 30% 和组合总敞口 80% 限制。<span id="TSLA-exposureNote"></span>实盘权重未知，实际亏损可能超出预算。</p>
+<div class="rule"><b>考虑加仓</b><span>汽车毛利率连续两季改善、储能或软件有实质利润贡献，且在更保守的估值下仍有余量时，再考虑增持。若利润年增 12%，按上页参数折现并留出 15% 安全边际，情景测算价为 <b id="TSLA-entry">19.68 美元</b>。</span></div>
+<div class="rule"><b>考虑减仓</b><span>若毛利继续下降、现金流再次转负，或自动驾驶盈利假设无法验证，优先缩小风险预算。</span></div>
+<div class="section-title"><h2>复盘记录</h2><button id="TSLA-add">＋ 添加记录</button></div>
+ <table class="record" aria-label="复盘记录">
+  <thead><tr><th>日期</th><th>判断或调整</th><th>理由与待验证事项</th><th>后续结果</th></tr></thead>
+  <tbody id="TSLA-records">
+   <tr><td data-label="日期">2026-12-13</td><td data-label="判断或调整">建卡 · 跟踪</td><td data-label="理由">核实汽车毛利率修复、储能现金贡献及付费软件进展，重新测试高增长假设。</td><td data-label="后续结果"><textarea rows="2" aria-label="初始判断的后续结果" placeholder="待下期财报验证"></textarea></td></tr>
+  </tbody>
+ </table>
+
+<div class="source">
+<p><b>数据边界</b>　汽车分部毛利、付费渗透率及自动驾驶盈利能力待核实。估值按固定股本测算，股本扩张会增加每股增长压力。</p>
+<p><b>模拟口径</b>　TraderBridge 按 watchlist.toml 回放三年周线。距线 ＝（收盘价 − 参考线）÷ 收盘价，浮盈亏未计股息及交易费用。</p>
+<p><b>来源</b>　新浪美股及 Yahoo Finance 的<a href="https://query1.finance.yahoo.com/v8/finance/chart/TSLA?period1=1787284800&amp;period2=1797206400&amp;interval=1d&amp;events=div,splits" rel="noopener noreferrer" target="_blank">日线行情</a>。财务数据取自 Yahoo Finance 的<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber" rel="noopener noreferrer" target="_blank">利润与股本</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome" rel="noopener noreferrer" target="_blank">营收与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders" rel="noopener noreferrer" target="_blank">非常规损益</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue" rel="noopener noreferrer" target="_blank">分红与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense" rel="noopener noreferrer" target="_blank">资产负债表</a>。另可查阅<a href="https://ir.tesla.com/" rel="noopener noreferrer" target="_blank">公司披露</a>。</p></div>
+<footer class="foot"><span>TSLA　/　跟踪与仓位</span><span>TraderBridge　·　模拟持仓　/　02</span></footer>
+</section></main></article><article hidden class="view card" id="panel-AMZN" data-prefix="AMZN-" data-price="252.39" data-profit="806.5534897941607" data-shares="108.11" data-reported="1347.79"><div class="tools" style="padding:0 0 10px"><p>修改下方测算参数，不影响建卡时的行情和持仓记录。</p><button id="AMZN-reset">重置本卡参数</button></div><main>
+<section class="sheet">
+<header class="mast"><div><div class="kicker">NASDAQ　·　亚马逊　/　策略模拟持仓</div><h1>AMZN 投资决策卡</h1><p>建卡日期 2026-12-13　·　财务数据截至 2026 年第三季度</p></div>
+<div class="price"><div class="kicker">2026-12-11 美股收盘</div><b>$252.39</b><p>美元 / 股</p></div></header>
+<div class="strip">
+<span>模拟入场日<b>2026-11-06</b></span><span>入场价<b>$259.30</b></span><span>持有天数<b>35 天</b></span>
+<span>模拟浮盈亏<b class="warn">−2.66%</b></span><span>参考止损线<b>$220.91</b></span><span>距参考线<b class="">+12.47%</b></span></div>
+<p class="notes"><b>模拟多头 · 持有</b>　周线策略按 KDJ 金叉入场、MACD 死叉退出。参考线仅用于预警，跌破后不会自动平仓。</p>
+<div class="summary"><b>利润增长，现金承压　检验新增算力的回报</b>三季度营收同比增长 12.1%，营业利润增长 61.2%，营业利润率由 9.7% 升至 13.9%。近四季资本开支超过经营现金流 468.92 亿美元，算力投资的回收期值得跟踪。</div>
+<div class="grid2"><div><h3>核心投资逻辑与竞争优势</h3><p>Prime 会员与履约网络提升订单密度，第三方商家和零售广告提高流量价值。AWS 的企业客户基础与基础设施规模，提供另一条利润增长路径。</p></div><div><h3>增长假设</h3><p>AWS 新增容量逐步转为付费使用，收入增长能覆盖电力及折旧。零售业务通过更短配送距离和更高订单密度降低履约成本，同时保持用户黏性。</p></div></div>
+<div class="section-title"><h2>估值隐含预期</h2><span class="aside">反推普通股股东应占利润的年复合增速</span></div>
+ <div class="inputs">
+  <label>测算股价（美元）<input id="AMZN-price" type="number" min="0.01" max="100000" step="any" value="252.39" required></label>
+  <label>持有期（年）<input id="AMZN-years" type="number" min="1" max="30" step="1" value="5" required></label>
+  <label>要求年化回报（%）<input id="AMZN-rate" type="number" min="0" max="60" step="any" value="10" required></label>
+  <label>期末市盈率（倍）<input id="AMZN-pe" type="number" min="1" max="100" step="any" value="25" required></label>
+ </div>
+ <div class="error" id="AMZN-valuationError" role="alert"></div>
+ <div class="metrics" aria-live="polite">
+  <div class="metric main"><span>隐含年增速 · 调整后利润</span><strong id="AMZN-growth">16.86%</strong></div>
+  <div class="metric"><span>期末所需利润（亿美元）</span><strong id="AMZN-needed">1,757.77</strong></div>
+  <div class="metric"><span>测算股价对应的调整后市盈率</span><strong id="AMZN-multiple">33.83 倍</strong></div>
+ </div>
+ <table class="scenario" aria-label="期末市盈率敏感性分析">
+ <thead><tr><th>期末市盈率</th><th>隐含年增速</th><th>所需期末每股利润</th><th>若利润年增 12%，年化回报</th></tr></thead>
+ <tbody id="AMZN-sensitivity"></tbody>
+ </table>
+
+<p class="valuation-note">按报表利润 1,347.79 亿美元反推，隐含年增速为 <b id="AMZN-rawGrowth">5.46%</b>。调整后利润为 <b>806.55 亿美元</b>，每股 7.46 美元。扣除数据商列示的税后非常规净收益约 541.24 亿美元，投资损益的具体构成待核实。需用 AWS、广告及零售经营利润复核长期增长。</p>
+<div class="formula notes"><p>隐含年增速 ＝（测算股价 ÷ 调整后每股利润 ÷ 期末市盈率）<sup>1 / 持有年数</sup> ×（1 ＋ 要求年化回报）− 1。</p>
+<p>按期末普通股 108.11 亿股估算，假设股本不变，不计股息、税费及汇率。调整后利润扣除数据商列示的税后非常规损益。</p></div>
+<div class="section-title"><h2>利润能转化为多少现金？</h2><span class="aside">截至 2026-09-30　·　单位为亿美元</span></div>
+<div class="cash"><div><h3>过去四季现金流</h3><div class="item"><span>经营现金流</span><b>1,683.00</b></div>
+<div class="item"><span>减去资本开支</span><b>2,151.92</b></div>
+<div class="item loss"><span>自由现金流</span><b>−468.92</b></div></div>
+<div class="bars"><h3>各季度自由现金流</h3><div class="bar-row"><span>25 Q4</span><div class="track" style="--axis:69.30%"><i style="left:69.30%;right:auto;width:28.86%"></i></div><b>149.37</b></div><div class="bar-row loss"><span>26 Q1</span><div class="track" style="--axis:69.30%"><i style="left:34.20%;right:auto;width:35.10%"></i></div><b>−181.71</b></div><div class="bar-row loss"><span>26 Q2*</span><div class="track" style="--axis:69.30%"><i style="left:52.26%;right:auto;width:17.04%"></i></div><b>−88.21</b></div><div class="bar-row loss"><span>26 Q3</span><div class="track" style="--axis:69.30%"><i style="left:2.00%;right:auto;width:67.30%"></i></div><b>−348.37</b></div></div></div>
+<p>资本开支约为经营现金流的 1.28 倍。* 二季度自由现金流由近四季合计减去其余三季反推，约 −88.21 亿美元。租赁承诺和未来折旧也应纳入回报评估。</p>
+<footer class="foot"><span>AMZN　/　估值与现金流</span><span>TraderBridge　·　模拟持仓　/　01</span></footer>
+</section>
+<section class="sheet">
+<header class="minor-head"><h2>AMZN　季度决策与复盘</h2><p>复核时间　每周收盘及 2026 年第四季度财报披露后</p></header>
+<div class="section-title"><h2>确认指标</h2><span class="aside">研究判断与复核条件，可按投资期限调整</span></div>
+<table class="watch"><thead><tr><th>跟踪项</th><th>每季记录</th><th>何时重新评估</th></tr></thead><tbody><tr><td>AWS 与 AI</td><td>跟踪 AWS 收入增长、分部营业利润率、合同转化、服务器利用率和新增折旧。</td><td>新增算力投产后，收入增长持续落后于相关成本，云利润率连续两季同比下降。</td></tr><tr><td>零售履约</td><td>分开记录北美和国际零售利润率、每件配送成本、库存周转和订单密度。</td><td>订单增长但履约费用率持续上升，且国际业务利润率恶化。</td></tr><tr><td>广告与会员</td><td>核对广告收入增速、第三方卖家服务收入、复购与 Prime 会员留存。</td><td>广告增长伴随购物转化或卖家留存走弱，核实利润增长是否透支用户体验。</td></tr><tr><td>资本效率</td><td>跟踪经营现金流、现金资本开支、融资租赁与投资回收期。</td><td>若现金缺口连续两个报告期扩大且利用率未升，调低新增投入的回报预期。</td></tr></tbody></table>
+<div class="flag"><b>逻辑失效条件</b>　云业务新增投资的回报率长期低于资本成本，零售网络失去成本优势，广告和会员业务无法补偿利润及自由现金流的损失。</div>
+<div class="section-title"><h2>仓位管理</h2><span class="aside">压力测试示例　·　按组合净值计算</span></div>
+ <div class="inputs risk">
+  <label>个股假设跌幅（%）<input id="AMZN-shock" type="number" min="0.01" max="100" step="any" value="25" required></label>
+  <label>目标损失预算（%）<input id="AMZN-targetRisk" type="number" min="0" max="100" step="any" value="0.75" required></label>
+  <label>上限损失预算（%）<input id="AMZN-maxRisk" type="number" min="0" max="100" step="any" value="1.25" required></label>
+  <label>其他仓位合计（%）<input id="AMZN-other" type="number" min="0" max="100" step="any" placeholder="未提供"></label>
+ </div>
+ <div class="error" id="AMZN-riskError" role="alert"></div>
+ <div class="weight" aria-live="polite"><span>条件满足后目标权重<strong id="AMZN-target">3.00%</strong></span><span>最大权重<strong id="AMZN-cap">5.00%</strong></span><span>压力情景损失上限<strong id="AMZN-loss">1.25%</strong></span></div>
+
+<p class="notes">示例权重 ＝ 损失预算 ÷ 假设跌幅，受单股 30% 和组合总敞口 80% 限制。<span id="AMZN-exposureNote"></span>实盘权重未知，实际亏损可能超出预算。</p>
+<div class="rule"><b>考虑加仓</b><span>AWS 收入与利润同步扩张，零售履约费用率企稳，近四季现金缺口持续缩小，且估值留有余量时再评估。若利润年增 12%，按上页参数折现并留出 15% 安全边际，情景测算价为 <b id="AMZN-entry">173.48 美元</b>。</span></div>
+<div class="rule"><b>考虑减仓</b><span>若云利润率持续走弱且资本开支未放缓，或零售单位成本长期上升，降低风险预算。</span></div>
+<div class="section-title"><h2>复盘记录</h2><button id="AMZN-add">＋ 添加记录</button></div>
+ <table class="record" aria-label="复盘记录">
+  <thead><tr><th>日期</th><th>判断或调整</th><th>理由与待验证事项</th><th>后续结果</th></tr></thead>
+  <tbody id="AMZN-records">
+   <tr><td data-label="日期">2026-12-13</td><td data-label="判断或调整">建卡 · 跟踪</td><td data-label="理由">核对 AWS 新产能回款、零售履约费用率及近四季自由现金流缺口。</td><td data-label="后续结果"><textarea rows="2" aria-label="初始判断的后续结果" placeholder="待下期财报验证"></textarea></td></tr>
+  </tbody>
+ </table>
+
+<div class="source">
+<p><b>数据边界</b>　AWS 与零售分部数据待核实。二季度自由现金流采用差额推算，可能含四舍五入及口径调整。</p>
+<p><b>模拟口径</b>　TraderBridge 按 watchlist.toml 回放三年周线。距线 ＝（收盘价 − 参考线）÷ 收盘价，浮盈亏未计股息及交易费用。</p>
+<p><b>来源</b>　新浪美股及 Yahoo Finance 的<a href="https://query1.finance.yahoo.com/v8/finance/chart/AMZN?period1=1793941200&amp;period2=1797206400&amp;interval=1d&amp;events=div,splits" rel="noopener noreferrer" target="_blank">日线行情</a>。财务数据取自 Yahoo Finance 的<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber" rel="noopener noreferrer" target="_blank">利润与股本</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&amp;period1=1746057600&amp;period2=1797206400&amp;type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome" rel="noopener noreferrer" target="_blank">营收与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders" rel="noopener noreferrer" target="_blank">非常规损益</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue" rel="noopener noreferrer" target="_blank">分红与现金流</a>、<a href="https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&amp;period1=1746057600&amp;period2=1797206400&amp;type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense" rel="noopener noreferrer" target="_blank">资产负债表</a>。另可查阅<a href="https://ir.aboutamazon.com/quarterly-results/default.aspx" rel="noopener noreferrer" target="_blank">公司披露</a>。</p></div>
+<footer class="foot"><span>AMZN　/　跟踪与仓位</span><span>TraderBridge　·　模拟持仓　/　02</span></footer>
+</section></main></article><script>
+(()=>{
+'use strict';
+function updatePrintText(){
+ for(const field of document.querySelectorAll('input,textarea')){
+  let copy=field.nextElementSibling;
+  if(!copy || !copy.classList.contains('print-text')){
+   copy=document.createElement('span');
+   copy.className='print-text';
+   field.after(copy);
+  }
+  copy.textContent=field.value || (field.id.endsWith('-other')?'未提供':field.getAttribute('aria-label')==='初始判断的后续结果'?'待下期财报验证':'');
+ }
+}
+function saveCopy(){
+ updatePrintText();
+ const clone=document.documentElement.cloneNode(true);
+ const fields=document.querySelectorAll('input,textarea');
+ clone.querySelectorAll('input,textarea').forEach((item,i)=>{
+  if(item.tagName==='INPUT')item.setAttribute('value',fields[i].value);
+  else item.textContent=fields[i].value;
+ });
+ const blob=new Blob(['<!doctype html>\n',clone.outerHTML],{type:'text/html;charset=utf-8'});
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement('a');
+ link.href=url;
+ link.download=document.body.dataset.filename+'-'+new Date().toISOString().slice(0,10)+'.html';
+ link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+function register(root){
+ const byId = id => document.getElementById(root.dataset.prefix+id);
+ const profit = Number(root.dataset.profit);
+ const shares = Number(root.dataset.shares);
+ const reported = Number(root.dataset.reported);
+const perShare = profit / shares;
+const formatter = new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const number = n => formatter.format(n);
+const percent = n => number(n * 100) + '%';
+const valid = names => names.every(id => byId(id).validity.valid);
+const getNumber = id => byId(id).valueAsNumber;
+const show = (id, text) => { byId(id).textContent = text; };
+const defaults = {price:Number(root.dataset.price),years:5,rate:10,pe:25,shock:25,targetRisk:0.75,maxRisk:1.25,other:''};
+function valuation(){
+ const table=byId('sensitivity');
+ table.replaceChildren();
+ if(!valid(['price','years','rate','pe'])){
+  show('valuationError','请输入正股价、1 至 30 个整年、0% 至 60% 的回报率和 1 至 100 倍的市盈率。');
+  for(const key of ['growth','needed','multiple','rawGrowth','entry'])show(key,'—');
+  return;
+ }
+ show('valuationError','');
+ const price=getNumber('price'), years=getNumber('years'), rate=getNumber('rate')/100, pe=getNumber('pe');
+ const requiredPrice=price*(1+rate)**years;
+ const impliedGrowth=(multiple, earnings) => (requiredPrice/(multiple*earnings))**(1/years)-1;
+ show('growth',percent(impliedGrowth(pe,perShare)));
+ show('needed',number(requiredPrice*shares/pe));
+ show('multiple',number(price/perShare)+' 倍');
+ show('rawGrowth',percent(impliedGrowth(pe,reported/shares)));
+ show('entry',number(perShare*pe*(1.12/(1+rate))**years*0.85)+' 美元');
+ for(const ratio of [0.8,1,1.2]){
+  const multiple=pe*ratio;
+  const row=table.insertRow();
+  if(ratio===1)row.className='focus';
+  const projectedReturn=1.12*(perShare*multiple/price)**(1/years)-1;
+  for(const value of [Number(multiple.toFixed(2))+' 倍',percent(impliedGrowth(multiple,perShare)),'$'+number(requiredPrice/multiple),percent(projectedReturn)]){
+   row.insertCell().textContent=value;
+  }
+ }
+}
+function risk(){
+ const target=getNumber('targetRisk'), max=getNumber('maxRisk'), shock=getNumber('shock');
+ if(!valid(['targetRisk','maxRisk','shock','other']) || target>max){
+  show('riskError','请检查 0% 至 100% 的输入范围，跌幅须大于零，目标损失预算须小于或等于上限。');
+  for(const key of ['target','cap','loss'])show(key,'—');
+  show('exposureNote','');
+  return;
+ }
+ show('riskError','');
+ const provided=byId('other').value!=='';
+ const space=provided ? Math.max(0,0.80-getNumber('other')/100) : 0.80;
+ const cap=Math.min(max/shock,0.30,space);
+ show('target',percent(Math.min(target/shock,cap)));
+ show('cap',percent(cap));
+ show('loss',percent(cap*shock/100));
+ show('exposureNote',provided ? '按其他仓位计算，组合剩余空间为 '+percent(space)+'。' : '其他仓位尚未填写，示例暂按组合有充足空间计算。');
+}
+function addRecord(){
+ const row=byId('records').insertRow();
+ const names=['日期','判断或调整','理由与待验证事项','后续结果'];
+ const hints=['','观察、增持或减持','写下依据和下次要验证的事实','财报或实际结果'];
+ names.forEach((name,i)=>{
+  const cell=row.insertCell();
+  cell.dataset.label=name;
+  const field=document.createElement(i===0?'input':'textarea');
+  if(i===0)field.type='date';
+  else field.rows=2;
+  field.placeholder=hints[i];
+  field.setAttribute('aria-label',name);
+  cell.append(field);
+ });
+ return row;
+}
+root.querySelectorAll('.inputs input').forEach(field=>field.addEventListener('input',()=>{valuation();risk();}));
+byId('add').addEventListener('click',()=>addRecord().querySelector('input').focus());
+
+byId('reset').addEventListener('click',()=>{
+ for(const [name,value] of Object.entries(defaults))byId(name).value=value;
+ valuation();risk();
+});
+
+ if(byId('records').rows.length===1)addRecord();
+ valuation();
+ risk();
+}
+document.querySelectorAll('.card').forEach(register);
+function selectView(name){
+ const panel=document.getElementById('panel-'+name);
+ if(!panel)return;
+ document.querySelectorAll('.view').forEach(item=>{item.hidden=item!==panel});
+ document.querySelectorAll('.tabbar button').forEach(item=>item.setAttribute('aria-pressed',String(item.dataset.open===name)));
+ document.body.dataset.view=name;
+ document.title=panel.querySelector('h1').textContent+' · TraderBridge';
+ window.scrollTo(0,0);
+}
+document.querySelectorAll('button[data-open]').forEach(button=>button.addEventListener('click',()=>selectView(button.dataset.open)));
+document.getElementById('print').addEventListener('click',()=>window.print());
+document.getElementById('save').addEventListener('click',saveCopy);
+window.addEventListener('beforeprint',updatePrintText);
+selectView(document.body.dataset.view);
+updatePrintText();
+})();
+</script></body></html>
