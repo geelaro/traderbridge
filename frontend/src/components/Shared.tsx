@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, RefreshCw, X } from "lucide-react";
+import { AlertCircle, Crosshair, RefreshCw, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { riskText, riskTone, sentimentTone } from "../format";
 import type { Sentiment, Tone } from "../types";
 
 export function RiskBadge({ level }: { level: string | null | undefined }) {
-  return <span className={`risk-badge tone-${riskTone(level)}`}><span className="status-dot" />{riskText(level)}</span>;
+  const tone = riskTone(level);
+  const Icon = { red: TriangleAlert, yellow: Crosshair, green: ShieldCheck, neutral: AlertCircle }[tone];
+  return <span className={`status-chip tone-${tone}`}><Icon size={14} aria-hidden="true" />{riskText(level)}</span>;
 }
 
 export function SentimentTag({ sentiment }: { sentiment: Sentiment | null | undefined }) {

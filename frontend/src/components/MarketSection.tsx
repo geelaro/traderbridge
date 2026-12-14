@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Activity, AlertTriangle, TrendingUp } from "lucide-react";
-import { money, number, percent, regimeText, riskTone, shortDate, signedTone } from "../format";
+import { money, number, percent, regimeText, shortDate, signedTone } from "../format";
 import type { Benchmark, MarketState } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag, ToneValue } from "./Shared";
 
@@ -27,7 +27,7 @@ function MarketReadings({ data }: { data: MarketState }) {
       <div>
         <span>CNN 恐惧与贪婪指数</span>
         <strong className={`tone-text-${tone}`}>{number(cnn?.score ?? null, 0)}</strong>
-        <small className={`tone-text-${tone}`}>{label}</small>
+        <small className={`status-chip tone-${tone}`}>{label}</small>
       </div>
     </div>
   );
@@ -39,7 +39,7 @@ function BenchmarkCard({ item }: { item: Benchmark }) {
     <div className="benchmark-card">
       <div className="benchmark-head">
         <div><strong>{item.symbol}</strong><span>{item.label !== item.symbol ? item.label : "市场基准"}</span></div>
-        <span className={`benchmark-light tone-${riskTone(item.level)}`} title={item.level ? `风险状态：${item.level}` : "风险状态不可用"} />
+        <RiskBadge level={item.level} />
       </div>
       <div className="benchmark-main">
         <span className="benchmark-close">{item.close == null ? "情绪参考" : money(item.close, item.symbol)}</span>
