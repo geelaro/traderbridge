@@ -361,6 +361,42 @@ CI.  Don't suppress.
 4. Verify signals with daily scan: `pipenv run python daily.py`
 5. Only then run with futu: `pipenv run python live_trader.py --broker futu --daemon`
 
+## UI/UX Design Rules
+
+所有涉及前端界面设计、开发和优化的任务，默认遵循以下工作流程。
+
+### Codex 项目级调用
+
+- 在仓库根目录使用 `$ui-ux-pro-max`、`$frontend-design`、`$taste-skill` 和 `$impeccable`。按阶段读取 `.agents/skills/<名称>/SKILL.md`，从对应技能目录解析脚本、资源及参考资料。
+- 先核对目标页面和现有组件。视觉优化保留业务逻辑、数据含义、交易动作及风险颜色语义。
+- 验收时用真实浏览器验证桌面、平板和手机布局，检查键盘焦点、筛选、详情及加载、空白、错误状态。说明实际验证范围和未覆盖项。
+- 技能的来源版本、运行依赖和本地校验方法见 [项目技能说明](.agents/skills/README.md)。
+
+### 设计阶段
+
+- 使用 ui-ux-pro-max 确定设计系统。
+- 使用 frontend-design 确定视觉创意方向。
+
+### 开发阶段
+
+- 使用 taste-skill 提升视觉品质。
+- 保持组件、颜色、字体和间距一致。
+- 优先复用项目现有设计系统。
+
+### 验收阶段
+
+- 使用 impeccable 审查和优化界面。
+- 检查桌面端和移动端布局。
+- 在浏览器中检查实际渲染效果。
+
+### 默认审美偏好
+
+- 简洁、精致、现代、克制。
+- 参考 Linear、Stripe、Apple。
+- 强调排版、留白和信息层级。
+- 避免过度渐变、阴影及装饰性卡片。
+- 避免千篇一律的 AI 生成风格。
+
 ## Dashboard
 
 ```bash
