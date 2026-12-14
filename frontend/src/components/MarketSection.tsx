@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Activity, AlertTriangle, TrendingUp } from "lucide-react";
-import { money, number, percent, regimeText, shortDate, signedTone } from "../format";
+import { money, number, percent, regimeText, riskText, riskTone, shortDate, signedTone } from "../format";
 import type { Benchmark, MarketState } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag, ToneValue } from "./Shared";
 
@@ -14,15 +14,26 @@ const ratings: Record<string, [string, string]> = {
   "extreme greed": ["极度贪婪", "green"],
 };
 
+function vixStatus(value: number | null) {
+  if (value == null || value <= 0 || !Number.isFinite(value)) return null;
+  if (value < 18) return { label: "低波", tone: "green" };
+  if (value <= 30) return { label: "偏高", tone: "yellow" };
+  return { label: "极端恐慌", tone: "red" };
+}
+
 function MarketReadings({ data }: { data: MarketState }) {
+  const vix = vixStatus(data.vix);
   const cnn = data.fear_greed;
   const [label, tone] = cnn ? ratings[cnn.rating] ?? [cnn.rating, "neutral"] : ["暂无数据", "neutral"];
   return (
     <div className="market-readings">
       <div>
         <span>VIX 恐慌指数</span>
-        <strong className="vix-reading">{number(data.vix, 1)}</strong>
-        <small>{data.vix == null ? "暂无数据" : data.vix_source === "realtime" ? "实时" : `日线 · ${shortDate(data.vix_eod_as_of)}`}</small>
+        <div className="vix-reading">
+          <strong>{number(vix ? data.vix : null, 1)}</strong>
+          {vix && <small className={`status-chip tone-${vix.tone}`}>{vix.label}</small>}
+        </div>
+        <small>{!vix ? "暂无数据" : data.vix_source === "realtime" ? "实时" : `日线 · ${shortDate(data.vix_eod_as_of)}`}</small>
       </div>
       <div>
         <span>CNN 恐惧与贪婪指数</span>
@@ -39,7 +50,8 @@ function BenchmarkCard({ item }: { item: Benchmark }) {
     <div className="benchmark-card">
       <div className="benchmark-head">
         <div><strong>{item.symbol}</strong><span>{item.label !== item.symbol ? item.label : "市场基准"}</span></div>
-        <RiskBadge level={item.level} />
+        <span className={`benchmark-light tone-${riskTone(item.level)}`} role="img"
+          aria-label={riskText(item.level)} title={riskText(item.level)} />
       </div>
       <div className="benchmark-main">
         <span className="benchmark-close">{item.close == null ? "情绪参考" : money(item.close, item.symbol)}</span>
