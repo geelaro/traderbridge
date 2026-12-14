@@ -6,6 +6,7 @@ import { localToday, number, percent, shortDate, signedTone } from "../format";
 import type { ConfigurationResponse, SingleBacktestResponse, StrategyComparisonResponse } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
 import BacktestTrades from "./BacktestTrades";
+import Analog from "./Analog";
 import ForwardReturns from "./ForwardReturns";
 import SignalHistory from "./SignalHistory";
 import PortfolioResearch from "./PortfolioResearch";
@@ -141,6 +142,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/portfolio","组合回测",PortfolioResearch],
     ["/research/signals","历史信号",SignalHistory],
     ["/research/forward","信号有效性",ForwardReturns],
+    ["/research/analog","历史相似行情",Analog],
   ] as const;
   const [active,,View] = views.find(([href])=>href===path) ?? views[0];
   const dateSuffix = props.targetDate === localToday() ? "" : `?date=${encodeURIComponent(props.targetDate)}`;
