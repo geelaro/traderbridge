@@ -5,6 +5,7 @@ import { localToday, shortDate } from "./format";
 import type { DecisionSummary, MarketState, PositionsResponse, SignalsResponse } from "./types";
 import MarketSection from "./components/MarketSection";
 import PositionsSection from "./components/PositionsSection";
+import RiskPage from "./components/RiskPage";
 import PerformancePage from "./components/PerformancePage";
 import ResearchPage from "./components/ResearchPage";
 import { ProximitySection, SignalsSection } from "./components/SignalsSection";
@@ -20,7 +21,8 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const isResearch = window.location.pathname.startsWith("/research");
   const isPerformance = window.location.pathname.startsWith("/performance");
-  const isToday = !isResearch && !isPerformance;
+  const isRisk = window.location.pathname.startsWith("/risk");
+  const isToday = !isRisk && !isResearch && !isPerformance;
   const dateParam = `date=${encodeURIComponent(targetDate)}`;
   const summary = useApiResource<DecisionSummary>(!isToday ? null : `/api/v1/decision-summary?${dateParam}`, refreshKey);
   const market = useApiResource<MarketState>(!isToday ? null : `/api/v1/market-state?${dateParam}`, refreshKey);
@@ -33,7 +35,7 @@ export default function App() {
     else url.searchParams.set("date", targetDate);
     window.history.replaceState(null, "", url);
   }, [targetDate]);
-  useEffect(() => { document.title = `TraderBridge | ${isPerformance ? "绩效" : isResearch ? "研究" : "今日"}`; }, [isResearch, isPerformance]);
+  useEffect(() => { document.title = `TraderBridge | ${isRisk ? "风控" : isPerformance ? "绩效" : isResearch ? "研究" : "今日"}`; }, [isResearch, isPerformance, isRisk]);
   const isLoading = summary.loading || market.loading || signals.loading || positions.loading;
   const navDate = targetDate === localToday() ? "" : `?${dateParam}`;
 
@@ -46,16 +48,17 @@ export default function App() {
             <a href={`/${navDate}`} aria-current={isToday ? "page" : undefined}>今日</a>
             <a href={`/research${navDate}`} aria-current={isResearch ? "page" : undefined}>研究</a>
             <a href={`/performance${navDate}`} aria-current={isPerformance ? "page" : undefined}>绩效</a>
+            <a href={`/risk${navDate}`} aria-current={isRisk ? "page" : undefined}>风控</a>
           </nav>
           <div className="header-controls">
-            {!window.location.pathname.replace(/\/$/, "").endsWith("/decisions") && <label className="date-control" title="选择分析日期"><CalendarDays size={17} aria-hidden="true" />
+            {!isRisk && !window.location.pathname.replace(/\/$/, "").endsWith("/decisions") && <label className="date-control" title="选择分析日期"><CalendarDays size={17} aria-hidden="true" />
               <input type="date" value={targetDate} max={localToday()} onChange={(event) => event.target.value && setTargetDate(event.target.value)} aria-label="分析日期" />
             </label>}
             <button type="button" className={`icon-button refresh-button${isLoading ? " is-loading" : ""}`} onClick={refresh} title="刷新全部数据" aria-label="刷新全部数据" aria-busy={isLoading}><RefreshCw size={18} aria-hidden="true" /></button>
           </div>
         </div>
       </header>
-      {isPerformance ? <PerformancePage targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> : isResearch ? <ResearchPage targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> :
+      {isRisk ? <RiskPage refreshKey={refreshKey} onRetry={refresh} /> : isPerformance ? <PerformancePage targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> : isResearch ? <ResearchPage targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> :
         <main className="main-content">
           <div className="page-title-row"><h1>今日</h1><span className="page-date">{shortDate(targetDate)}</span></div>
           <SummaryBand data={summary.data} loading={summary.loading} error={summary.error} onRetry={refresh} />
