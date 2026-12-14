@@ -21,7 +21,7 @@ function MarketReadings({ data }: { data: MarketState }) {
     <div className="market-readings">
       <div>
         <span>VIX 恐慌指数</span>
-        <strong>{number(data.vix, 1)}</strong>
+        <strong className="vix-reading">{number(data.vix, 1)}</strong>
         <small>{data.vix == null ? "暂无数据" : data.vix_source === "realtime" ? "实时" : `日线 · ${shortDate(data.vix_eod_as_of)}`}</small>
       </div>
       <div>
@@ -34,6 +34,7 @@ function MarketReadings({ data }: { data: MarketState }) {
 }
 
 function BenchmarkCard({ item }: { item: Benchmark }) {
+  const score = item.sentiment.score;
   return (
     <div className="benchmark-card">
       <div className="benchmark-head">
@@ -42,12 +43,19 @@ function BenchmarkCard({ item }: { item: Benchmark }) {
       </div>
       <div className="benchmark-main">
         <span className="benchmark-close">{item.close == null ? "情绪参考" : money(item.close, item.symbol)}</span>
-        <SentimentTag sentiment={item.sentiment} />
+        <div className="benchmark-sentiment">
+          <SentimentTag sentiment={item.sentiment} />
+          {score != null && (
+            <span className="sentiment-scale" aria-hidden="true">
+              <i style={{ left: `${Math.max(0, Math.min(score, 100))}%` }} />
+            </span>
+          )}
+        </div>
       </div>
       <div className="benchmark-foot">
         <span>5日 <ToneValue tone={signedTone(item.return_5d_pct)}>{percent(item.return_5d_pct, 1, true)}</ToneValue></span>
         <span>20日 <ToneValue tone={signedTone(item.return_20d_pct)}>{percent(item.return_20d_pct, 1, true)}</ToneValue></span>
-        <span>截至 {shortDate(item.as_of)}</span>
+        <span className="benchmark-date">截至 {shortDate(item.as_of)}</span>
       </div>
     </div>
   );
@@ -59,6 +67,7 @@ export default function MarketSection({ data, loading, error, onRetry }: {
   error: string | null;
   onRetry: () => void;
 }) {
+  const latest = data?.trend[data.trend.length - 1];
   return (
     <section className="workspace-section market-section" aria-label="市场状态">
       <SectionHeader title="市场状态" subtitle={data?.benchmarks?.[0]?.as_of ? `行情截至 ${shortDate(data.benchmarks[0].as_of)}` : undefined}>
@@ -84,7 +93,12 @@ export default function MarketSection({ data, loading, error, onRetry }: {
                   <Suspense fallback={<div className="chart-loading" />}><TrendChart data={data.trend} /></Suspense>
                 </div>
               ) : <EmptyState title="走势数据不足" />}
-              <div className="chart-legend"><span className="legend-spy" />SPY <span className="legend-qqq" />QQQ</div>
+              {latest && data.trend.length > 1 && (
+                <div className="chart-legend">
+                  <span className="legend-spy" />SPY <strong>{percent(latest.spy, 1, true)}</strong>
+                  <span className="legend-qqq" />QQQ <strong>{percent(latest.qqq, 1, true)}</strong>
+                </div>
+              )}
             </div>
           </div>
           {data.top_risk_level === "high" && <div className="inline-warning"><AlertTriangle size={15} aria-hidden="true" />大盘上涨过热，追高风险偏高</div>}
