@@ -151,7 +151,7 @@ export interface DecisionSummary {
 }
 
 export interface ConfigurationResponse {
-  watchlist: Array<{ symbol: string; name: string; active: string }>;
+  watchlist: Array<{ symbol: string; name: string; active: string; monitor?: string[] }>;
   strategy_names: string[];
 }
 

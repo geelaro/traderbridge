@@ -236,6 +236,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .research-episode-list strong { color: #b94d52; }
 .research-indicators { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 16px; margin-top: 10px; }
 .research-indicators > div { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #edf1ee; }
+.research-indicators strong, .research-indicators span { min-width: 0; overflow-wrap: anywhere; }
 .research-indicators strong { color: #2b3b31; font-variant-numeric: tabular-nums; }
 .research-trade-list, .research-comparison-list { border-top: 1px solid #e3eae5; }
 .research-trade-grid { display: grid; grid-template-columns: minmax(100px, 1.1fr) 95px 88px 88px 92px 60px minmax(90px, 1fr); gap: 10px; align-items: center; }
@@ -340,7 +341,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   .brand strong { font-size: 15px; }
   .brand-mark { width: 29px; height: 29px; }
   .main-nav { order: 3; width: 100%; height: 34px; margin: 4px 0 0; gap: 4px; }
-  .main-nav a { padding: 0 13px; font-size: 11px; }
+  .main-nav a { padding: 0 10px; font-size: 11px; }
   .date-control { gap: 4px; padding: 0 7px; }
   .date-control svg { display: none; }
   .date-control input { min-width: 110px; max-width: 127px; font-size: 11px; }

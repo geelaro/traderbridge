@@ -5,6 +5,7 @@
 绩效页包括 `/performance`（盈亏分析）、`/performance/decisions`（决策复盘）和
 `/performance/operations`（运行记录）。分析日期仅影响盈亏和行情质量，决策、
 运行日志、近期成交与数据源统计均为当前滚动窗口。
+`/risk` 展示紧急停止状态和风险告警，`/settings` 展示当前观察列表、策略参数和运行配置。
 旧 Streamlit Dashboard 暂时保留用于对照。此阶段不迁移任何交易、配置保存、
 飞书推送或 Kill Switch 触发/重置操作。
 
