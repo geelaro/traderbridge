@@ -34,3 +34,6 @@ output/
 # Frontend build output
 frontend/node_modules/
 frontend/dist/
+
+# Local Codex skills
+/.agents/skills/
