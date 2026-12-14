@@ -6,6 +6,7 @@ import { localToday, number, percent, shortDate, signedTone } from "../format";
 import type { ConfigurationResponse, SingleBacktestResponse, StrategyComparisonResponse } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
 import BacktestTrades from "./BacktestTrades";
+import SignalHistory from "./SignalHistory";
 import PortfolioResearch from "./PortfolioResearch";
 
 const BacktestChart = lazy(() => import("./BacktestChart"));
@@ -132,14 +133,17 @@ function SingleResearch({ targetDate, refreshKey, onRetry }: { targetDate: strin
 }
 
 export default function ResearchPage(props: { targetDate: string; refreshKey: number; onRetry: () => void }) {
-  const isPortfolio = window.location.pathname === "/research/portfolio";
+  const path = window.location.pathname.replace(/\/$/, "");
+  const history = path === "/research/signals";
+  const isPortfolio = path === "/research/portfolio";
   const dateSuffix = props.targetDate === localToday() ? "" : `?date=${encodeURIComponent(props.targetDate)}`;
   return <main className="main-content research-content">
-    <div className="page-title-row"><h1>研究</h1><span className="page-date">{shortDate(props.targetDate)}</span></div>
+    <div className="page-title-row"><h1>研究</h1><span className="page-date">{history ? "截至当前" : shortDate(props.targetDate)}</span></div>
     <nav className="research-nav" aria-label="研究视图">
-      <a href={`/research${dateSuffix}`} aria-current={!isPortfolio ? "page" : undefined}>单标回测</a>
+      <a href={`/research${dateSuffix}`} aria-current={!history && !isPortfolio ? "page" : undefined}>单标回测</a>
       <a href={`/research/portfolio${dateSuffix}`} aria-current={isPortfolio ? "page" : undefined}>组合回测</a>
+      <a href={`/research/signals${dateSuffix}`} aria-current={history ? "page" : undefined}>历史信号</a>
     </nav>
-    {isPortfolio ? <PortfolioResearch {...props} /> : <SingleResearch {...props} />}
+    {history ? <SignalHistory {...props} /> : isPortfolio ? <PortfolioResearch {...props} /> : <SingleResearch {...props} />}
   </main>;
 }
