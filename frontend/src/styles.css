@@ -186,6 +186,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .signal-empty .empty-state { min-height: 52px; }
 .show-all-command { display: flex; margin: -12px auto 8px; }
 
+.card-files { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:16px; font-size:12px; }
+.card-files a { text-decoration:none; }
+.decision-frame { width:100%; height:80vh; border:1px solid #dfe6e2; background:white; }
 .research-primary { margin-top: 0; padding-top: 0; border-top: 0; }
 .analysis-form.research-form { grid-template-columns: repeat(auto-fit,minmax(min(155px,100%),1fr)); }
 .analysis-form button:disabled { cursor: wait; opacity: .65; }

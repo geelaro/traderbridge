@@ -6,6 +6,7 @@ import { localToday, number, percent, shortDate, signedTone } from "../format";
 import type { ConfigurationResponse, SingleBacktestResponse, StrategyComparisonResponse } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
 import BacktestTrades from "./BacktestTrades";
+import DecisionCards from "./DecisionCards";
 import Analog from "./Analog";
 import ForwardReturns from "./ForwardReturns";
 import SignalHistory from "./SignalHistory";
@@ -143,11 +144,12 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/signals","历史信号",SignalHistory],
     ["/research/forward","信号有效性",ForwardReturns],
     ["/research/analog","历史相似行情",Analog],
+    ["/research/cards","持仓决策卡",DecisionCards],
   ] as const;
   const [active,,View] = views.find(([href])=>href===path) ?? views[0];
   const dateSuffix = props.targetDate === localToday() ? "" : `?date=${encodeURIComponent(props.targetDate)}`;
   return <main className="main-content research-content">
-    <div className="page-title-row"><h1>研究</h1><span className="page-date">{history ? "截至当前" : shortDate(props.targetDate)}</span></div>
+    <div className="page-title-row"><h1>研究</h1><span className="page-date">{path === "/research/cards" ? "历史快照 · 2026.12.11" : history ? "截至当前" : shortDate(props.targetDate)}</span></div>
     <nav className="research-nav" aria-label="研究视图">
       {views.map(([href,title])=><a key={href} href={href+dateSuffix} aria-current={active===href?"page":undefined}>{title}</a>)}
 
