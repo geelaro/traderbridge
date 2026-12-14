@@ -74,6 +74,23 @@ class SignalItem(BaseModel):
     other_strategies: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class TriggerPath(BaseModel):
+    level: str
+    missing: list[str]
+    met: list[str]
+
+
+class StrategyAlert(BaseModel):
+    symbol: str
+    strategy: str
+    primary: bool
+    bar_date: str
+    action: str
+    action_label: str
+    level: str
+    paths: list[TriggerPath]
+
+
 class SignalsResponse(BaseModel):
     target_date: str
     requested_symbols: int
@@ -83,6 +100,8 @@ class SignalsResponse(BaseModel):
     scan_count: int
     strategy_distribution: dict[str, int]
     proximity: list[dict[str, Any]]
+    strategy_alerts: list[StrategyAlert]
+    alerts_unavailable: list[str]
     items: list[SignalItem]
     errors: list[str]
 

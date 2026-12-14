@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import pandas as pd
 
@@ -40,11 +40,14 @@ class SignalScanner:
         cache: Optional[CacheManager] = None,
         lookback_years: int = 3,
         weekly_anchor: str = "W-FRI",
+        *,
+        preview: Optional[Callable] = None,
     ):
         self.provider = provider
         self.cache = cache
         self.lookback_years = lookback_years
         self.weekly_anchor = weekly_anchor
+        self.preview = preview
         self._data_cache: Dict[str, pd.DataFrame] = {}  # symbol → daily df
         self._weekly_cache: Dict[str, pd.DataFrame] = {}  # symbol → weekly df
         self._proxy_cache: Optional[pd.DataFrame] = None  # shared proxy for ensemble
@@ -218,6 +221,12 @@ class SignalScanner:
                 "indicators": indicators,
                 "orphan": is_orphan,
             })
+            # Optional research enrichment stays out of persisted signals and live scans.
+            if self.preview is not None:
+                try:
+                    results[-1]["strategy_alerts"] = self.preview(strategy, df_sig, action_state)
+                except Exception as exc:
+                    logger.warning("策略预警不可用: %s %s: %s", symbol, strat_name, exc)
 
         return results
 

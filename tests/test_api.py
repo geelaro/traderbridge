@@ -114,8 +114,9 @@ def test_signals_are_research_only_and_do_not_persist(monkeypatch):
     provider = _Provider()
 
     class FakeScanner:
-        def __init__(self, provider_arg, cache, lookback_years):
+        def __init__(self, provider_arg, cache, lookback_years, preview):
             assert provider_arg is provider
+            assert preview is today.strategy_alerts
             assert cache is None
             assert lookback_years == 3
 
@@ -131,6 +132,8 @@ def test_signals_are_research_only_and_do_not_persist(monkeypatch):
                 "strategy": "spy_ma_breakout", "signal": 0,
                 "action": "hold", "action_reason": "",
                 "price": 162.0, "atr": 3.5, "bar_date": target_date,
+                "strategy_alerts": [{"action": "close_long", "level": "warn",
+                                     "paths": [{"level": "warn", "missing": ["止盈"], "met": []}]}],
                 "indicators": {"K": 50.0, "D": 50.2},
             }]
 
@@ -148,6 +151,9 @@ def test_signals_are_research_only_and_do_not_persist(monkeypatch):
     assert body["items"][0]["other_strategies"][0]["strategy"] == "spy_ma_breakout"
     assert body["scan_count"] == 2
     assert body["proximity"][0]["symbol"] == "AAPL"
+    assert body["strategy_alerts"][0]["action_label"] == "多头平仓"
+    assert not body["strategy_alerts"][0]["primary"]
+    assert body["strategy_alerts"][0]["paths"][0]["missing"] == ["止盈"]
 
 
 def test_position_watch_is_explicitly_simulated(monkeypatch):
@@ -785,7 +791,7 @@ def test_decision_summary_keeps_gate_analysis_read_only(tmp_path, monkeypatch):
     ))
 
     class FakeScanner:
-        def __init__(self, provider_arg, cache, lookback_years):
+        def __init__(self, provider_arg, cache, lookback_years, preview):
             assert cache is None
 
         def scan(self, config, target_date):

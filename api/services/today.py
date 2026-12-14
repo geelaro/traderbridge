@@ -11,6 +11,7 @@ import pandas as pd
 
 from analysis.hypothetical_positions import compute_hypothetical_positions
 from analysis.proximity import proximity_summary_by_symbol
+from analysis.strategy_alerts import LEVELS, strategy_alerts
 from analysis.risk_monitor import (
     compute_china_market_state,
     compute_directional_risk,
@@ -215,6 +216,7 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
     active_map = {item["symbol"]: item.get("active") for item in watchlist}
     scanner = SignalScanner(
         provider, cache=None,
+        preview=strategy_alerts,
         lookback_years=int(config.get("scanner", {}).get("lookback_years", 3)),
     )
     try:
@@ -231,10 +233,22 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
     context = {}
     counts = {action.value: 0 for action in TradeAction if action != TradeAction.HOLD}
     items = []
+    alerts = []
+    unavailable = set()
     for result in results:
+        symbol = result["symbol"]
+        strategy = result["strategy"]
+        if result.get("strategy_alerts") is None:
+            unavailable.add(f"{symbol} · {strategy}")
+        for alert in result.get("strategy_alerts") or []:
+            alerts.append({
+                **alert, "symbol": symbol, "strategy": strategy,
+                "primary": strategy == active_map.get(symbol),
+                "bar_date": result["bar_date"],
+                "action_label": action_label(alert),
+            })
         if not has_action(result):
             continue
-        symbol = result["symbol"]
         if symbol not in context:
             context[symbol] = _symbol_context(provider, symbol, start, end, errors)
         sentiment, directional, _ = context[symbol]
@@ -281,6 +295,8 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
             ],
         })
     items.sort(key=lambda item: (item["symbol"], not item["primary"], item["strategy"]))
+    alerts.sort(key=lambda item: (LEVELS.index(item["level"]), not item["primary"],
+                                  item["symbol"], item["strategy"]))
     return {
         "target_date": end,
         "requested_symbols": len(watchlist),
@@ -290,6 +306,8 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
         "scan_count": len(results),
         "strategy_distribution": dict(Counter(result["strategy"] for result in results)),
         "proximity": proximity_summary_by_symbol(results),
+        "strategy_alerts": alerts,
+        "alerts_unavailable": sorted(unavailable),
         "items": items,
         "errors": errors,
     }
