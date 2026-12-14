@@ -71,8 +71,10 @@ export default function App() {
           <SummaryBand data={summary.data} loading={summary.loading} error={summary.error} onRetry={refresh} />
           <MarketSection data={market.data} loading={market.loading} error={market.error} onRetry={refresh} />
           <SignalsSection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
-          <ProximitySection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
-          <PositionsSection data={positions.data} loading={positions.loading} error={positions.error} onRetry={refresh} />
+          <div className="watch-columns">
+            <ProximitySection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
+            <PositionsSection data={positions.data} loading={positions.loading} error={positions.error} onRetry={refresh} />
+          </div>
         </main>}
     </div>
   );

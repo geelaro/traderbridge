@@ -45,7 +45,7 @@ export default function PositionsSection({ data, loading, error, onRetry }: {
     .sort((a, b) => Number(b.near_stop) - Number(a.near_stop) || a.symbol.localeCompare(b.symbol)), [data, filter, query]);
 
   return (
-    <section className="workspace-section" aria-label="假设持仓">
+    <section className="workspace-section positions-section" aria-label="假设持仓">
       <SectionHeader title="假设持仓" subtitle={data ? `${data.near_stop_count} 个临近止损` : "策略回放"}>
         {data && <span className="section-count">{data.open_count}</span>}
       </SectionHeader>

@@ -533,6 +533,48 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   .metric-line { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 
+.signal-status { color:#52695f; font-size:13px; font-weight:600; }
+.quiet-signals .section-header { flex-wrap:wrap; gap:6px; margin-bottom:0; }
+.quiet-signals .data-note { margin-top:12px; }
+.watch-columns > section { min-width:0; }
+@media (min-width:1150px) {
+  .positions-section { display:grid; grid-template-columns:1fr auto; align-content:start; gap:12px; }
+  .positions-section > * { grid-column:1 / -1; }
+  .positions-section:has(.list-toolbar) > .section-header { grid-column:1; justify-content:flex-start; gap:10px; margin:0; }
+  .positions-section .list-toolbar { grid-column:2; margin:0; }
+  .positions-section .search-field { width:175px; }
+  .positions-section .section-count { min-width:26px; }
+  .positions-section .data-list { min-width:0; }
+  .watch-columns { display:grid; grid-template-columns:minmax(330px,1fr) minmax(695px,2.1fr); gap:28px; }
+  .watch-columns .proximity-row summary { grid-template-columns:64px 66px minmax(0,1fr) 16px; min-height:48px; padding-inline:5px; gap:8px; }
+  .watch-columns .proximity-details { padding:0 8px 10px 12px; overflow-wrap:anywhere; }
+  .watch-columns .position-grid { grid-template-columns:minmax(100px,1.2fr) 1fr 1fr 1fr minmax(90px,1fr) 84px 16px; gap:8px; }
+  .watch-columns .position-row { min-height:52px; }
+  .today-content .quiet-signals { margin-top:16px; padding-top:13px; }
+  .quiet-signals + .watch-columns > section { margin-top:13px; }
+}
+@media (min-width:761px) {
+  .summary-stats { align-items:stretch; }
+  .summary-stat { justify-content:flex-start; }
+  .summary-stat > strong { min-height:24px; }
+  .summary-stat small { font-size:11px; }
+  .benchmark-foot, .benchmark-head span:not(.benchmark-light), .chart-heading small, .chart-legend, .reason-details { color:#61746c; font-size:11px; }
+  .market-meta-row, .risk-badge, .summary-overline { font-size:12px; }
+  .data-list-head, .research-trade-head, .research-comparison-head, .records th { background:#edf3f0; color:#50665c; font-size:12px; font-weight:600; }
+  .data-list-head, .research-trade-head, .research-comparison-head { min-height:36px; }
+  .position-grid > :is(:nth-child(2),:nth-child(3),:nth-child(4)), .signal-grid > :nth-child(4) { justify-self:end; }
+  .position-grid > :nth-child(5) { justify-self:center; white-space:nowrap; }
+  .price-cell, .pnl-cell, .distance-cell, .date-cell, .strategy-cell, .proximity-level, .proximity-details li, .proximity-details h3, .proximity-row summary > span:nth-child(3) { font-size:12px; }
+  .proximity-row summary > strong, .symbol-cell strong { font-size:14px; }
+  .proximity-row summary > span:nth-child(3), .date-cell, .symbol-cell small { color:#64786f; }
+  .symbol-cell small { font-size:11px; }
+  .records table, .research-trade-row, .research-comparison-row, .search-field input { font-size:13px; }
+  .records tbody td { padding-block:11px; }
+  .metric-line div { font-size:12px; }
+  .metric-line strong { font-size:20px; font-variant-numeric:tabular-nums; }
+  .metric-line > div + div { border-left:1px solid #dae4de; padding-left:14px; }
+  .research-trade-row:hover, .research-comparison-row:hover { background:#eef5f1; }
+}
 @media (prefers-reduced-motion: reduce) {
   .skeleton-line { animation: none; }
   .refresh-button.is-loading svg { animation: none; }

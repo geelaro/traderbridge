@@ -73,9 +73,11 @@ export function SignalsSection({ data, loading, error, onRetry }: {
   }), [data, filter, query]);
 
   return (
-    <section className="workspace-section" aria-label="今日信号">
+    <section className={data?.items.length === 0 ? "workspace-section quiet-signals" : "workspace-section"} aria-label="今日信号">
       <SectionHeader title="今日信号" subtitle={data ? `${data.observed_symbols} / ${data.requested_symbols} 个标的已扫描` : undefined}>
-        {data && <span className="section-count">{data.items.length}</span>}
+        {data && (data.items.length ? <span className="section-count">{data.items.length}</span> :
+          <span className="signal-status">{data.observed_symbols === 0 ? "暂无扫描结果" :
+            data.missing_symbols.length ? "已扫描标的无策略动作" : "该日期无策略动作"}</span>)}
       </SectionHeader>
       {loading ? <LoadingBlock rows={4} /> : error || !data ? <ErrorBlock message={error ?? "信号不可用"} onRetry={onRetry} /> : (
         <>
@@ -105,8 +107,7 @@ export function SignalsSection({ data, loading, error, onRetry }: {
               </button>
             ))}
           </div>}
-          {visible.length === 0 && <div className="signal-empty"><EmptyState title={data.items.length === 0 ? "该日期无策略动作" : "没有匹配的信号"}
-            detail={data.items.length === 0 && data.missing_symbols.length > 0 ? "部分标的行情缺失，扫描覆盖率见上方" : undefined} /></div>}
+          {visible.length === 0 && data.items.length > 0 && <div className="signal-empty"><EmptyState title="没有匹配的信号"/></div>}
           <ErrorsNotice errors={data.errors} />
         </>
       )}
