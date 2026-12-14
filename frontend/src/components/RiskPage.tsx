@@ -1,3 +1,6 @@
+import RiskAnalytics from "./RiskAnalytics";
+import type { ViewProps } from "./AnalysisView";
+import { localToday } from "../format";
 import { useState } from "react";
 import { useApiResource } from "../api";
 import { ErrorBlock, LoadingBlock, SectionHeader } from "./Shared";
@@ -18,7 +21,21 @@ function Timeline({rows}:{rows:Alert[]}) {
   ])} />;
 }
 
-export default function RiskPage({refreshKey,onRetry}:{refreshKey:number;onRetry:()=>void}) {
+export default function RiskPage(props:ViewProps) {
+  const {refreshKey,onRetry,targetDate} = props;
+  const path = window.location.pathname.replace(/\/$/,"");
+  const dated = path === "/risk/analytics";
+  const suffix = targetDate===localToday() ? "" : "?date="+targetDate;
+  const tabs = {"/risk":"告警与状态","/risk/analytics":"风险量化"};
+  return <main className="main-content">
+    <div className="page-title-row"><h1>风控</h1><span className="page-date">{dated?targetDate:"截至当前"}</span></div>
+    <nav className="research-nav" aria-label="风控分类">{Object.entries(tabs).map(([href,title])=>
+      <a key={href} href={href+suffix} aria-current={path===href?"page":undefined}>{title}</a>)}</nav>
+    {dated ? <RiskAnalytics {...props}/> : <Alerts refreshKey={refreshKey} onRetry={onRetry}/>}
+  </main>;
+}
+
+function Alerts({refreshKey,onRetry}:Pick<ViewProps,"refreshKey"|"onRetry">) {
   const [days,setDays] = useState("30");
   const [kind,setKind] = useState("");
   const status = useApiResource<Status>("/api/v1/kill-switch/status",refreshKey);
@@ -26,8 +43,8 @@ export default function RiskPage({refreshKey,onRetry}:{refreshKey:number;onRetry
   if (kind) params.set("alert_type",kind);
   const {data,loading,error} = useApiResource<History>("/api/v1/history/alerts?"+params,refreshKey);
   const max = Math.max(1,...Object.values(data?.by_day ?? {}));
-  return <main className="main-content">
-    <div className="page-title-row"><h1>风控</h1><span className="page-date">截至当前</span></div>
+  return <>
+
     <SectionHeader title="紧急停止" subtitle="Kill Switch" />
     {status.loading ? <LoadingBlock rows={1}/> : !status.data ? <ErrorBlock message={status.error ?? "状态未知"} onRetry={onRetry}/> :
       <>
@@ -64,5 +81,5 @@ export default function RiskPage({refreshKey,onRetry}:{refreshKey:number;onRetry
           <Timeline rows={data.items} />
         </>}
     </section>
-  </main>;
+  </>;
 }

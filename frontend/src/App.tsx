@@ -16,7 +16,7 @@ const pages = [
   { path: "/", title: "今日", component: null, dated: true },
   { path: "/research", title: "研究", component: ResearchPage, dated: true },
   { path: "/performance", title: "绩效", component: PerformancePage, dated: true },
-  { path: "/risk", title: "风控", component: RiskPage, dated: false },
+  { path: "/risk", title: "风控", component: RiskPage, dated: true },
   { path: "/settings", title: "设置", component: SettingsPage, dated: false },
 ];
 
@@ -61,7 +61,7 @@ export default function App() {
 
           </nav>
           <div className="header-controls">
-            {page.dated && !["/performance/decisions", "/research/signals"].includes(path) && <label className="date-control" title="选择分析日期"><CalendarDays size={17} aria-hidden="true" />
+            {page.dated && !["/risk", "/performance/decisions", "/research/signals"].includes(path) && <label className="date-control" title="选择分析日期"><CalendarDays size={17} aria-hidden="true" />
               <input type="date" value={targetDate} max={localToday()} onChange={(event) => event.target.value && setTargetDate(event.target.value)} aria-label="分析日期" />
             </label>}
             <button type="button" className={`icon-button refresh-button${isLoading ? " is-loading" : ""}`} onClick={refresh} title="刷新全部数据" aria-label="刷新全部数据" aria-busy={isLoading}><RefreshCw size={18} aria-hidden="true" /></button>
