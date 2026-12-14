@@ -355,6 +355,23 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .other-strategies small { color: #909b95; }
 
 @media (min-width:761px) {
+  .research-form { padding:12px 14px; margin-bottom:16px; border-radius:5px; }
+  .research-form label, .research-form-field, .research-form select, .research-form input, .primary-button, .secondary-button { font-size:13px; }
+  .research-form label, .research-form-field { color:#52665f; font-weight:600; }
+  .research-result-heading { margin:16px 0 10px; }
+  .research-result-heading span, .research-metrics > div > span, .research-risk-strip span, .research-chart-legend { color:#5c7168; font-size:12px; }
+  .research-metrics > div { min-height:76px; gap:6px; padding:10px 16px; }
+  .research-metrics strong { font-size:22px; }
+  .research-chart-heading { margin-top:16px; }
+  .research-chart-heading h3 { font-size:15px; }
+  .research-chart { height:clamp(235px,34vh,380px); }
+  .research-chart-legend { gap:8px; }
+  .research-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); flex:1; gap:12px; }
+  .research-checks label { font-size:12px; }
+  .research-risk-strip strong { font-size:16px; }
+  .research-disclosure, .research-indicators { font-size:12px; }
+  .segmented-control button, .trade-toolbar select, .episode-select, .attribution-range select { font-size:12px; }
+  .research-form select:focus-visible, select:focus-visible, a:focus-visible { outline:2px solid #146c67; outline-offset:2px; }
   html { scroll-padding-top:72px; }
   .workspace-section { margin-top:22px; padding-top:18px; }
   .section-header { margin-bottom:14px; }
@@ -362,6 +379,15 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   .summary-band { min-height:108px; padding:14px 18px; }
   .summary-loading .skeleton-line { height:30px; }
   .section-subtitle, .summary-stat > span, .summary-stat small, .summary-context { font-size:12px; color:#60756c; }
+}
+@media (min-width:1080px) {
+  .research-form:not(.analysis-form) { grid-template-columns:minmax(200px,1fr) minmax(310px,1.5fr) minmax(165px,.6fr) auto; }
+  .research-form:not(.analysis-form) :is(label,.research-form-field) { flex-direction:row; align-items:center; gap:10px; }
+  .research-form:not(.analysis-form) label, .research-form-field { white-space:nowrap; }
+  .research-symbol-input, .portfolio-allocation, .portfolio-allocation button { flex:1; min-width:0; }
+  .research-form:not(.analysis-form) label select { flex:1; }
+  .research-primary > .section-header:not(:has(.section-actions)) { position:absolute; width:1px; height:1px; min-height:0; overflow:hidden; clip-path:inset(50%); }
+  .research-caution { font-size:12px; margin:8px 0 12px; }
 }
 @media (min-width:761px) and (max-width:1000px) {
   .main-nav a { padding:0 9px; }
