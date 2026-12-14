@@ -2,7 +2,7 @@ import RiskReport from "./RiskReport";
 import WhatIf from "./WhatIf";
 import RiskAnalytics from "./RiskAnalytics";
 import type { ViewProps } from "./AnalysisView";
-import { localToday } from "../format";
+import ViewNav from "./ViewNav";
 import { useState } from "react";
 import { useApiResource } from "../api";
 import { ErrorBlock, LoadingBlock, SectionHeader } from "./Shared";
@@ -27,12 +27,9 @@ export default function RiskPage(props:ViewProps) {
   const {refreshKey,onRetry,targetDate} = props;
   const path = window.location.pathname.replace(/\/$/,"");
   const dated = path === "/risk/analytics" || path === "/risk/what-if";
-  const suffix = targetDate===localToday() ? "" : "?date="+targetDate;
   const tabs = {"/risk":"告警与状态","/risk/analytics":"风险量化","/risk/what-if":"What-If","/risk/report":"综合报告"};
   return <main className="main-content">
-    <div className="page-title-row"><h1>风控</h1><span className="page-date">{dated?targetDate:"截至当前"}</span></div>
-    <nav className="research-nav" aria-label="风控分类">{Object.entries(tabs).map(([href,title])=>
-      <a key={href} href={href+suffix} aria-current={path===href?"page":undefined}>{title}</a>)}</nav>
+    <ViewNav title="风控" tabs={tabs} active={path} date={targetDate} note={dated ? undefined : "截至当前"}/>
     {path === "/risk/report" ? <RiskReport {...props}/> : path === "/risk/what-if" ? <WhatIf {...props}/> : dated ? <RiskAnalytics {...props}/> : <Alerts refreshKey={refreshKey} onRetry={onRetry}/>}
   </main>;
 }

@@ -2,7 +2,8 @@ import Operations from "./Operations";
 import Decisions from "./Decisions";
 import { useState } from "react";
 import { useApiResource } from "../api";
-import { localToday, money, percent, shortDate, signedTone } from "../format";
+import { money, percent, shortDate, signedTone } from "../format";
+import ViewNav from "./ViewNav";
 import { ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
 import { Metrics, Records } from "./Records";
 
@@ -76,11 +77,9 @@ const tabs = { "/performance": "盈亏分析", "/performance/decisions": "决策
 
 export default function PerformancePage(props: PageProps) {
   const path = window.location.pathname.replace(/\/$/, "");
-  const query = props.targetDate === localToday() ? "" : "?date=" + props.targetDate;
   return <main className="main-content">
-    <div className="page-title-row"><h1>绩效</h1><span className="page-date">{path.endsWith("/decisions") ? "截至当前" : shortDate(props.targetDate)}</span></div>
-    <nav className="research-nav" aria-label="绩效分类">{Object.entries(tabs).map(([href,label]) =>
-      <a key={href} href={href + query} aria-current={path === href ? "page" : undefined}>{label}</a>)}</nav>
+    <ViewNav title="绩效" tabs={tabs} active={path} date={props.targetDate}
+      note={path.endsWith("/decisions") ? "截至当前" : undefined}/>
     {path.endsWith("/decisions") ? <Decisions {...props} /> : path.endsWith("/operations") ?
       <Operations {...props} renderTrades={trades => <Trades trades={trades} />} /> : <Profit {...props} />}
   </main>;

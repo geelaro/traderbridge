@@ -2,7 +2,8 @@ import { lazy, Suspense, useState } from "react";
 import type { FormEvent } from "react";
 import { BarChart3, Play, Search } from "lucide-react";
 import { useApiResource } from "../api";
-import { localToday, number, percent, shortDate, signedTone } from "../format";
+import { number, percent, shortDate, signedTone } from "../format";
+import ViewNav from "./ViewNav";
 import type { ConfigurationResponse, SingleBacktestResponse, StrategyComparisonResponse } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
 import BacktestTrades from "./BacktestTrades";
@@ -153,14 +154,9 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/monte-carlo","蒙特卡洛",MonteCarlo],
   ] as const;
   const [active,,View] = views.find(([href])=>href===path) ?? views[0];
-  const dateSuffix = props.targetDate === localToday() ? "" : `?date=${encodeURIComponent(props.targetDate)}`;
   return <main className="main-content research-content">
-    <div className="page-title-row"><h1>研究</h1><span className="page-date">{path === "/research/cards" ? "历史快照 · 2026.12.11" : history ? "截至当前" : shortDate(props.targetDate)}</span></div>
-    <nav className="research-nav" aria-label="研究视图">
-      {views.map(([href,title])=><a key={href} href={href+dateSuffix} aria-current={active===href?"page":undefined}>{title}</a>)}
-
-
-    </nav>
+    <ViewNav title="研究" tabs={Object.fromEntries(views.map(([href,title])=>[href,title]))} active={active} date={props.targetDate}
+      note={path === "/research/cards" ? "历史快照 · 2026.12.11" : history ? "截至当前" : undefined}/>
     <View {...props}/>
   </main>;
 }

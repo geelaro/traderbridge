@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Activity, CalendarDays, RefreshCw } from "lucide-react";
+import { Activity, ChartNoAxesCombined, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck } from "lucide-react";
 import { useApiResource } from "./api";
-import { localToday, shortDate } from "./format";
+import { localToday } from "./format";
 import type { DecisionSummary, MarketState, PositionsResponse, SignalsResponse } from "./types";
 import MarketSection from "./components/MarketSection";
 import PositionsSection from "./components/PositionsSection";
@@ -13,11 +13,11 @@ import { ProximitySection, SignalsSection } from "./components/SignalsSection";
 import SummaryBand from "./components/SummaryBand";
 
 const pages = [
-  { path: "/", title: "今日", component: null, dated: true },
-  { path: "/research", title: "研究", component: ResearchPage, dated: true },
-  { path: "/performance", title: "绩效", component: PerformancePage, dated: true },
-  { path: "/risk", title: "风控", component: RiskPage, dated: true },
-  { path: "/settings", title: "设置", component: SettingsPage, dated: false },
+  { path: "/", title: "今日", icon: LayoutDashboard, component: null, dated: true },
+  { path: "/research", title: "研究", icon: Search, component: ResearchPage, dated: true },
+  { path: "/performance", title: "绩效", icon: ChartNoAxesCombined, component: PerformancePage, dated: true },
+  { path: "/risk", title: "风控", icon: ShieldCheck, component: RiskPage, dated: true },
+  { path: "/settings", title: "设置", icon: Settings, component: SettingsPage, dated: false },
 ];
 
 export default function App() {
@@ -55,13 +55,10 @@ export default function App() {
           <div className="brand"><span className="brand-mark"><Activity size={21} strokeWidth={2.3} aria-hidden="true" /></span><strong>TraderBridge</strong></div>
           <nav className="main-nav" aria-label="主导航">
             {pages.map(item => <a key={item.path} href={item.path + navDate}
-              aria-current={page === item ? "page" : undefined}>{item.title}</a>)}
-
-
-
+              aria-current={page === item ? "page" : undefined}><item.icon size={16} aria-hidden="true"/>{item.title}</a>)}
           </nav>
           <div className="header-controls">
-            {page.dated && !["/risk", "/risk/report", "/performance/decisions", "/research/signals", "/research/cards"].includes(path) && <label className="date-control" title="选择分析日期"><CalendarDays size={17} aria-hidden="true" />
+            {page.dated && !["/risk", "/risk/report", "/performance/decisions", "/research/signals", "/research/cards"].includes(path) && <label className="date-control" title="选择分析日期"><span>分析日期</span>
               <input type="date" value={targetDate} max={localToday()} onChange={(event) => event.target.value && setTargetDate(event.target.value)} aria-label="分析日期" />
             </label>}
             <button type="button" className={`icon-button refresh-button${isLoading ? " is-loading" : ""}`} onClick={refresh} title="刷新全部数据" aria-label="刷新全部数据" aria-busy={isLoading}><RefreshCw size={18} aria-hidden="true" /></button>
@@ -69,8 +66,8 @@ export default function App() {
         </div>
       </header>
       {Page ? <Page targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> :
-        <main className="main-content">
-          <div className="page-title-row"><h1>今日</h1><span className="page-date">{shortDate(targetDate)}</span></div>
+        <main className="main-content today-content">
+          <h1 className="visually-hidden">今日</h1>
           <SummaryBand data={summary.data} loading={summary.loading} error={summary.error} onRetry={refresh} />
           <MarketSection data={market.data} loading={market.loading} error={market.error} onRetry={refresh} />
           <SignalsSection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
