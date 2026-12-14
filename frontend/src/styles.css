@@ -30,10 +30,10 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 
 .visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .app-header { position:sticky; top:0; z-index:20; background: var(--ink); }
-.header-inner, .main-content { max-width: 1340px; margin-inline: auto; }
+.header-inner, .main-content { max-width: 1180px; margin-inline: auto; }
 .header-inner { min-height: 62px; padding: 0 30px; display: flex; align-items: center; gap: 21px; }
-@media (min-width: 1150px) {
-  .header-inner, .main-content { width: clamp(1115px, 92%, 1340px); }
+@media (min-width: 920px) {
+  .header-inner, .main-content { width: min(94%, max(1090px, 84%)); }
 }
 .brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .brand strong { font-size: 18px; font-weight: 720; color: #fff; }
@@ -422,7 +422,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   .research-primary > .section-header:not(:has(.section-actions)) { position:absolute; width:1px; height:1px; min-height:0; overflow:hidden; clip-path:inset(50%); }
   .research-caution { font-size:12px; margin:8px 0 12px; }
 }
-@media (min-width:761px) and (max-width:1000px) {
+@media (min-width:761px) and (max-width:1080px) {
   .main-nav a { padding:0 9px; }
   .header-inner { gap:10px; }
   .date-control span { display:none; }
@@ -587,7 +587,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   .positions-section .search-field { width:175px; }
   .positions-section .section-count { min-width:26px; }
   .positions-section .data-list { min-width:0; }
-  .watch-columns { display:grid; grid-template-columns:minmax(330px,1fr) minmax(695px,2.1fr); gap:28px; }
+  .watch-columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(695px,2.1fr); gap:24px; }
   .watch-columns .proximity-row summary { grid-template-columns:64px 66px minmax(0,1fr) 16px; min-height:48px; padding-inline:5px; gap:8px; }
   .watch-columns .proximity-details { padding:0 8px 10px 12px; overflow-wrap:anywhere; }
   .watch-columns .position-grid { grid-template-columns:minmax(100px,1.2fr) 1fr 1fr 1fr minmax(90px,1fr) 84px 16px; gap:8px; }
