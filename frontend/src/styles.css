@@ -401,13 +401,23 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   .view-bar .research-nav { display:none; }
   .view-bar select { display:block; max-width:100%; min-height:36px; border:1px solid #cbdad2; border-radius:4px; background:white; padding:0 8px; color:#176d57; font-size:13px; font-weight:650; }
 }
-@media (max-width: 1220px) {
+@media (min-width: 1024px) and (max-width: 1220px) {
+  .summary-band { grid-template-columns: minmax(0, 1fr) minmax(480px, 1.2fr); }
+  .summary-stat { padding-inline: 9px; }
+  .market-grid { gap: 16px; }
+  .market-chart-area { padding-left: 15px; }
+  .benchmark-card { padding-inline: 9px; }
+  .benchmark-foot { column-gap: 6px; }
+}
+@media (max-width: 1023px) {
   .summary-band { grid-template-columns: minmax(0, 1fr); gap: 15px; }
   .summary-stats { border-top: 1px solid #e8ece9; padding-top: 13px; }
   .summary-stat:first-child { border-left: 0; padding-left: 0; }
   .market-grid { grid-template-columns: minmax(0, 1fr); }
   .market-chart-area { border-left: 0; border-top: 1px solid #e1e8e4; padding: 18px 0 0; }
   .chart-frame { height: 190px; }
+}
+@media (max-width: 1220px) {
   .research-metrics, .research-risk-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .research-metrics > div:nth-child(4), .research-risk-strip > div:nth-child(4) { border-left: 0; }
   .research-metrics > div:nth-child(n+4) { border-top: 1px solid #e3eae5; }
