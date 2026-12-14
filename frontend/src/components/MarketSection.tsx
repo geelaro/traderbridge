@@ -30,7 +30,7 @@ function MarketReadings({ data }: { data: MarketState }) {
       <div>
         <span>VIX 恐慌指数</span>
         <div className="vix-reading">
-          <strong>{number(vix ? data.vix : null, 1)}</strong>
+          <strong className={`tone-text-${vix?.tone ?? "neutral"}`}>{number(vix ? data.vix : null, 1)}</strong>
           {vix && <small className={`status-chip tone-${vix.tone}`}>{vix.label}</small>}
         </div>
         <small>{!vix ? "暂无数据" : data.vix_source === "realtime" ? "实时" : `日线 · ${shortDate(data.vix_eod_as_of)}`}</small>

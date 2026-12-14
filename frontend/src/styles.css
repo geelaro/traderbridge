@@ -105,7 +105,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .status-chip.tone-yellow, .proximity-warn, .benchmark-sentiment .tone-yellow { color: #432900; background: #ffce54; }
 .status-chip.tone-green, .benchmark-sentiment .tone-green { color: #fff; background: var(--risk-green); }
 .benchmark-sentiment .sentiment-tag strong { font-size: inherit; }
-.summary-context > .status-chip, .market-meta-row > .status-chip { font-size: 13px; }
+.summary-context > .status-chip, .market-meta-row > .status-chip { font-size: 14px; }
 
 .workspace-section { margin-top: 30px; padding-top: 22px; border-top: 1px solid var(--line); }
 .section-header { min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
@@ -122,7 +122,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .market-readings > div { display: flex; align-items: center; gap: 10px; }
 .market-readings > div + div { border-left: 1px solid #cddad4; padding-left: 24px; }
 .market-readings strong { font-size: 24px; line-height: 1.2; font-weight: 750; font-variant-numeric: tabular-nums; }
-.vix-reading { display: inline-flex; align-items: center; gap: 6px; color: #166960; }
+.vix-reading { display: inline-flex; align-items: center; gap: 6px; }
 .market-readings small { font-size: 12px; }
 @media (max-width: 850px) {
   .market-section .section-actions, .market-readings { width: 100%; }
@@ -209,7 +209,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .proximity-row summary:hover { background: #eff5f1; }
 .proximity-row summary > strong { font-size: 12px; }
 .proximity-row summary > span:nth-child(3) { color: var(--muted); font-size: 11px; }
-.proximity-level { width: 56px; }
+.proximity-level { width: 56px; font-size: 11px; }
 .proximity-chevron { color: var(--muted); transition: transform .15s ease; }
 .proximity-row[open] .proximity-chevron { transform: rotate(90deg); }
 .proximity-details { padding: 0 14px 14px 92px; }
