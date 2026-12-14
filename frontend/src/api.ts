@@ -1,0 +1,70 @@
+import { useEffect, useState } from "react";
+
+interface Resource<T> {
+  data: T | null;
+  loading: boolean;
+  error: string | null;
+}
+
+function errorDetail(body: unknown): string | null {
+  if (!body || typeof body !== "object" || !("detail" in body)) return null;
+  const detail = body.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((item) => item?.msg ?? "参数无效").join("; ");
+  return null;
+}
+
+export function useApiResource<T>(path: string, refreshKey: number): Resource<T> {
+  const [resource, setResource] = useState<Resource<T>>({
+    data: null,
+    loading: true,
+    error: null,
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setResource({ data: null, loading: true, error: null });
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      if (active) setResource({ data: null, loading: false, error: "请求超时，请重试" });
+    }, 90000);
+
+    async function load() {
+      try {
+        const response = await fetch(path, {
+          signal: controller.signal,
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        let body: unknown;
+        try {
+          body = await response.json();
+        } catch {
+          throw new Error(response.ok ? "服务响应格式错误" : `服务暂不可用 (${response.status})`);
+        }
+        if (!response.ok) throw new Error(errorDetail(body) ?? `请求失败 (${response.status})`);
+        if (active) setResource({ data: body as T, loading: false, error: null });
+      } catch (error) {
+        if (active && !controller.signal.aborted) {
+          setResource({
+            data: null,
+            loading: false,
+            error: error instanceof Error ? error.message : "暂时无法获取数据",
+          });
+        }
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
+
+    void load();
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [path, refreshKey]);
+
+  return resource;
+}

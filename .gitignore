@@ -30,3 +30,7 @@ output/
 .idea/
 .vscode/
 .claude/
+
+# Frontend build output
+frontend/node_modules/
+frontend/dist/

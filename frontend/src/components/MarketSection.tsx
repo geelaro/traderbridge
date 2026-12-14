@@ -1,0 +1,75 @@
+import { lazy, Suspense } from "react";
+import { Activity, AlertTriangle, TrendingUp } from "lucide-react";
+import { money, number, percent, regimeText, riskTone, shortDate, signedTone } from "../format";
+import type { Benchmark, MarketState } from "../types";
+import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag, ToneValue } from "./Shared";
+
+const TrendChart = lazy(() => import("./TrendChart"));
+
+function BenchmarkCard({ item }: { item: Benchmark }) {
+  return (
+    <div className="benchmark-card">
+      <div className="benchmark-head">
+        <div><strong>{item.symbol}</strong><span>{item.label !== item.symbol ? item.label : "市场基准"}</span></div>
+        <span className={`benchmark-light tone-${riskTone(item.level)}`} title={item.level ? `风险状态：${item.level}` : "风险状态不可用"} />
+      </div>
+      <div className="benchmark-main">
+        <span className="benchmark-close">{item.close == null ? "情绪参考" : money(item.close, item.symbol)}</span>
+        <SentimentTag sentiment={item.sentiment} />
+      </div>
+      <div className="benchmark-foot">
+        <span>5日 <ToneValue tone={signedTone(item.return_5d_pct)}>{percent(item.return_5d_pct, 1, true)}</ToneValue></span>
+        <span>20日 <ToneValue tone={signedTone(item.return_20d_pct)}>{percent(item.return_20d_pct, 1, true)}</ToneValue></span>
+        <span>截至 {shortDate(item.as_of)}</span>
+      </div>
+    </div>
+  );
+}
+
+export default function MarketSection({ data, loading, error, onRetry }: {
+  data: MarketState | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  return (
+    <section className="workspace-section" aria-label="市场状态">
+      <SectionHeader title="市场状态" subtitle={data?.benchmarks?.[0]?.as_of ? `行情截至 ${shortDate(data.benchmarks[0].as_of)}` : undefined}>
+        {data && <div className="market-header-status"><RiskBadge level={data.level} /><span>VIX {number(data.vix, 1)}</span></div>}
+      </SectionHeader>
+      {loading ? <LoadingBlock rows={3} /> : error || !data ? <ErrorBlock message={error ?? "市场状态不可用"} onRetry={onRetry} /> : (
+        <>
+          <div className="market-grid">
+            <div className="market-overview">
+              <div className="market-meta-row">
+                <span><Activity size={15} aria-hidden="true" />{regimeText(data.regime)}</span>
+                <span>波动 {data.volatility === "HIGH" ? "偏高" : data.volatility === "LOW" ? "偏低" : data.volatility === "NORMAL" ? "正常" : "待定"}</span>
+                <span>VIX {data.vix_source === "realtime" ? "实时" : "日线"} · {shortDate(data.vix_eod_as_of)}</span>
+              </div>
+              <div className="benchmark-grid">
+                {data.benchmarks.map((item) => <BenchmarkCard key={item.symbol} item={item} />)}
+              </div>
+            </div>
+            <div className="market-chart-area">
+              <div className="chart-heading"><TrendingUp size={16} aria-hidden="true" /><span>相对走势</span><small>近 90 根 K 线 · 起点 0%</small></div>
+              {data.trend.length > 1 ? (
+                <div className="chart-frame" role="img" aria-label="SPY 与 QQQ 近 90 根 K 线的相对走势">
+                  <Suspense fallback={<div className="chart-loading" />}><TrendChart data={data.trend} /></Suspense>
+                </div>
+              ) : <EmptyState title="走势数据不足" />}
+              <div className="chart-legend"><span className="legend-spy" />SPY <span className="legend-qqq" />QQQ</div>
+            </div>
+          </div>
+          {data.top_risk_level === "high" && <div className="inline-warning"><AlertTriangle size={15} aria-hidden="true" />大盘上涨过热，追高风险偏高</div>}
+          {(data.reasons.length > 0 || data.top_risk_reasons.length > 0) && (
+            <details className="reason-details">
+              <summary>判定依据</summary>
+              <ul>{[...data.reasons, ...data.top_risk_reasons].map((reason, index) => <li key={index}>{reason}</li>)}</ul>
+            </details>
+          )}
+          <ErrorsNotice errors={data.errors} />
+        </>
+      )}
+    </section>
+  );
+}

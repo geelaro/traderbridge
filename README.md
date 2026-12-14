@@ -264,12 +264,30 @@ print_result(r)
 
 ### 2. Dashboard（5 min）
 
+新版“今日”工作台（只读）需要分别启动本地 API 和前端开发服务：
+
+```bash
+pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+在另一个终端运行：
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+访问 `http://127.0.0.1:5173`。页面展示决策摘要、市场状态、今日信号、
+接近触发和假设持仓；支持日期、筛选、搜索和详情查看，不会提交订单。
+API 目前没有鉴权，只应绑定本机回环地址。完整接口见
+[本地 Dashboard API](docs/local_api.md)。
+
+旧 Streamlit 界面仍保留研究、绩效、风控和设置等页面，以及尚未迁移的写操作：
+
 ```bash
 pipenv run streamlit run dashboard.py --server.port 8501 --server.headless true  # http://localhost:8501
 ```
-
-正在分批迁移到本地只读 API；第一批市场状态、信号和假设持仓接口见
-[本地 Dashboard API](docs/local_api.md)。旧界面在迁移完成前继续可用。
 
 - **单标 Tab**：选标的/策略 → 权益曲线 + 买卖点 + 策略对比
 - **组合 Tab**：多标组合回测 → 风险看板 + PnL 归因 + 交易明细筛选导出
