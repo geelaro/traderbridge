@@ -1,3 +1,4 @@
+import Operations from "./Operations";
 import Decisions from "./Decisions";
 import { useState } from "react";
 import { useApiResource } from "../api";
@@ -71,7 +72,7 @@ function Profit({ targetDate, refreshKey, onRetry }: PageProps) {
   </>;
 }
 
-const tabs = { "/performance": "盈亏分析", "/performance/decisions": "决策复盘" };
+const tabs = { "/performance": "盈亏分析", "/performance/decisions": "决策复盘", "/performance/operations": "运行记录" };
 
 export default function PerformancePage(props: PageProps) {
   const path = window.location.pathname.replace(/\/$/, "");
@@ -80,6 +81,7 @@ export default function PerformancePage(props: PageProps) {
     <div className="page-title-row"><h1>绩效</h1><span className="page-date">{path.endsWith("/decisions") ? "截至当前" : shortDate(props.targetDate)}</span></div>
     <nav className="research-nav" aria-label="绩效分类">{Object.entries(tabs).map(([href,label]) =>
       <a key={href} href={href + query} aria-current={path === href ? "page" : undefined}>{label}</a>)}</nav>
-    {path.endsWith("/decisions") ? <Decisions {...props} /> : <Profit {...props} />}
+    {path.endsWith("/decisions") ? <Decisions {...props} /> : path.endsWith("/operations") ?
+      <Operations {...props} renderTrades={trades => <Trades trades={trades} />} /> : <Profit {...props} />}
   </main>;
 }

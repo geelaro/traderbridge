@@ -1,7 +1,10 @@
 # 本地 Dashboard API
 
 旧 Dashboard 所需的只读数据与分析已迁入本地 API。新版 UI 已接入“今日”
-工作台，以及研究页的单标回测、组合回测和策略对照；其它页面将分批接入。
+工作台，以及研究页的单标回测、组合回测和策略对照。
+绩效页包括 `/performance`（盈亏分析）、`/performance/decisions`（决策复盘）和
+`/performance/operations`（运行记录）。分析日期仅影响盈亏和行情质量，决策、
+运行日志、近期成交与数据源统计均为当前滚动窗口。
 旧 Streamlit Dashboard 暂时保留用于对照。此阶段不迁移任何交易、配置保存、
 飞书推送或 Kill Switch 触发/重置操作。
 
