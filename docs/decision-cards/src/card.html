@@ -1,0 +1,71 @@
+<article{hidden} class="view card" id="panel-{key}" data-prefix="{key}-" data-price="{price}" data-profit="{profit}" data-shares="{shares}" data-reported="{reported}"><div class="tools" style="padding:0 0 10px"><p>修改下方测算参数，不影响建卡时的行情和持仓记录。</p><button id="{key}-reset">重置本卡参数</button></div><main>
+<section class="sheet">
+<header class="mast"><div><div class="kicker">{exchange}　·　{name}　/　策略模拟持仓</div><h1>{sym} 投资决策卡</h1><p>建卡日期 2026-12-13　·　财务数据截至 2026 年第三季度</p></div>
+<div class="price"><div class="kicker">2026-12-11 美股收盘</div><b>${price_display}</b><p>美元 / 股</p></div></header>
+<div class="strip">
+<span>模拟入场日<b>{entry_date}</b></span><span>入场价<b>${entry_price}</b></span><span>持有天数<b>{days_held} 天</b></span>
+<span>模拟浮盈亏<b class="{pnl_class}">{pnl}</b></span><span>参考止损线<b>${stop_price}</b></span><span>{riskword}<b class="{em}">{distance}</b></span></div>
+<p class="notes"><b>模拟多头 · 持有</b>　周线策略按 KDJ 金叉入场、MACD 死叉退出。参考线仅用于预警，跌破后不会自动平仓。</p>
+<div class="summary"><b>{headline}</b>{summary}</div>
+<div class="grid2"><div><h3>核心投资逻辑与竞争优势</h3><p>{thesis}</p></div><div><h3>增长假设</h3><p>{growth}</p></div></div>
+<div class="section-title"><h2>估值隐含预期</h2><span class="aside">反推普通股股东应占利润的年复合增速</span></div>
+ <div class="inputs">
+  <label>测算股价（美元）<input id="{key}-price" type="number" min="0.01" max="100000" step="any" value="{price:.2f}" required></label>
+  <label>持有期（年）<input id="{key}-years" type="number" min="1" max="30" step="1" value="5" required></label>
+  <label>要求年化回报（%）<input id="{key}-rate" type="number" min="0" max="60" step="any" value="10" required></label>
+  <label>期末市盈率（倍）<input id="{key}-pe" type="number" min="1" max="100" step="any" value="25" required></label>
+ </div>
+ <div class="error" id="{key}-valuationError" role="alert"></div>
+ <div class="metrics" aria-live="polite">
+  <div class="metric main"><span>隐含年增速 · {label}利润</span><strong id="{key}-growth">{implied}%</strong></div>
+  <div class="metric"><span>期末所需利润（亿美元）</span><strong id="{key}-needed">{needed}</strong></div>
+  <div class="metric"><span>测算股价对应的{label}市盈率</span><strong id="{key}-multiple">{multiple} 倍</strong></div>
+ </div>
+ <table class="scenario" aria-label="期末市盈率敏感性分析">
+ <thead><tr><th>期末市盈率</th><th>隐含年增速</th><th>所需期末每股利润</th><th>若利润年增 12%，年化回报</th></tr></thead>
+ <tbody id="{key}-sensitivity"></tbody>
+ </table>
+
+<p class="valuation-note">{note}{adjustment}</p>
+<div class="formula notes"><p>隐含年增速 ＝（测算股价 ÷ {label}每股利润 ÷ 期末市盈率）<sup>1 / 持有年数</sup> ×（1 ＋ 要求年化回报）− 1。</p>
+<p>按期末{sharelabel} 亿股估算，假设股本不变，不计股息、税费及汇率。{modelnote}</p></div>
+<div class="section-title"><h2>利润能转化为多少现金？</h2><span class="aside">截至 2026-09-30　·　单位为亿美元</span></div>
+<div class="cash"><div><h3>过去四季现金流</h3><div class="item"><span>经营现金流</span><b>{ocf}</b></div>
+<div class="item"><span>减去资本开支</span><b>{capex}</b></div>
+<div class="item{loss}"><span>自由现金流</span><b>{fcf}</b></div></div>
+<div class="bars"><h3>各季度自由现金流</h3>{bars}</div></div>
+<p>{cash}</p>
+<footer class="foot"><span>{sym}　/　估值与现金流</span><span>TraderBridge　·　模拟持仓　/　01</span></footer>
+</section>
+<section class="sheet">
+<header class="minor-head"><h2>{sym}　季度决策与复盘</h2><p>复核时间　每周收盘及 2026 年第四季度财报披露后</p></header>
+<div class="section-title"><h2>确认指标</h2><span class="aside">研究判断与复核条件，可按投资期限调整</span></div>
+<table class="watch"><thead><tr><th>跟踪项</th><th>每季记录</th><th>何时重新评估</th></tr></thead><tbody>{watch}</tbody></table>
+<div class="flag"><b>逻辑失效条件</b>　{failure}</div>
+<div class="section-title"><h2>仓位管理</h2><span class="aside">压力测试示例　·　按组合净值计算</span></div>
+ <div class="inputs risk">
+  <label>个股假设跌幅（%）<input id="{key}-shock" type="number" min="0.01" max="100" step="any" value="25" required></label>
+  <label>目标损失预算（%）<input id="{key}-targetRisk" type="number" min="0" max="100" step="any" value="0.75" required></label>
+  <label>上限损失预算（%）<input id="{key}-maxRisk" type="number" min="0" max="100" step="any" value="1.25" required></label>
+  <label>其他仓位合计（%）<input id="{key}-other" type="number" min="0" max="100" step="any" placeholder="未提供"></label>
+ </div>
+ <div class="error" id="{key}-riskError" role="alert"></div>
+ <div class="weight" aria-live="polite"><span>条件满足后目标权重<strong id="{key}-target">3.00%</strong></span><span>最大权重<strong id="{key}-cap">5.00%</strong></span><span>压力情景损失上限<strong id="{key}-loss">1.25%</strong></span></div>
+
+<p class="notes">示例权重 ＝ 损失预算 ÷ 假设跌幅，受单股 30% 和组合总敞口 80% 限制。<span id="{key}-exposureNote"></span>实盘权重未知，实际亏损可能超出预算。{own}</p>
+<div class="rule"><b>考虑加仓</b><span>{add}若利润年增 12%，按上页参数折现并留出 15% 安全边际，情景测算价为 <b id="{key}-entry">{scenario_price} 美元</b>。</span></div>
+<div class="rule"><b>考虑减仓</b><span>{trim}</span></div>
+<div class="section-title"><h2>复盘记录</h2><button id="{key}-add">＋ 添加记录</button></div>
+ <table class="record" aria-label="复盘记录">
+  <thead><tr><th>日期</th><th>判断或调整</th><th>理由与待验证事项</th><th>后续结果</th></tr></thead>
+  <tbody id="{key}-records">
+   <tr><td data-label="日期">2026-12-13</td><td data-label="判断或调整">建卡 · {priority}</td><td data-label="理由">{log}</td><td data-label="后续结果"><textarea rows="2" aria-label="初始判断的后续结果" placeholder="待下期财报验证"></textarea></td></tr>
+  </tbody>
+ </table>
+
+<div class="source">
+<p><b>数据边界</b>　{detail}</p>
+<p><b>模拟口径</b>　TraderBridge 按 watchlist.toml 回放三年周线。距线 ＝（收盘价 − 参考线）÷ 收盘价，浮盈亏未计股息及交易费用。</p>
+<p><b>来源</b>　新浪美股及 Yahoo Finance 的{chart_link}。财务数据取自 Yahoo Finance 的{links}。另可查阅{ir_link}。</p></div>
+<footer class="foot"><span>{sym}　/　跟踪与仓位</span><span>TraderBridge　·　模拟持仓　/　02</span></footer>
+</section></main></article>

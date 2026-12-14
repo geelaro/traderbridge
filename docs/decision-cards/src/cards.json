@@ -1,0 +1,342 @@
+{
+  "GOOGL": {
+    "name": "Alphabet",
+    "exchange": "NASDAQ",
+    "ir": "https://abc.xyz/investor/",
+    "focus": "先核对搜索变现，再看资本开支何时转化为现金。",
+    "headline": "优先复核　收盘价低于参考线，现金流连续两季为负",
+    "summary": "三季度营收同比增长 24.7%，营业利润增长 29.9%。搜索与云的增长需要覆盖新增算力投入。先核查 AI 搜索的变现能力，再判断盈利增长能否转化为现金。",
+    "thesis": "搜索与 YouTube 汇聚了用户和广告主。广告竞价系统、搜索分发和全球算力网络，既支撑广告业务，也为云计算及 AI 服务提供客户与基础设施。",
+    "growth": "AI 答案能带来更多有商业价值的查询，广告增量覆盖点击流失与推理成本。云业务提高现有算力的利用率，并在计入折旧后维持利润率。",
+    "adjustment": "剔除数据商列示的税后非常规净收益 1,057.47 亿美元，主要涉及证券投资损益。直接使用报表利润会显著降低增长门槛。",
+    "cash": "资本开支占经营现金流的 89.0%。二、三季度自由现金流分别为 −58.55 亿和 −90.65 亿美元。若支出高位持续，需要验证云订单能否带来足够回款。",
+    "monitor": [
+      [
+        "搜索与 YouTube",
+        "分别跟踪搜索及其他广告、YouTube 广告收入同比，并用固定地区和设备口径看搜索份额。",
+        "搜索收入连续两季同比下滑，且同期份额下降时，区分广告周期与用户流失。"
+      ],
+      [
+        "AI 搜索变现",
+        "优先核对每次查询收入与推理成本。数据不足时，参考付费点击、点击单价和流量获取成本。",
+        "AI 使用量上升但广告收入与利润率同步下降时，检查新增查询是否足以补偿点击流失。"
+      ],
+      [
+        "Google Cloud",
+        "跟踪云收入增速和云营业利润率，核对新增折旧、订单交付及算力利用率。",
+        "云收入增长而利润率连续两季同比收缩，检查定价、客户结构和闲置产能。"
+      ],
+      [
+        "自由现金流",
+        "近四季自由现金流率为 4.2%。持续跟踪资本开支占经营现金流比重和投入资本回报率。",
+        "连续两季现金流为负已触发复核。观察负值是否收窄、投入回报能否回升。"
+      ]
+    ],
+    "failure": "搜索份额持续流失，AI 广告贡献无法弥补传统搜索损失，或新增基础设施的长期资本回报持续低于资本成本。",
+    "add": "搜索广告连续两季增长，云利润率企稳，自由现金流连续两季转正，且周线风险提示解除后，再评估增持。",
+    "trim": "先复核参考线下方的风险。若搜索变现和现金流继续同步恶化，降低风险预算。跟踪周线退出信号。",
+    "log": "收盘价已低于参考线。复核搜索广告、云利润率及自由现金流改善幅度。",
+    "detail": "搜索份额、AI 单次查询收益和云利润率需从分部披露及运营数据进一步核实。",
+    "own": "应合并计算 GOOG 等同一发行人的敞口。",
+    "position": {
+      "entry_date": "2026-07-31",
+      "entry_price": 356.13,
+      "current_price": 268.85,
+      "stop_price": 310.8698141486736
+    },
+    "financials": {
+      "reported": 2353.1,
+      "unusual": 1290.52,
+      "tax_effect": 233.0488788299141,
+      "shares": 122.94,
+      "ocf": 1795.51,
+      "capex": 1598.04,
+      "quarterly_fcf": [
+        245.51,
+        101.16,
+        -58.55,
+        -90.65
+      ]
+    },
+    "chart": "https://query1.finance.yahoo.com/v8/finance/chart/GOOGL?period1=1785470400&period2=1797206400&interval=1d&events=div,splits",
+    "sources": {
+      "利润与股本": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&period1=1746057600&period2=1797206400&type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber",
+      "营收与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&period1=1746057600&period2=1797206400&type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome",
+      "非常规损益": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&period1=1746057600&period2=1797206400&type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders",
+      "分红与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&period1=1746057600&period2=1797206400&type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue",
+      "资产负债表": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/GOOGL?symbol=GOOGL&period1=1746057600&period2=1797206400&type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense"
+    }
+  },
+  "BRK.B": {
+    "name": "伯克希尔·哈撒韦 B",
+    "exchange": "NYSE",
+    "ir": "https://www.berkshirehathaway.com/reports.html",
+    "focus": "重点看承保纪律、每股净资产和闲置资金的再投资回报。",
+    "headline": "临近参考线　用每股净资产交叉核对估值",
+    "summary": "三季度末股东权益为 7,613.68 亿美元，折合每股 B 股净资产约 357.73 美元，收盘市净率约 1.57 倍。按五年、年化 10%、期末 1.5 倍市净率测算，每股净资产需年增约 10.97%。",
+    "thesis": "保险浮存金提供可投资资金，铁路、能源及制造业务贡献经营现金。分散的业务组合和充足流动性，使公司有能力在市场低迷时收购资产或回购股票。",
+    "growth": "承保长期盈利，使浮存金成本维持低位。管理层能在收购、回购和保留现金之间合理分配资金，推动每股经营收益与净资产增长。",
+    "adjustment": "采用报表归母利润，包含投资公允价值波动。统一使用 25 倍期末市盈率时门槛可能偏低。若改为 15 倍，五年年化 10% 所需利润增速为 10.70%。",
+    "cash": "保险赔付、浮存金和证券投资会影响现金流的解释。应同时检查保险承保结果、铁路和能源资本开支，以及每股净资产的长期变化。",
+    "monitor": [
+      [
+        "保险承保",
+        "分别跟踪 GEICO 与再保险承保利润、综合成本率及准备金变化。",
+        "剔除巨灾单次冲击后，综合成本率多季高于 100%，且准备金持续补提。"
+      ],
+      [
+        "浮存金与投资",
+        "记录浮存金规模、承保资金成本，以及现金和短期投资的可用规模。",
+        "浮存金增长伴随持续承保亏损，或现金收益下降且长期找不到合适的再投资机会。"
+      ],
+      [
+        "铁路与能源",
+        "检查 BNSF 运量与经营成本率、能源业务资本回报及监管成本回收。",
+        "多季运量走弱且单位成本上升，或监管与赔付风险持续吞噬项目收益。"
+      ],
+      [
+        "每股资本回报",
+        "按 A、B 股经济权益统一股本，跟踪每股净资产、每股经营利润和回购价格。",
+        "每股价值长期停滞，或回购溢价与并购成本持续高于可验证的资产回报。"
+      ]
+    ],
+    "failure": "承保纪律长期恶化，浮存金成本持续上升，同时主要经营子公司的现金回报和管理层资本配置能力明显下降。",
+    "add": "承保盈利持续、经营子公司回报稳定，且每股净资产估值也提供安全边际时，再评估增持。",
+    "trim": "距参考线不足 5%，优先复核。若承保亏损常态化或每股价值长期停滞，调低目标权重。",
+    "log": "确认承保利润与每股净资产的增长，跟踪 538.21 美元参考线附近的周线变化。",
+    "detail": "合并报表利润含投资波动。股本按 1 股 A 股相当于 1,500 股 B 股的经济权益折算，分部承保利润仍需核实。",
+    "own": "A、B 股应合并计算。",
+    "position": {
+      "entry_date": "2026-05-15",
+      "entry_price": 482.7,
+      "current_price": 560.72,
+      "stop_price": 538.2149902706544
+    },
+    "financials": {
+      "reported": 770.84,
+      "unusual": 0.0,
+      "tax_effect": 0.0,
+      "shares": 21.2835,
+      "ocf": 451.06,
+      "capex": 223.39,
+      "quarterly_fcf": [
+        49.9,
+        54.52,
+        55.7,
+        67.55
+      ]
+    },
+    "chart": "https://query1.finance.yahoo.com/v8/finance/chart/BRK-B?period1=1778817600&period2=1797206400&interval=1d&events=div,splits",
+    "sources": {
+      "利润与股本": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&period1=1746057600&period2=1797206400&type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber",
+      "营收与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&period1=1746057600&period2=1797206400&type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome",
+      "非常规损益": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&period1=1746057600&period2=1797206400&type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders",
+      "分红与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&period1=1746057600&period2=1797206400&type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue",
+      "资产负债表": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/BRK-B?symbol=BRK-B&period1=1746057600&period2=1797206400&type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense"
+    }
+  },
+  "KO": {
+    "name": "可口可乐",
+    "exchange": "NYSE",
+    "ir": "https://investors.coca-colacompany.com/filings-reports",
+    "focus": "核对销量与提价的组合，检查自由现金流对分红的覆盖。",
+    "headline": "观察定价能力　分红有现金覆盖，估值仍要求增长",
+    "summary": "三季度营收同比增长 7.4%，营业利润增长 11.3%，营业利润率由上年同期 32.2% 升至 33.4%。下一步要区分销量增长、提价、产品结构和汇率的贡献。",
+    "thesis": "品牌、浓缩液配方、装瓶伙伴和零售渠道构成分销优势。核心饮料的高频消费与较轻的品牌运营模式，有利于把经营利润转化为可分配现金。",
+    "growth": "无糖产品和新兴市场带动销量，适度提价和包装组合抵消糖、包装与物流成本。销量保持韧性，才能在维持利润率的同时支持分红增长。",
+    "adjustment": "扣除约 2.01 亿美元税后非常规净收益。模型仅估算股价回报，未计分红。若 10% 目标包含现金股息，所需利润增速会相应降低。",
+    "cash": "近四季现金分红合计 112.30 亿美元，自由现金流覆盖约 1.27 倍，分红后余约 30.52 亿美元。复核时需剔除季节性收款与一次性支付影响。",
+    "monitor": [
+      [
+        "销量与定价",
+        "拆分有机收入增速中的单箱销量、价格与产品组合，尤其关注北美和新兴市场。",
+        "连续两季价格上升而销量下降、市场份额走弱时，重新估计提价空间。"
+      ],
+      [
+        "品牌与渠道",
+        "核对无糖饮料销量、重点品类份额、装瓶商库存和终端动销。",
+        "出货增长长期快于终端销售，或无糖新品无法抵消传统产品的销量下滑。"
+      ],
+      [
+        "利润率",
+        "核对可比汇率下的营业利润率，区分原料成本、汇率和装瓶业务变动。",
+        "三季度报表营业利润率为 33.4%。若可比利润率连续两季同比下降，排查成本转嫁能力。"
+      ],
+      [
+        "分红覆盖",
+        "跟踪近四季自由现金流与现金分红之比、净债务和利息负担。",
+        "覆盖倍数连续两个报告期低于 1，且借款上升，检查分红可持续性。"
+      ]
+    ],
+    "failure": "核心品牌失去定价权，提价持续损害销量和份额，且经营现金流长期不足以承担必要投资和现金分红。",
+    "add": "销量恢复、可比利润率企稳、现金分红持续有覆盖，并计入股息重新评估总回报后，再考虑加仓。",
+    "trim": "若销量与份额持续下降，或靠举债维持分红，调低权重。距参考线接近 5%，下一周复查。",
+    "log": "核实增长中销量与提价各占多少，检查自由现金流能否继续覆盖分红。",
+    "detail": "有机收入、单箱销量和汇率影响待分部披露核实。模拟浮盈及估值回报均未计股息。",
+    "own": "",
+    "position": {
+      "entry_date": "2026-10-16",
+      "entry_price": 93.9,
+      "current_price": 94.18,
+      "stop_price": 89.30439869202084
+    },
+    "financials": {
+      "reported": 146.29,
+      "unusual": 2.43,
+      "tax_effect": 0.42196465522063004,
+      "shares": 43.01549243,
+      "ocf": 162.27,
+      "capex": 19.45,
+      "quarterly_fcf": [
+        28.74,
+        17.55,
+        51.04,
+        45.49
+      ]
+    },
+    "chart": "https://query1.finance.yahoo.com/v8/finance/chart/KO?period1=1792123200&period2=1797206400&interval=1d&events=div,splits",
+    "sources": {
+      "利润与股本": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&period1=1746057600&period2=1797206400&type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber",
+      "营收与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&period1=1746057600&period2=1797206400&type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome",
+      "非常规损益": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&period1=1746057600&period2=1797206400&type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders",
+      "分红与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&period1=1746057600&period2=1797206400&type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue",
+      "资产负债表": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/KO?symbol=KO&period1=1746057600&period2=1797206400&type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense"
+    }
+  },
+  "TSLA": {
+    "name": "特斯拉",
+    "exchange": "NASDAQ",
+    "ir": "https://ir.tesla.com/",
+    "focus": "对照利润增速门槛，核实汽车毛利及软件、储能实际贡献。",
+    "headline": "增长门槛很高　先验证汽车利润与新业务兑现",
+    "summary": "三季度营收同比下降 0.2%，营业利润下降 61.4%，营业利润率从上年同期 6.6% 降至 2.6%。利润基数较低，当前价格对未来利润恢复及新业务规模化十分敏感。",
+    "thesis": "整车制造、电池和软件协同有机会降低单位成本。车队规模与充电网络支持软件服务，储能则提供独立于新车销售周期的第二条收入来源。",
+    "growth": "汽车降本快于售价下调，储能交付增长并维持毛利。自动驾驶相关软件和服务要有可验证的付费、审批进展和单位盈利，才能纳入持续利润。",
+    "adjustment": "加回约 1.26 亿美元税后非常规净损失。即便期末市盈率达到 50 倍，按五年、年化 10% 测算，所需利润增速仍约 67.76%。低基数放大了反推结果。",
+    "cash": "三季度自由现金流由二季度的 −10.99 亿美元回升至 15.31 亿美元。近四季自由现金流率约 3.2%，需观察资本开支和库存变化会否再次挤压现金。",
+    "monitor": [
+      [
+        "汽车业务",
+        "跟踪交付量、平均售价、库存天数和剔除监管积分的汽车毛利率。",
+        "降价后交付未改善，且连续两季汽车毛利率同比下行，检查固定成本利用率。"
+      ],
+      [
+        "储能业务",
+        "核对储能部署量、分部毛利额及回款，区分项目交付节奏与持续增长。",
+        "部署增长但毛利额或现金回款没有同步改善，复核价格竞争和营运资本。"
+      ],
+      [
+        "软件与自动驾驶",
+        "记录付费渗透率、确认的软件收入、监管许可和实际运营的单位经济性。",
+        "商业化时间反复推迟，或实际运营成本使毛利难以达到假设。相应下调增量利润。"
+      ],
+      [
+        "现金与股本",
+        "比较自由现金流、资本开支和稀释后股数。三季度末普通股约 39.53 亿股。",
+        "新业务持续消耗现金且股本继续扩大，需上调每股盈利增长门槛。"
+      ]
+    ],
+    "failure": "汽车业务无法通过降本修复利润率，储能与付费软件也未形成足够的新增利润，扩张长期依赖外部融资或股权稀释。",
+    "add": "汽车毛利率连续两季改善、储能或软件有实质利润贡献，且在更保守的估值下仍有余量时，再考虑增持。",
+    "trim": "若毛利继续下降、现金流再次转负，或自动驾驶盈利假设无法验证，优先缩小风险预算。",
+    "log": "核实汽车毛利率修复、储能现金贡献及付费软件进展，重新测试高增长假设。",
+    "detail": "汽车分部毛利、付费渗透率及自动驾驶盈利能力待核实。估值按固定股本测算，股本扩张会增加每股增长压力。",
+    "own": "",
+    "position": {
+      "entry_date": "2026-08-21",
+      "entry_price": 362.86,
+      "current_price": 349.17,
+      "stop_price": 310.1303014127499
+    },
+    "financials": {
+      "reported": 32.2,
+      "unusual": -1.62,
+      "tax_effect": -0.35944470811580004,
+      "shares": 39.52648559,
+      "ocf": 187.1,
+      "capex": 154.14,
+      "quarterly_fcf": [
+        14.2,
+        14.44,
+        -10.99,
+        15.31
+      ]
+    },
+    "chart": "https://query1.finance.yahoo.com/v8/finance/chart/TSLA?period1=1787284800&period2=1797206400&interval=1d&events=div,splits",
+    "sources": {
+      "利润与股本": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&period1=1746057600&period2=1797206400&type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber",
+      "营收与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&period1=1746057600&period2=1797206400&type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome",
+      "非常规损益": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&period1=1746057600&period2=1797206400&type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders",
+      "分红与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&period1=1746057600&period2=1797206400&type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue",
+      "资产负债表": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/TSLA?symbol=TSLA&period1=1746057600&period2=1797206400&type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense"
+    }
+  },
+  "AMZN": {
+    "name": "亚马逊",
+    "exchange": "NASDAQ",
+    "ir": "https://ir.aboutamazon.com/quarterly-results/default.aspx",
+    "focus": "复核 AWS 新增算力利用率与零售履约效率，跟踪现金缺口。",
+    "headline": "利润增长，现金承压　检验新增算力的回报",
+    "summary": "三季度营收同比增长 12.1%，营业利润增长 61.2%，营业利润率由 9.7% 升至 13.9%。近四季资本开支超过经营现金流 468.92 亿美元，算力投资的回收期值得跟踪。",
+    "thesis": "Prime 会员与履约网络提升订单密度，第三方商家和零售广告提高流量价值。AWS 的企业客户基础与基础设施规模，提供另一条利润增长路径。",
+    "growth": "AWS 新增容量逐步转为付费使用，收入增长能覆盖电力及折旧。零售业务通过更短配送距离和更高订单密度降低履约成本，同时保持用户黏性。",
+    "adjustment": "扣除数据商列示的税后非常规净收益约 541.24 亿美元，投资损益的具体构成待核实。需用 AWS、广告及零售经营利润复核长期增长。",
+    "cash": "资本开支约为经营现金流的 1.28 倍。* 二季度自由现金流由近四季合计减去其余三季反推，约 −88.21 亿美元。租赁承诺和未来折旧也应纳入回报评估。",
+    "monitor": [
+      [
+        "AWS 与 AI",
+        "跟踪 AWS 收入增长、分部营业利润率、合同转化、服务器利用率和新增折旧。",
+        "新增算力投产后，收入增长持续落后于相关成本，云利润率连续两季同比下降。"
+      ],
+      [
+        "零售履约",
+        "分开记录北美和国际零售利润率、每件配送成本、库存周转和订单密度。",
+        "订单增长但履约费用率持续上升，且国际业务利润率恶化。"
+      ],
+      [
+        "广告与会员",
+        "核对广告收入增速、第三方卖家服务收入、复购与 Prime 会员留存。",
+        "广告增长伴随购物转化或卖家留存走弱，核实利润增长是否透支用户体验。"
+      ],
+      [
+        "资本效率",
+        "跟踪经营现金流、现金资本开支、融资租赁与投资回收期。",
+        "若现金缺口连续两个报告期扩大且利用率未升，调低新增投入的回报预期。"
+      ]
+    ],
+    "failure": "云业务新增投资的回报率长期低于资本成本，零售网络失去成本优势，广告和会员业务无法补偿利润及自由现金流的损失。",
+    "add": "AWS 收入与利润同步扩张，零售履约费用率企稳，近四季现金缺口持续缩小，且估值留有余量时再评估。",
+    "trim": "若云利润率持续走弱且资本开支未放缓，或零售单位成本长期上升，降低风险预算。",
+    "log": "核对 AWS 新产能回款、零售履约费用率及近四季自由现金流缺口。",
+    "detail": "AWS 与零售分部数据待核实。二季度自由现金流采用差额推算，可能含四舍五入及口径调整。",
+    "own": "",
+    "position": {
+      "entry_date": "2026-11-06",
+      "entry_price": 259.3,
+      "current_price": 252.39,
+      "stop_price": 220.908633641059
+    },
+    "financials": {
+      "reported": 1347.79,
+      "unusual": 696.81,
+      "tax_effect": 155.5734897941607,
+      "shares": 108.11,
+      "ocf": 1683.0,
+      "capex": 2151.92,
+      "quarterly_fcf": [
+        149.37,
+        -181.71,
+        null,
+        -348.37
+      ]
+    },
+    "chart": "https://query1.finance.yahoo.com/v8/finance/chart/AMZN?period1=1793941200&period2=1797206400&interval=1d&events=div,splits",
+    "sources": {
+      "利润与股本": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&period1=1746057600&period2=1797206400&type=trailingNetIncome,trailingNetIncomeCommonStockholders,trailingTotalUnusualItems,trailingTaxEffectOfUnusualItems,trailingNormalizedIncome,quarterlyOrdinarySharesNumber",
+      "营收与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&period1=1746057600&period2=1797206400&type=trailingOperatingRevenue,trailingOperatingCashFlow,trailingCapitalExpenditure,trailingFreeCashFlow,quarterlyFreeCashFlow,quarterlyOperatingRevenue,quarterlyOperatingIncome",
+      "非常规损益": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&period1=1746057600&period2=1797206400&type=quarterlyGainOnSaleOfSecurity,quarterlyTotalUnusualItems,quarterlyTaxEffectOfUnusualItems,quarterlyNormalizedIncome,quarterlyNetIncome,quarterlyNetIncomeCommonStockholders",
+      "分红与现金流": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&period1=1746057600&period2=1797206400&type=quarterlyOperatingCashFlow,quarterlyCapitalExpenditure,quarterlyRepurchaseOfCapitalStock,quarterlyCashDividendsPaid,quarterlyStockBasedCompensation,quarterlyGrossProfit,quarterlyTotalRevenue",
+      "资产负债表": "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/AMZN?symbol=AMZN&period1=1746057600&period2=1797206400&type=quarterlyStockholdersEquity,quarterlyPeRatio,quarterlyMarketCap,quarterlyShareIssued,quarterlyCashCashEquivalentsAndShortTermInvestments,quarterlyTotalDebt,quarterlyOperatingExpense"
+    }
+  }
+}
