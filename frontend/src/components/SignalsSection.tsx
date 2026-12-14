@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Crosshair, Search, TriangleAlert } from "lucide-react";
 import { actionReasonText, actionTone, isIndicatorOnly, money, number, percent, riskTone, shortDate } from "../format";
-import type { ProximityItem, SignalItem, SignalsResponse } from "../types";
+import type { StrategyAlert, SignalItem, SignalsResponse } from "../types";
 import { Drawer, EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag } from "./Shared";
 
 type SignalFilter = "all" | "open" | "close";
@@ -116,22 +116,45 @@ export function SignalsSection({ data, loading, error, onRetry }: {
   );
 }
 
-function ProximityRow({ item }: { item: ProximityItem }) {
+const strategyNames: Record<string, string> = {
+  weekly_macd_kdj: "周线 MACD+KDJ",
+  weekly_macd: "周线 MACD",
+  daily_macd_kdj: "日线 MACD+KDJ",
+  spy_ma_breakout: "SPY 均线突破",
+  donchian_breakout: "唐奇安突破",
+  turtle_trading: "海龟交易",
+  trend_follower: "趋势跟踪",
+  atr_breakout: "ATR 突破",
+  rsi2_mean_reversion: "RSI 均值回归",
+};
+
+function ProximityRow({ item }: { item: StrategyAlert }) {
+  const level = item.level;
+  const role = item.primary ? "主策略" : "监控";
   return (
     <details className="proximity-row">
       <summary>
-        <span className={`proximity-level proximity-${item.max_level}`}>
-          {item.max_level === "alert" ? <TriangleAlert size={15} aria-hidden="true" /> : <Crosshair size={15} aria-hidden="true" />}
-          {item.max_level === "alert" ? "临界" : item.max_level === "warn" ? "接近" : "关注"}
+        <span className={`proximity-level proximity-${level}`}>
+          {level === "alert" ? <TriangleAlert size={15} aria-hidden="true" /> : <Crosshair size={15} aria-hidden="true" />}
+          {level === "alert" ? "临界" : level === "warn" ? "接近" : "关注"}
         </span>
         <strong>{item.symbol}</strong>
-        <span>{item.n_strategies} 个策略 · {item.n_warnings} 项提示</span>
+        <span className="preview-action">
+          <b className={`tone-text-${actionTone(item.action)}`}>{item.action_label}</b>
+          <span>差 {item.paths[0].missing.length} 项</span>
+          <small>{isIndicatorOnly(item.symbol) ? "大盘指标 · " : ""}{role} · {strategyNames[item.strategy] ?? item.strategy}</small>
+        </span>
         <ChevronRight size={16} className="proximity-chevron" aria-hidden="true" />
       </summary>
       <div className="proximity-details">
-        {Object.entries(item.by_strategy).map(([strategy, warnings]) => <div key={strategy}>
-          <h3>{strategy}</h3>
-          <ul>{warnings.map((warning, index) => <li key={`${warning.type}-${index}`} className={`warning-${warning.level}`}>{warning.message}</li>)}</ul>
+        <h3>{item.strategy} · {shortDate(item.bar_date)}</h3>
+        <span>回放仓位：{item.action === "close_long" ? "持多" : item.action === "close_short" ? "持空" : "空仓"}</span>
+        {item.paths.map((path, index) => <div key={index}>
+          {index > 0 && <strong>或</strong>}
+          <ul>
+            {path.missing.map(msg => <li key={msg} className={`warning-${path.level}`}>待满足：{msg}</li>)}
+            {path.met.map(msg => <li key={msg}>已满足：{msg}</li>)}
+          </ul>
         </div>)}
       </div>
     </details>
@@ -144,12 +167,29 @@ export function ProximitySection({ data, loading, error, onRetry }: {
   error: string | null;
   onRetry: () => void;
 }) {
+  const [action, setAction] = useState("");
+  const alerts = data?.strategy_alerts?.filter(item => !action || item.action === action);
   return (
     <section className="workspace-section" aria-label="接近触发">
-      <SectionHeader title="接近触发" subtitle="观察指标"><span className="section-count">{data?.proximity.length ?? "—"}</span></SectionHeader>
+      <SectionHeader title="接近触发" subtitle="策略回放">
+        <select className="preview-filter" aria-label="预警动作" value={action} onChange={e => setAction(e.target.value)}>
+          <option value="">全部动作</option>
+          <option value="open_long">做多</option>
+          <option value="open_short">做空</option>
+          <option value="close_long">多头平仓</option>
+          <option value="close_short">空头平仓</option>
+        </select>
+        <span className="section-count">{alerts?.length ?? "—"}</span>
+      </SectionHeader>
       {loading ? <LoadingBlock rows={2} /> : error || !data ? <ErrorBlock message={error ?? "接近触发数据不可用"} onRetry={onRetry} /> :
-        data.proximity.length ? <div className="proximity-list">{data.proximity.map((item) => <ProximityRow item={item} key={item.symbol} />)}</div> :
-          <EmptyState title="暂无接近触发的指标" />}
+        !alerts ? <ErrorBlock message="策略预警接口不可用" onRetry={onRetry} /> :
+        alerts.length ? <div className="proximity-list">{alerts.map(item =>
+          <ProximityRow item={item} key={`${item.symbol}-${item.strategy}-${item.action}-${item.bar_date}`} />)}</div> :
+          <EmptyState title={action ? "该动作暂无预警" : "暂无接近触发的策略"} />}
+      {!!data?.alerts_unavailable?.length && <details className="reason-details">
+        <summary>未评估的策略 · {data.alerts_unavailable.length}</summary>
+        {data.alerts_unavailable.map(name => <p key={name}>{name}</p>)}
+      </details>}
     </section>
   );
 }

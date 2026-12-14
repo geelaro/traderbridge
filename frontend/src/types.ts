@@ -74,20 +74,15 @@ export interface SignalItem {
   }>;
 }
 
-export interface ProximityWarning {
-  level: string;
-  direction: string;
-  type: string;
-  message: string;
-  metric: number;
-}
-
-export interface ProximityItem {
+export interface StrategyAlert {
   symbol: string;
-  max_level: string;
-  n_warnings: number;
-  n_strategies: number;
-  by_strategy: Record<string, ProximityWarning[]>;
+  strategy: string;
+  primary: boolean;
+  bar_date: string;
+  action: "open_long" | "open_short" | "close_long" | "close_short";
+  action_label: string;
+  level: "alert" | "warn" | "info";
+  paths: { level: string; missing: string[]; met: string[] }[];
 }
 
 export interface SignalsResponse {
@@ -98,7 +93,8 @@ export interface SignalsResponse {
   counts: Record<string, number>;
   scan_count: number;
   strategy_distribution: Record<string, number>;
-  proximity: ProximityItem[];
+  strategy_alerts: StrategyAlert[];
+  alerts_unavailable: string[];
   items: SignalItem[];
   errors: string[];
 }

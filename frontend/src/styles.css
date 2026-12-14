@@ -203,6 +203,12 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .data-note { margin: 4px 0 13px; padding: 9px 11px; border-left: 3px solid #d4a34a; background: #fff8ed; color: #916a29; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 
 .proximity-list { border-top: 1px solid #e4ebe6; }
+.workspace-section:has(.preview-filter) > .section-header { flex-wrap: wrap; gap: 8px; }
+.preview-filter { height: 30px; padding-inline: 6px; color: var(--ink); font: inherit; font-size: 13px; border: 1px solid #cbdad2; border-radius: 4px; background: white; }
+.preview-action { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; min-width: 0; }
+.preview-action small { flex-basis: 100%; font-size: 12px; overflow-wrap: anywhere; }
+.preview-action b, .preview-action > span { white-space: nowrap; }
+.proximity-details { font-size: 13px; }
 .proximity-row { border-bottom: 1px solid #e9eeea; }
 .proximity-row summary { display: grid; grid-template-columns: 78px 85px minmax(0, 1fr) 17px; align-items: center; gap: 10px; min-height: 49px; padding: 7px 10px; list-style: none; cursor: pointer; }
 .proximity-row summary::-webkit-details-marker { display: none; }
