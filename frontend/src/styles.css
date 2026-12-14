@@ -189,6 +189,15 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .card-files { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:16px; font-size:12px; }
 .card-files a { text-decoration:none; }
 .decision-frame { width:100%; height:80vh; border:1px solid #dfe6e2; background:white; }
+.risk-report { font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
+.report-index { display:flex; flex-wrap:wrap; gap:10px 22px; margin:20px 0; }
+.report-index a { color:#146c67; text-underline-offset:4px; font-size:12px; }
+.risk-report section { scroll-margin-top:12px; }
+.risk-report .research-indicators { font-size:12px; }
+@media print {
+  body:has(.risk-report) :is(.app-header,.page-title-row,.research-nav,.report-index,.section-actions) { display:none; }
+  .risk-report section { break-inside:avoid; }
+}
 .research-primary { margin-top: 0; padding-top: 0; border-top: 0; }
 .analysis-form.research-form { grid-template-columns: repeat(auto-fit,minmax(min(155px,100%),1fr)); }
 .analysis-form button:disabled { cursor: wait; opacity: .65; }
