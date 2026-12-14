@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronRight, Crosshair, Search } from "lucide-react";
+import { ChevronRight, Crosshair, Search, TriangleAlert } from "lucide-react";
 import { actionReasonText, actionTone, isIndicatorOnly, money, number, percent, riskTone, shortDate } from "../format";
 import type { ProximityItem, SignalItem, SignalsResponse } from "../types";
 import { Drawer, EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag } from "./Shared";
@@ -120,7 +120,10 @@ function ProximityRow({ item }: { item: ProximityItem }) {
   return (
     <details className="proximity-row">
       <summary>
-        <span className={`proximity-level proximity-${item.max_level}`}><Crosshair size={15} aria-hidden="true" />{item.max_level === "alert" ? "临界" : item.max_level === "warn" ? "接近" : "关注"}</span>
+        <span className={`proximity-level proximity-${item.max_level}`}>
+          {item.max_level === "alert" ? <TriangleAlert size={15} aria-hidden="true" /> : <Crosshair size={15} aria-hidden="true" />}
+          {item.max_level === "alert" ? "临界" : item.max_level === "warn" ? "接近" : "关注"}
+        </span>
         <strong>{item.symbol}</strong>
         <span>{item.n_strategies} 个策略 · {item.n_warnings} 项提示</span>
         <ChevronRight size={16} className="proximity-chevron" aria-hidden="true" />
