@@ -2,13 +2,17 @@
 
 旧 Dashboard 所需的只读数据与分析已迁入本地 API。新版 UI 已接入“今日”
 工作台，以及研究页的单标回测、组合回测和策略对照。
+研究页还包括 `/research/signals`（历史信号）、`/research/brinson`（行业归因）、
+`/research/factors`（因子回归及滚动 Alpha）、`/research/monte-carlo`（交易顺序重排的最大回撤分布）。
+`/research/cards` 为静态模拟持仓快照，不是实盘账户，不随分析日期更新。
 绩效页包括 `/performance`（盈亏分析）、`/performance/decisions`（决策复盘）和
-`/performance/operations`（运行记录）。分析日期仅影响盈亏和行情质量，决策、
+`/performance/operations`（运行记录）。在绩效页，分析日期仅影响盈亏和行情质量，决策、
 运行日志、近期成交与数据源统计均为当前滚动窗口。
 研究页另有 `/research/forward`（信号有效性，按交易日计算）和
 `/research/analog`（历史相似行情）。`/risk/analytics` 展示风险量化，
 `/risk/what-if` 比较等权基准与模拟方案。两者均不代表真实账户。
-`/risk` 展示紧急停止状态和风险告警，`/settings` 展示当前观察列表、策略参数和运行配置。
+`/risk` 展示紧急停止状态和风险告警，`/risk/report` 展示当前综合风险报告，支持浏览器打印。
+`/settings` 展示当前观察列表、策略参数和运行配置。
 旧 Streamlit Dashboard 暂时保留用于对照。此阶段不迁移任何交易、配置保存、
 飞书推送或 Kill Switch 触发/重置操作。
 

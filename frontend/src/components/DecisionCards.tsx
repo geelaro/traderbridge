@@ -19,7 +19,7 @@ export default function DecisionCards({refreshKey,onRetry}: ViewProps) {
         <a className="secondary-button" key={file.format} download={file.name} href={file.url}><Download size={15}/>{labels[file.format]}</a> :
         <span key={file.format} className="text-muted">{labels[file.format]} 暂缺</span>)}
     </div>
-    {html ? <iframe key={refreshKey} className="decision-frame" title="模拟持仓交互报告" sandbox="allow-scripts allow-downloads" src={html}/> :
+    {html ? <iframe key={refreshKey} className="decision-frame" title="模拟持仓交互报告" sandbox="allow-scripts allow-downloads allow-modals" src={html}/> :
       <EmptyState title="交互版报告暂不可用"/>}
   </>;
 }
