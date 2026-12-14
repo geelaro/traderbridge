@@ -6,7 +6,7 @@ import { Drawer, EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHead
 
 function PositionDetail({ item, onClose }: { item: PositionItem; onClose: () => void }) {
   return (
-    <Drawer title={item.symbol} subtitle={`${item.strategy} · ${item.status}`} onClose={onClose}>
+    <Drawer centered title={item.symbol} subtitle={`${item.strategy} · ${item.status}`} onClose={onClose}>
       <div className="drawer-lead"><span>{item.direction === "LONG" ? "多头" : item.direction === "SHORT" ? "空头" : "空仓"}</span><span>行情截至 {shortDate(item.price_as_of)}</span>{isIndicatorOnly(item.symbol) && <span className="indicator-tag">大盘指标</span>}</div>
       {item.near_stop && <div className="inline-warning danger"><ShieldAlert size={16} aria-hidden="true" />临近参考止损位</div>}
       <div className="detail-metrics">

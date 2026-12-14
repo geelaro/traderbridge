@@ -71,9 +71,10 @@ export function ToneValue({ tone, children }: { tone: Tone; children: React.Reac
   return <span className={`tone-text-${tone}`}>{children}</span>;
 }
 
-export function Drawer({ title, subtitle, onClose, children }: {
+export function Drawer({ title, subtitle, onClose, children, centered = false }: {
   title: string;
   subtitle?: string;
+  centered?: boolean;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -94,7 +95,7 @@ export function Drawer({ title, subtitle, onClose, children }: {
   }, [onClose]);
 
   return createPortal(
-    <div className="drawer-backdrop" onMouseDown={onClose}>
+    <div className={centered ? "drawer-backdrop drawer-centered" : "drawer-backdrop"} onMouseDown={onClose}>
       <aside className="drawer-panel" role="dialog" aria-modal="true" aria-labelledby={titleId}
         onMouseDown={(event) => event.stopPropagation()}>
         <div className="drawer-header">
