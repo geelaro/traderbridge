@@ -11,6 +11,10 @@
   --green-mark: #00a843;
   --red-bg: #ffebef;
   --green-bg: #e1f8e9;
+  /* Match dashboard/signals.py and dashboard/sentiment_display.py. */
+  --risk-red: #dc3545;
+  --risk-green: #198754;
+  --risk-yellow: #d39e00;
   --qqq: #b76213;
   font-variant-numeric: tabular-nums;
   font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
@@ -29,10 +33,10 @@ button { cursor: pointer; }
 button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #146c67; outline-offset: 2px; }
 .tabular { font-variant-numeric: tabular-nums; }
 .text-muted { color: var(--muted); }
-.tone-text-green, .sentiment-tag.tone-green { color: var(--green); }
+.tone-text-green { color: var(--green); }
 .tone-text-green, .tone-text-red { font-weight: 700; }
-.tone-text-yellow, .sentiment-tag.tone-yellow { color: #794c00; }
-.tone-text-red, .sentiment-tag.tone-red { color: var(--red); }
+.tone-text-yellow { color: #794c00; }
+.tone-text-red { color: var(--red); }
 .tone-text-neutral { color: var(--muted); }
 
 .visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
@@ -67,9 +71,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .page-date { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .summary-band { position: relative; display: grid; grid-template-columns: minmax(275px, 0.75fr) minmax(490px, 1.25fr); align-items: stretch; min-height: 126px; padding: 18px 22px; background: var(--wash); border-left: 4px solid #9aa8a1; }
-.summary-green { border-left-color: var(--green-mark); }
-.summary-yellow { border-left-color: #d49a43; }
-.summary-red { border-left-color: var(--red-mark); }
+.summary-green { border-left-color: var(--risk-green); }
+.summary-yellow { border-left-color: var(--risk-yellow); }
+.summary-red { border-left-color: var(--risk-red); }
 .summary-main { align-self: center; padding-right: 18px; }
 .summary-overline { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; font-weight: 700; }
 .summary-verdict { margin-top: 7px; font-size: 20px; line-height: 1.4; font-weight: 690; color: #20332f; }
@@ -88,14 +92,17 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 
 .risk-badge { display: inline-flex; align-items: center; gap: 6px; width: max-content; padding: 2px 6px; border-radius: 4px; color: var(--muted); font-size: 11px; font-weight: 670; white-space: nowrap; }
 .status-dot, .benchmark-light { display: inline-block; width: 10px; height: 10px; flex: 0 0 10px; border-radius: 50%; background: #9aa8a1; }
-.tone-green .status-dot, .benchmark-light.tone-green { background: var(--green-mark); }
-.tone-yellow .status-dot, .benchmark-light.tone-yellow { background: #d8a448; }
-.tone-red .status-dot, .benchmark-light.tone-red { background: var(--red-mark); }
+.tone-green .status-dot, .benchmark-light.tone-green { background: var(--risk-green); }
+.tone-yellow .status-dot, .benchmark-light.tone-yellow { background: var(--risk-yellow); }
+.tone-red .status-dot, .benchmark-light.tone-red { background: var(--risk-red); }
+.risk-badge.tone-green { color: #155724; background: #d4edda; }
+.risk-badge.tone-yellow { color: #664d03; background: #fff3cd; }
+.risk-badge.tone-red { color: #721c24; background: #f8d7da; }
 .sentiment-tag { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-size: 12px; font-weight: 620; }
 .sentiment-tag strong { font-size: 13px; font-weight: 780; font-variant-numeric: tabular-nums; }
-.risk-badge.tone-green, .action-badge.tone-green { color: var(--green); background: var(--green-bg); }
-.risk-badge.tone-yellow, .action-badge.tone-yellow { color: #794c00; background: #fbf0dc; }
-.risk-badge.tone-red, .action-badge.tone-red { color: var(--red); background: var(--red-bg); }
+.sentiment-tag.tone-green, .market-readings .tone-text-green { color: var(--risk-green); }
+.sentiment-tag.tone-yellow, .market-readings .tone-text-yellow { color: var(--risk-yellow); }
+.sentiment-tag.tone-red, .market-readings .tone-text-red { color: var(--risk-red); }
 
 .workspace-section { margin-top: 30px; padding-top: 22px; border-top: 1px solid var(--line); }
 .section-header { min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
@@ -176,6 +183,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .symbol-cell strong { font-size: 13px; font-weight: 750; white-space: nowrap; }
 .symbol-cell small { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-badge { display: inline-block; width: max-content; padding: 4px 7px; border-radius: 3px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.action-badge.tone-green { color: var(--green); background: var(--green-bg); }
+.action-badge.tone-yellow { color: #794c00; background: #fbf0dc; }
+.action-badge.tone-red { color: var(--red); background: var(--red-bg); }
 .strategy-cell { min-width: 0; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .strategy-cell small { display: block; margin-top: 2px; color: #198167; font-size: 9px; }
 .price-cell, .pnl-cell, .distance-cell, .date-cell { white-space: nowrap; font-size: 11px; }
@@ -375,9 +385,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .detail-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; color: var(--muted); font-size: 11px; }
 .detail-date { margin: 8px 0 0; color: var(--muted); font-size: 10px; }
 .direction-risk { margin: 8px 0; padding: 10px 11px; border-left: 3px solid #9ba8a0; background: #f7f9f7; }
-.direction-risk.tone-border-green { border-color: var(--green-mark); }
-.direction-risk.tone-border-yellow { border-color: #d8a448; }
-.direction-risk.tone-border-red { border-color: var(--red-mark); }
+.direction-risk.tone-border-green { border-color: var(--risk-green); }
+.direction-risk.tone-border-yellow { border-color: var(--risk-yellow); }
+.direction-risk.tone-border-red { border-color: var(--risk-red); }
 .direction-risk > div { display: flex; justify-content: space-between; gap: 8px; }
 .direction-risk strong { font-size: 11px; }
 .direction-risk p { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
