@@ -13,6 +13,9 @@ pandas = "*"
 numpy = "*"
 matplotlib = "*"
 akshare = "*"
+# Keep AKShare's Linux dependencies when locking on macOS or Windows.
+akracer = {version = "==0.0.14", markers = "platform_system == 'Linux'"}
+py-mini-racer = {version = "==0.6.0", markers = "platform_system == 'Linux'"}
 tomli = "*"
 python-dotenv = "*"
 futu-api = "*"
