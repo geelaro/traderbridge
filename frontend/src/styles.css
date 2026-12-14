@@ -90,6 +90,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 
 .market-readings, .market-meta-row, .chart-heading, .chart-legend { display: flex; align-items: center; gap: 13px; }
 .market-section > .section-header { flex-wrap: wrap; }
+.market-section .section-subtitle { color: #354b43; }
 .market-readings { gap: 24px; color: #40574e; font-size: 13px; font-weight: 600; }
 .market-readings > div { display: flex; align-items: center; gap: 10px; }
 .market-readings > div + div { border-left: 1px solid #cddad4; padding-left: 24px; }
