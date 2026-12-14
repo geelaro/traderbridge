@@ -601,6 +601,21 @@ def test_risk_analytics_returns_partial_sections_with_data_dates():
     assert "NaN" not in response.text and "Infinity" not in response.text
 
 
+def test_risk_coverage_serializes_daily_series():
+    provider = _Provider()
+    dates = pd.bdate_range(end="2024-02-23", periods=540)
+    prices = 100 + np.sin(np.arange(len(dates)) / 5)
+    provider.frames["AAPL"] = pd.DataFrame({"Close": prices}, index=dates)
+    with _client(provider) as client:
+        response = client.get("/api/v1/risk/analytics?source=watchlist&years=3&date=2024-02-23")
+    assert response.status_code == 200
+    for result in response.json()["coverage"].values():
+        assert len(result["var_series"]) == result["n_oos"] > 0
+        assert result["var_series"].keys() == result["violation_series"].keys()
+        assert sum(result["violation_series"].values()) == result["n_violations"]
+        assert max(result["var_series"]) == "2024-02-23"
+
+
 def test_risk_what_if_is_read_only_and_reconciles_weights():
     provider = _Provider()
     with _client(provider) as client:

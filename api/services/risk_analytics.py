@@ -138,6 +138,11 @@ def build_risk_analytics(
                 )
                 for method in ("historical", "ewma")
             }
+            for result in coverage.values():
+                if result is not None:
+                    for key in ("violation_series", "var_series"):
+                        result[key] = {ts.date().isoformat(): value
+                                       for ts, value in result[key].items()}
     else:
         errors.append("组合收益序列为空")
     return json_value({
