@@ -11,8 +11,8 @@ export default function BacktestChart({ equity, buyHold = [], underwater, mode }
     return <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={underwater} margin={{ top: 9, right: 12, left: 0, bottom: 0 }}>
         <CartesianGrid stroke="#e9eeeb" strokeDasharray="3 3" vertical={false} />
-        <XAxis dataKey="date" axisLine={false} tickLine={false} minTickGap={48} tickFormatter={(value: string) => value.slice(0, 7)} tick={{ fill: "#60756c", fontSize: 11 }} />
-        <YAxis axisLine={false} tickLine={false} width={46} tickFormatter={(value: number) => `${value}%`} tick={{ fill: "#60756c", fontSize: 11 }} />
+        <XAxis dataKey="date" axisLine={false} tickLine={false} minTickGap={48} tickFormatter={(value: string) => value.slice(0, 7)} tick={{ fill: "var(--muted)", fontSize: 12, fontWeight: 500 }} />
+        <YAxis axisLine={false} tickLine={false} width={46} tickFormatter={(value: number) => `${value}%`} tick={{ fill: "var(--muted)", fontSize: 12, fontWeight: 500 }} />
         <Tooltip labelFormatter={(label) => String(label)} formatter={(value) => [typeof value === "number" ? `${value.toFixed(2)}%` : "—", "距前高"]} />
         <Area dataKey="value" type="monotone" stroke="#c45156" fill="#f4d9d9" strokeWidth={1.6} isAnimationActive={false} />
       </AreaChart>
@@ -33,8 +33,8 @@ export default function BacktestChart({ equity, buyHold = [], underwater, mode }
   return <ResponsiveContainer width="100%" height="100%">
     <LineChart data={chartData} margin={{ top: 9, right: 12, left: 0, bottom: 0 }}>
       <CartesianGrid stroke="#e9eeeb" strokeDasharray="3 3" vertical={false} />
-      <XAxis dataKey="date" axisLine={false} tickLine={false} minTickGap={48} tickFormatter={(value: string) => value.slice(0, 7)} tick={{ fill: "#60756c", fontSize: 11 }} />
-      <YAxis axisLine={false} tickLine={false} width={58} tickFormatter={(value: number) => `$${Math.round(value / 1000)}k`} tick={{ fill: "#60756c", fontSize: 11 }} />
+      <XAxis dataKey="date" axisLine={false} tickLine={false} minTickGap={48} tickFormatter={(value: string) => value.slice(0, 7)} tick={{ fill: "var(--muted)", fontSize: 12, fontWeight: 500 }} />
+      <YAxis axisLine={false} tickLine={false} width={58} tickFormatter={(value: number) => `$${Math.round(value / 1000)}k`} tick={{ fill: "var(--muted)", fontSize: 12, fontWeight: 500 }} />
       <Tooltip labelFormatter={(label) => String(label)} formatter={(value, name) => [typeof value === "number" ? `$${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}` : "—", name === "strategy" ? "策略" : "买入持有"]} />
       <Line dataKey="strategy" type="linear" stroke="#146c67" strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
       {buyHold.length > 0 && <Line dataKey="buyHold" type="linear" stroke="#d49a43" strokeWidth={1.7} dot={false} connectNulls isAnimationActive={false} />}
