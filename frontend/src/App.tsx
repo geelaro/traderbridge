@@ -48,9 +48,9 @@ export default function App() {
             <a href={`/performance${navDate}`} aria-current={isPerformance ? "page" : undefined}>绩效</a>
           </nav>
           <div className="header-controls">
-            <label className="date-control" title="选择分析日期"><CalendarDays size={17} aria-hidden="true" />
+            {!window.location.pathname.replace(/\/$/, "").endsWith("/decisions") && <label className="date-control" title="选择分析日期"><CalendarDays size={17} aria-hidden="true" />
               <input type="date" value={targetDate} max={localToday()} onChange={(event) => event.target.value && setTargetDate(event.target.value)} aria-label="分析日期" />
-            </label>
+            </label>}
             <button type="button" className={`icon-button refresh-button${isLoading ? " is-loading" : ""}`} onClick={refresh} title="刷新全部数据" aria-label="刷新全部数据" aria-busy={isLoading}><RefreshCw size={18} aria-hidden="true" /></button>
           </div>
         </div>
