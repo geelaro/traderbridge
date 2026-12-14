@@ -17,7 +17,7 @@ export default function App() {
       ? candidate : localToday();
   });
   const [refreshKey, setRefreshKey] = useState(0);
-  const isResearch = window.location.pathname === "/research";
+  const isResearch = window.location.pathname.startsWith("/research");
   const dateParam = `date=${encodeURIComponent(targetDate)}`;
   const summary = useApiResource<DecisionSummary>(isResearch ? null : `/api/v1/decision-summary?${dateParam}`, refreshKey);
   const market = useApiResource<MarketState>(isResearch ? null : `/api/v1/market-state?${dateParam}`, refreshKey);

@@ -425,6 +425,22 @@ class TestPortfolioAllocation:
 
 
 class TestPortfolioBacktestIntegration:
+    def test_run_clips_unbounded_provider_and_partial_week(self, ohlcv):
+        class UnboundedProvider:
+            def get_daily(self, symbol, start, end):
+                return ohlcv.copy()
+
+        start = ohlcv.index[10].date().isoformat()
+        end = ohlcv.index[-3].date().isoformat()
+        bt = PortfolioBacktest(legs=[Leg("AAPL", "weekly_macd_kdj")])
+        result = bt.run(start=start, end=end, provider=UnboundedProvider())
+
+        assert result.equity_curve.index.min() >= pd.Timestamp(start)
+        assert result.equity_curve.index.max() <= pd.Timestamp(end)
+        assert all(trade.entry_time <= pd.Timestamp(end) for trade in result.trades)
+        assert all(trade.exit_time is None or trade.exit_time <= pd.Timestamp(end)
+                   for trade in result.trades)
+
     def test_runs_with_single_leg(self, ohlcv):
         """Smoke test — run portfolio backtest on synthetic data."""
         from unittest.mock import patch

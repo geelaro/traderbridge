@@ -1,48 +1,15 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { FormEvent } from "react";
 import { BarChart3, Play, Search } from "lucide-react";
 import { useApiResource } from "../api";
-import { money, number, percent, shortDate, signedTone } from "../format";
-import type { BacktestTrade, ConfigurationResponse, SingleBacktestResponse, StrategyComparisonResponse } from "../types";
+import { localToday, number, percent, shortDate, signedTone } from "../format";
+import type { ConfigurationResponse, SingleBacktestResponse, StrategyComparisonResponse } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
+import BacktestTrades from "./BacktestTrades";
+import PortfolioResearch from "./PortfolioResearch";
 
 const BacktestChart = lazy(() => import("./BacktestChart"));
 const DEFAULT = { symbol: "AAPL", strategy: "weekly_macd_kdj", years: 4 };
-
-function TradeHistory({ trades, symbol }: { trades: BacktestTrade[]; symbol: string }) {
-  const [direction, setDirection] = useState<"all" | "LONG" | "SHORT">("all");
-  const [page, setPage] = useState(0);
-  const visible = useMemo(() => trades.filter((trade) => direction === "all" || trade.direction === direction)
-    .sort((a, b) => b.entry_date.localeCompare(a.entry_date)), [trades, direction]);
-  const pageCount = Math.max(1, Math.ceil(visible.length / 10));
-  const currentPage = Math.min(page, pageCount - 1);
-  const rows = visible.slice(currentPage * 10, (currentPage + 1) * 10);
-
-  return (
-    <section className="workspace-section" aria-label="交易明细">
-      <SectionHeader title="交易明细" subtitle={`${visible.length} 笔`}>
-        <div className="segmented-control" role="group" aria-label="交易方向筛选">
-          {([ ["all", "全部"], ["LONG", "多头"], ["SHORT", "空头"] ] as const).map(([value, label]) =>
-            <button key={value} type="button" className={direction === value ? "active" : ""} aria-pressed={direction === value}
-              onClick={() => { setDirection(value); setPage(0); }}>{label}</button>)}
-        </div>
-      </SectionHeader>
-      {rows.length ? <div className="research-trade-list">
-        <div className="research-trade-head research-trade-grid" aria-hidden="true"><span>方向 / 入场</span><span>出场</span><span>入场价</span><span>出场价</span><span>收益</span><span>持仓天</span><span>原因</span></div>
-        {rows.map((trade, index) => <div className="research-trade-row research-trade-grid" key={`${trade.entry_date}-${trade.exit_date}-${index}`}>
-          <span className="trade-entry"><strong>{trade.direction === "SHORT" ? "做空" : "做多"}</strong><small>{shortDate(trade.entry_date)}</small></span>
-          <span className="trade-exit">{trade.exit_date ? shortDate(trade.exit_date) : "未平仓"}</span>
-          <span>{money(trade.entry_price, symbol)}</span>
-          <span>{money(trade.exit_price, symbol)}</span>
-          <span><ToneValue tone={signedTone(trade.pnl_pct)}>{percent(trade.pnl_pct, 2, true)}</ToneValue></span>
-          <span>{trade.holding_days ?? "—"}</span>
-          <span className="trade-reason" title={trade.exit_reason}>{trade.exit_reason.replaceAll("_", " ")}</span>
-        </div>)}
-      </div> : <div className="signal-empty"><EmptyState title="暂无交易记录" /></div>}
-      {pageCount > 1 && <div className="table-pagination"><button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pageCount}</span><button type="button" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>下一页</button></div>}
-    </section>
-  );
-}
 
 function BacktestResult({ data }: { data: SingleBacktestResponse }) {
   const [chartMode, setChartMode] = useState<"equity" | "drawdown">("equity");
@@ -71,7 +38,7 @@ function BacktestResult({ data }: { data: SingleBacktestResponse }) {
       </div>
     </div>
     <div className="research-chart" role="img" aria-label={activeChart === "equity" ? "策略与买入持有权益曲线" : "策略水下回撤曲线"}>
-      <Suspense fallback={<div className="chart-loading" />}><BacktestChart data={data} mode={activeChart} /></Suspense>
+      <Suspense fallback={<div className="chart-loading" />}><BacktestChart equity={data.equity} buyHold={data.buy_hold} underwater={data.underwater} mode={activeChart} /></Suspense>
     </div>
     {activeChart === "equity" && <div className="research-chart-legend"><span className="legend-strategy" />策略<span className="legend-buyhold" />买入持有</div>}
     <div className="research-risk-strip">
@@ -94,12 +61,12 @@ function BacktestResult({ data }: { data: SingleBacktestResponse }) {
     {data.drawdown && data.drawdown.top_episodes.length > 0 && <details className="research-disclosure"><summary>主要回撤区间</summary><div className="research-episode-list">
       {data.drawdown.top_episodes.map((item) => <div key={`${item.peak_date}-${item.trough_date}`}><span>{shortDate(item.peak_date)} → {shortDate(item.trough_date)}</span><strong>{percent(item.depth_pct, 1)}</strong><span>{item.recovery_date ? `恢复 ${shortDate(item.recovery_date)}` : "尚未恢复"}</span></div>)}
     </div></details>}
-    <TradeHistory key={`${data.symbol}-${data.strategy}-${data.start}-${data.data_as_of}`} trades={data.trades} symbol={data.symbol} />
+    <BacktestTrades key={`${data.symbol}-${data.strategy}-${data.start}-${data.data_as_of}`} trades={data.trades} symbol={data.symbol} />
     {Object.keys(data.latest_indicators).length > 0 && <details className="research-disclosure"><summary>最新指标</summary><div className="research-indicators">{Object.entries(data.latest_indicators).map(([name, value]) => <div key={name}><span>{name}</span><strong>{number(value, 3)}</strong></div>)}</div></details>}
   </>;
 }
 
-export default function ResearchPage({ targetDate, refreshKey, onRetry }: { targetDate: string; refreshKey: number; onRetry: () => void }) {
+function SingleResearch({ targetDate, refreshKey, onRetry }: { targetDate: string; refreshKey: number; onRetry: () => void }) {
   const [draft, setDraft] = useState(DEFAULT);
   const [submitted, setSubmitted] = useState(DEFAULT);
   const [formError, setFormError] = useState<string | null>(null);
@@ -129,8 +96,7 @@ export default function ResearchPage({ targetDate, refreshKey, onRetry }: { targ
   const watchlist = config.data?.watchlist ?? [];
   const compareOptions = strategies.filter((name) => selectedStrategies.includes(name));
 
-  return <main className="main-content research-content">
-    <div className="page-title-row"><h1>研究</h1><span className="page-date">{shortDate(targetDate)}</span></div>
+  return <>
     <section className="workspace-section research-primary" aria-label="单标回测">
       <SectionHeader title="单标回测" subtitle="策略历史表现" />
       <form className="research-form" onSubmit={run}>
@@ -162,5 +128,18 @@ export default function ResearchPage({ targetDate, refreshKey, onRetry }: { targ
         <ErrorsNotice errors={comparison.data.errors} />
       </> : null}
     </section>
+  </>;
+}
+
+export default function ResearchPage(props: { targetDate: string; refreshKey: number; onRetry: () => void }) {
+  const isPortfolio = window.location.pathname === "/research/portfolio";
+  const dateSuffix = props.targetDate === localToday() ? "" : `?date=${encodeURIComponent(props.targetDate)}`;
+  return <main className="main-content research-content">
+    <div className="page-title-row"><h1>研究</h1><span className="page-date">{shortDate(props.targetDate)}</span></div>
+    <nav className="research-nav" aria-label="研究视图">
+      <a href={`/research${dateSuffix}`} aria-current={!isPortfolio ? "page" : undefined}>单标回测</a>
+      <a href={`/research/portfolio${dateSuffix}`} aria-current={isPortfolio ? "page" : undefined}>组合回测</a>
+    </nav>
+    {isPortfolio ? <PortfolioResearch {...props} /> : <SingleResearch {...props} />}
   </main>;
 }

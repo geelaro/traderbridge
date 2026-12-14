@@ -236,6 +236,18 @@ def test_portfolio_backtest_uses_injected_provider(monkeypatch):
     assert "NaN" not in response.text and "Infinity" not in response.text
 
 
+def test_portfolio_backtest_excludes_future_partial_week():
+    provider = _Provider()
+    with _client(provider) as client:
+        response = client.get("/api/v1/backtest/portfolio?date=2024-02-19&years=1")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["data_as_of"] <= "2024-02-19"
+    assert all(point["date"] <= "2024-02-19" for point in body["equity"])
+    assert all(trade["entry_date"] <= "2024-02-19" for trade in body["trades"])
+    assert "NaN" not in response.text and "Infinity" not in response.text
+
+
 def test_pnl_is_historical_and_hypothetical_per_share(monkeypatch):
     provider = _Provider()
 

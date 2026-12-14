@@ -161,6 +161,7 @@ export interface CurvePoint {
 }
 
 export interface BacktestTrade {
+  symbol?: string | null;
   direction: string;
   entry_date: string;
   exit_date: string | null;
@@ -237,4 +238,50 @@ export interface StrategyComparisonResponse {
     total_trades: number;
   }>;
   errors: string[];
+}
+
+export interface PortfolioBacktestResponse extends Pick<SingleBacktestResponse,
+  "strategy" | "start" | "end" | "data_as_of" | "equity" | "underwater" | "trades" | "risk_adjusted" | "drawdown"> {
+  symbols: string[];
+  allocation: "equal" | "dynamic_equal";
+  metrics: {
+    initial_capital: number;
+    final_equity: number;
+    total_return_pct: number;
+    cagr_pct: number;
+    sharpe_ratio: number | null;
+    max_drawdown_pct: number;
+    win_rate_pct: number;
+    profit_factor: number | null;
+    total_trades: number;
+    avg_win: number | null;
+    avg_loss: number | null;
+    avg_hold_days: number | null;
+  };
+  rejection_count: number;
+  rejection_reasons: Record<string, number>;
+  portfolio_risk: {
+    current_drawdown_pct: number | null;
+    longest_drawdown_bars: number;
+    approx_exposure: CurvePoint[];
+    last_exposure_pct: number | null;
+    avg_exposure_pct: number | null;
+    invested_time_pct: number | null;
+    top_weights_pct: Record<string, number>;
+  };
+  pnl_attribution: {
+    total_pnl: number;
+    by_symbol: Array<{ symbol: string; pnl: number; trades: number; win_rate_pct: number }>;
+    by_month: Array<{ month: string; pnl: number; trades: number }>;
+  };
+  drawdown_attribution: Array<{
+    peak_date: string;
+    trough_date: string;
+    recovery_date: string | null;
+    depth_pct: number;
+    depth_usd: number;
+    by_symbol: Array<{ symbol: string; pnl: number; n_trades: number; contribution_pct: number }>;
+    unexplained_usd: number;
+    n_trades_in_window: number;
+  }>;
 }

@@ -187,8 +187,15 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .show-all-command { display: flex; margin: -12px auto 8px; }
 
 .research-primary { margin-top: 0; padding-top: 0; border-top: 0; }
+.research-nav { display: flex; gap: 22px; margin: -4px 0 22px; border-bottom: 1px solid #dfe8e0; }
+.research-nav a { display: inline-flex; align-items: center; min-height: 38px; border-bottom: 2px solid transparent; color: #71837a; text-decoration: none; font-size: 12px; font-weight: 690; }
+.research-nav a:hover { color: #157761; }
+.research-nav a[aria-current="page"] { color: #146f5b; border-bottom-color: #168264; }
 .research-form { display: grid; grid-template-columns: minmax(145px, 1fr) minmax(190px, 1.3fr) 110px auto; gap: 12px; align-items: end; margin-bottom: 20px; padding: 15px; border: 1px solid #e0e8e2; background: #fff; }
-.research-form label { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: #718077; font-size: 11px; font-weight: 650; }
+.portfolio-form { grid-template-columns: minmax(190px, 1.5fr) minmax(190px, 1fr) 110px auto; }
+.portfolio-allocation { min-height: 37px; align-items: center; }
+.portfolio-allocation button { min-height: 31px; }
+.research-form label, .research-form-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: #718077; font-size: 11px; font-weight: 650; }
 .research-form input, .research-form select { width: 100%; height: 37px; min-width: 0; padding: 0 10px; border: 1px solid #d7e2db; border-radius: 4px; background: #fff; color: #24362d; font-size: 12px; }
 .research-form input:focus, .research-form select:focus { border-color: #168264; }
 .research-symbol-input { position: relative; }
@@ -237,6 +244,11 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .trade-entry { display: flex; flex-direction: column; gap: 4px; }
 .trade-entry strong { color: #24372c; font-size: 12px; }
 .trade-entry small { color: #87968c; font-size: 10px; }
+.trade-return { display: flex; flex-direction: column; gap: 3px; }
+.trade-return small { color: #839188; font-size: 10px; }
+.trade-toolbar { display: flex; align-items: center; gap: 8px; }
+.trade-toolbar select, .episode-select, .attribution-range select { height: 33px; padding: 0 8px; border: 1px solid #dbe5dd; border-radius: 4px; background: #fff; color: #41594a; font-size: 11px; }
+.trade-toolbar select { max-width: 135px; }
 .trade-reason { overflow-wrap: anywhere; }
 .table-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding-top: 12px; color: #839188; font-size: 11px; }
 .table-pagination button { padding: 4px 6px; border: 0; background: transparent; color: #167a62; font-size: 11px; font-weight: 700; }
@@ -247,6 +259,32 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .research-checks input { width: 14px; height: 14px; margin: 0; accent-color: #167a62; }
 .research-comparison-grid { display: grid; grid-template-columns: minmax(145px, 1.5fr) repeat(5, minmax(70px, .7fr)) 100px; gap: 9px; align-items: center; }
 .research-comparison-row strong { color: #2c4034; overflow-wrap: anywhere; }
+.portfolio-symbols { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.portfolio-symbols span { padding: 4px 6px; border: 1px solid #e1e8e2; color: #5b6f62; font-size: 11px; }
+.portfolio-attribution-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 38px; }
+.portfolio-attribution-grid > div { min-width: 0; }
+.portfolio-attribution-grid h3 { margin: 0 0 10px; font-size: 12px; font-weight: 730; }
+.portfolio-attribution-grid h3 small { margin-left: 6px; color: #92a097; font-size: 10px; font-weight: 500; }
+.attribution-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.attribution-range { display: flex; align-items: center; gap: 5px; margin-bottom: 10px; color: #91a098; }
+.attribution-list { max-height: 340px; overflow: auto; border-top: 1px solid #e3eae5; }
+.attribution-row { display: grid; grid-template-columns: 70px minmax(30px, 1fr) 88px 90px; align-items: center; gap: 10px; min-height: 33px; border-bottom: 1px solid #edf1ee; font-size: 10px; }
+.attribution-row strong { color: #314a3b; font-size: 11px; }
+.attribution-row small { color: #8a998f; text-align: right; }
+.attribution-row > span:nth-child(3) { text-align: right; }
+.attribution-track { display: block; height: 5px; background: #edf2ee; }
+.attribution-track > span { display: block; height: 100%; }
+.attribution-track .positive { background: #2b9973; }
+.attribution-track .negative { background: #c95d61; }
+.attribution-total { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 9px; color: #85938a; font-size: 10px; }
+.attribution-total strong { font-size: 12px; }
+.drawdown-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 18px; margin: 3px 0 16px; color: #86948b; font-size: 11px; }
+.drawdown-head strong { font-size: 23px; font-weight: 750; }
+.drawdown-list { border-top: 1px solid #e3eae5; }
+.drawdown-list > div { display: grid; grid-template-columns: minmax(80px, 1fr) 90px 100px; gap: 10px; min-height: 34px; align-items: center; border-bottom: 1px solid #edf1ee; color: #718077; font-size: 11px; }
+.drawdown-list strong { color: #324a3a; }
+.drawdown-list > div > span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.attribution-footnote { margin: 11px 0 0; color: #90a096; font-size: 10px; line-height: 1.5; }
 
 .drawer-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; justify-content: flex-end; background: rgba(24, 38, 32, .34); }
 .drawer-panel { width: min(490px, 100vw); height: 100%; overflow: auto; background: #fff; box-shadow: -15px 0 45px rgba(16, 32, 25, .12); }
@@ -339,6 +377,8 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   .proximity-row summary { grid-template-columns: 70px 65px minmax(0, 1fr) 16px; gap: 7px; padding: 7px 3px; }
   .proximity-details { padding-left: 71px; }
   .research-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .portfolio-form label:first-child { grid-column: 1 / -1; }
+  .portfolio-form .research-form-field { grid-column: 1 / -1; }
   .research-form label:first-child { grid-column: 1 / -1; }
   .research-form .primary-button { grid-column: 1 / -1; }
   .research-metrics, .research-risk-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -352,6 +392,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   .research-episode-list > div { grid-template-columns: minmax(0, 1fr) 75px; }
   .research-episode-list > div > span:last-child { grid-column: 1 / -1; }
   .research-trade-head, .research-comparison-head { display: none; }
+  .trade-toolbar { flex-wrap: wrap; justify-content: flex-end; }
   .research-trade-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
   .research-trade-row > span:nth-child(1) { grid-column: 1; grid-row: 1; }
   .research-trade-row > span:nth-child(5) { grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 700; }
@@ -373,6 +414,10 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   .research-comparison-row span:nth-child(5)::before { content: "胜率  "; }
   .research-comparison-row span:nth-child(6)::before { content: "交易  "; }
   .research-comparison-row span:nth-child(7)::before { content: "截至  "; }
+  .portfolio-attribution-grid { grid-template-columns: minmax(0, 1fr); gap: 25px; }
+  .attribution-row { grid-template-columns: 64px minmax(28px, 1fr) 79px; gap: 8px; }
+  .attribution-row small { display: none; }
+  .episode-select { max-width: 190px; }
 }
 
 @media (max-width: 430px) {

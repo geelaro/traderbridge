@@ -8,7 +8,7 @@ export function localToday(): string {
 }
 
 export function shortDate(value: string | null | undefined): string {
-  return value ? value.replaceAll("-", ".") : "—";
+  return value ? value.slice(0, 10).replaceAll("-", ".") : "—";
 }
 
 export function money(value: number | null | undefined, symbol = ""): string {

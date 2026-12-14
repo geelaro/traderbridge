@@ -294,6 +294,8 @@ class PortfolioBacktest:
     ) -> "PortfolioResult":
         if end is None:
             end = date.today().isoformat()
+        start_ts = pd.Timestamp(start)
+        end_ts = pd.Timestamp(end)
 
         # Warn if max_position_pct × num_legs leaves cash idle. Below 4 legs
         # at the 0.30 default, the portfolio cannot reach full deployment —
@@ -317,6 +319,8 @@ class PortfolioBacktest:
         has_ensemble = any(leg.members for leg in self.legs)
         if has_ensemble:
             proxy_df = provider.get_daily("SPY", start=start, end=end)
+            if proxy_df is not None and not proxy_df.empty:
+                proxy_df = proxy_df.loc[(proxy_df.index >= start_ts) & (proxy_df.index <= end_ts)]
             if proxy_df is None or proxy_df.empty:
                 print("  ! SPY 无数据，集成代理不可用")
                 proxy_df = None
@@ -328,9 +332,17 @@ class PortfolioBacktest:
             if df is None or df.empty:
                 print(f"  ! {leg.symbol} 无数据，跳过")
                 continue
+            df = df.loc[(df.index >= start_ts) & (df.index <= end_ts)]
             df = df.dropna(subset=["Open", "High", "Low", "Close"])
+            if df.empty:
+                print(f"  ! {leg.symbol} 请求区间内无数据，跳过")
+                continue
             strategy = leg.create_strategy(proxy_df=proxy_df)
             df_sig = strategy.calculate_indicators(df)
+            df_sig = df_sig.loc[(df_sig.index >= start_ts) & (df_sig.index <= end_ts)]
+            if df_sig.empty:
+                print(f"  ! {leg.symbol} 请求区间内无已完成策略K线，跳过")
+                continue
             display_name = "ensemble" if leg.members else leg.strategy_name
             leg_data.append((leg, strategy, df_sig))
             print(f"  {leg.symbol:<8s}  {display_name:<20s}  {len(df_sig)} 根K线")
