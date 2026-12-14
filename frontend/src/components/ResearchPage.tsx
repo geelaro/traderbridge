@@ -7,6 +7,7 @@ import type { ConfigurationResponse, SingleBacktestResponse, StrategyComparisonR
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
 import BacktestTrades from "./BacktestTrades";
 import DecisionCards from "./DecisionCards";
+import Brinson from "./Brinson";
 import Analog from "./Analog";
 import ForwardReturns from "./ForwardReturns";
 import SignalHistory from "./SignalHistory";
@@ -145,6 +146,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/forward","信号有效性",ForwardReturns],
     ["/research/analog","历史相似行情",Analog],
     ["/research/cards","持仓决策卡",DecisionCards],
+    ["/research/brinson","Brinson 归因",Brinson],
   ] as const;
   const [active,,View] = views.find(([href])=>href===path) ?? views[0];
   const dateSuffix = props.targetDate === localToday() ? "" : `?date=${encodeURIComponent(props.targetDate)}`;
