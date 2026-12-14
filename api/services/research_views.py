@@ -1,4 +1,4 @@
-"""Read-only research analyses used by the future dashboard."""
+"""Read-only research analyses used by the dashboard."""
 
 from __future__ import annotations
 

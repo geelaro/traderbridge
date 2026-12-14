@@ -7,9 +7,8 @@ this module holds the business logic
 
 Why this replaces ``DataProvider._failed_sources``
 ----------------------------------------------------
-The prior in-memory blacklist (``data/provider.py``) is permanent-until
--process-restart and resets on every new ``DataProvider()`` — i.e. every
-Streamlit rerun. It looks like a cooldown but isn't one. ``is_in_cooldown``
+The previous blacklist reset with each new provider but could last forever
+in a long-running process. ``is_in_cooldown``
 here is a real time-window check backed by a persisted last-failure
 timestamp, so it survives reruns and actually expires.
 """

@@ -15,7 +15,7 @@
 |------|------|
 | 业务代码 | ~19,000 行 Python |
 | 测试 | **1411 passed / 2 skipped / 68 文件 / 79.6% 覆盖率** |
-| Dashboard tab | **11 个** |
+| Dashboard | 5 个主页面 |
 | 数据源 | 6 个(sina_us / tencent / cboe / yahoo_chart / yahoo_realtime / futu) |
 | 策略库 | 13 个(9 active + 3 弃用 + 1 ensemble) |
 | 分析模块 | **22 个**(VaR / EVT / Brinson / Drawdown / Marginal VaR ...) |
@@ -56,7 +56,7 @@
 |------|------|
 | **风险灯** | SPY MA200 + ADX + VIX **(实时,Yahoo spark)** → 🟢/🟡/🔴 |
 | **风险告警状态机** | 风险灯转 RED / VIX 突破 / 持仓临近止损,飞书推送 + 历史落盘 |
-| **Kill Switch** | 一键紧急平仓,纯手动 + 双确认(VIX>50 实证是抄底信号,不自动触发) |
+| **Kill Switch** | 网页只读，本机命令手动控制暂停状态（模拟券商） |
 | **风险报告** | `scripts/weekly_risk_report.py`,9 section 综合周报 → Markdown + 飞书 |
 | **CBOE VIX** | 官方 CSV 全量日线 + Yahoo 实时旁路覆盖 |
 
@@ -74,25 +74,19 @@
 | 模块 | 说明 |
 |------|------|
 | 日志 | 结构化 JSON 日志,/health HTTP 端点,ops_log + alert_history 审计 |
-| Dashboard | Streamlit Web UI,11 个 tab(见下) |
+| Dashboard | React + FastAPI，今日、研究、绩效、风控、设置 |
 | CI | GitHub Actions + Codecov + badge,push/PR 自动跑完整测试套件 |
 | Docker | docker-compose.yml 一键部署 traderbridge + futu-opend + HEALTHCHECK |
 
-## Dashboard 11 个 Tab
+## Dashboard
 
-| Tab | 功能 |
+| 页面 | 功能 |
 |-----|------|
-| 单标的回测 | 选标的/策略 → 权益曲线 + 买卖点 + 策略对比 |
-| 组合回测 | 多标组合回测 → 风险看板 + PnL 归因 + 交易明细 |
-| 因子归因 | 6 因子 OLS + Newey-West HAC,Jensen α + β 暴露 |
-| 业绩归因 Brinson | 行业配置 / 选股 / 交互三效应,vs SPDR Sector ETFs |
-| 盈亏分析 | Realized(trade_pnl) + Unrealized(持仓浮动)拆分 |
-| 信号有效性 | Forward return 分布,信号预测力 |
-| 风险量化 | VaR + EVT + Stress + Concentration + Correlation + Marginal VaR + What-If |
-| 风险告警历史 | 三类告警时间线 + 按日柱状图 + 阈值验证 |
-| 📑 风险报告 | 9 section 综合周报,Markdown + 推飞书 |
-| 🚨 Kill Switch | 紧急平仓,双确认 + Dry Run + Reset |
-| 配置管理 | watchlist 编辑器 |
+| 今日 | 决策摘要、风险快照、市场状态、策略信号、触发预警和假设持仓 |
+| 研究 | 回测、归因、信号有效性、历史信号、相似行情、模拟持仓决策卡 |
+| 绩效 | 盈亏分析、决策复盘和运行记录 |
+| 风控 | 风险量化、What-If、告警历史、Kill Switch 状态、报告下载与推送 |
+| 设置 | 观察列表编辑、策略参数与运行配置查看 |
 
 ## 策略
 
@@ -197,20 +191,8 @@ traderbridge/
   ├─ bootstrap.py           #   显式运行时初始化 (.env / Matplotlib / Windows UTF-8)
   └─ font.py                #   中文字体兼容
 
-  dashboard/         # Streamlit UI (14 文件 / 3139 行)
-  ├─ main.py                #   11 tab 编排
-  ├─ signals.py             #   今日信号 + 风险灯 + 持仓监控
-  ├─ single_backtest.py     #   单标回测 + 风险调整收益
-  ├─ portfolio_backtest.py  #   组合回测 + Monte Carlo
-  ├─ factor_attribution.py  #   因子归因 tab
-  ├─ brinson_attribution.py #   Brinson 业绩归因 tab
-  ├─ pnl_breakdown.py       #   盈亏分析 tab
-  ├─ risk_analytics.py      #   风险量化 tab (VaR/Stress/Conc/Corr/MVaR)
-  ├─ signal_effectiveness.py #  信号有效性 tab
-  ├─ risk_report.py         #   📑 风险报告 tab
-  ├─ kill_switch.py         #   🚨 Kill Switch tab
-  ├─ config_editor.py       #   watchlist 配置编辑器
-  └─ ops.py                 #   交易记录 + 行业分布
+  api/               # FastAPI 接口与分析服务
+  frontend/          # React 工作台
 
   scripts/           # 命令入口 (4 文件 / 364 行)
   └─ weekly_risk_report.py  #   cron 入口,周报推飞书
@@ -223,7 +205,7 @@ traderbridge/
 
   live_trader.py     # 实盘信号执行 + 风控 + HTTP /health
   daily.py           # 每日回溯 + --optimize 滚动优化
-  dashboard.py       # Streamlit 入口
+  scripts/kill_switch.py  # 本机手动暂停与解除（模拟券商）
   watchlist.toml     # 标的 + 策略 + 风控 + 告警阈值
   docker-compose.yml # 一键部署 (traderbridge + futu-opend)
   .coveragerc        # 覆盖率配置
@@ -264,35 +246,16 @@ print_result(r)
 
 ### 2. Dashboard（5 min）
 
-新版只读界面（今日、研究、绩效、风控、设置）需要分别启动
-本地 API 和前端开发服务：
-
+在仓库根目录运行：
 ```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
 pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
-在另一个终端运行：
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-访问 `http://127.0.0.1:5173`。今日页展示决策摘要、市场状态、信号、
-接近触发和假设持仓；研究页支持回测、策略对照、信号分析、归因与回撤模拟。
-绩效页可复盘成交与决策，风控页可查看风险报告与模拟调仓结果。新版不会提交订单。
-API 目前没有鉴权，只应绑定本机回环地址。完整接口见
-[本地 Dashboard API](docs/local_api.md)。
-
-旧 Streamlit 界面仍保留其它研究模块、绩效、风控和设置页面，以及尚未迁移的写操作：
-
-```bash
-pipenv run streamlit run dashboard.py --server.port 8501 --server.headless true  # http://localhost:8501
-```
-
-- **单标 Tab**：选标的/策略 → 权益曲线 + 买卖点 + 策略对比
-- **组合 Tab**：多标组合回测 → 风险看板 + PnL 归因 + 交易明细筛选导出
+打开 http://127.0.0.1:8000 。开发时可另开终端运行 `npm --prefix frontend run dev`，访问 http://127.0.0.1:5173 。
+单机使用，不要对外暴露。设置页可编辑观察列表，今日页可保存风险快照，风险报告可下载或确认推送飞书。
+Kill Switch 网页只读；[本机命令和接口说明](docs/local_api.md)。
 
 ### 3. 组合回测（5 min）
 
@@ -335,19 +298,16 @@ pipenv run python scripts/weekly_risk_report.py --dry-run
 报告涵盖 9 个 section:风险灯 / VaR + ES + EVT / 5 场景压力测试 / 集中度 /
 相关性 / Marginal VaR / Brinson 业绩归因 / Realized+Unrealized PnL / 回撤分析。
 
-### 7. 紧急停机(实盘)
+### 7. 本机手动暂停
 
-Dashboard 打开 **🚨 Kill Switch** tab:
+网页只读。命令行使用模拟券商，**不会平掉真实持仓**，不发送真实通知。
 
-1. 输入 `CONFIRM` 解锁按钮
-2. 填触发原因(必填,审计用)
-3. 点 **🚨 紧急平仓全部** 或 **Dry Run 预演**
+```bash
+pipenv run python scripts/kill_switch.py status
+pipenv run python scripts/kill_switch.py preview --reason "本地演练"
+```
 
-会自动:
-- 对每个非零持仓下市价 opposite 单
-- 设 `risk_ctrl.trading_paused = True`(daemon 不再开新仓)
-- 写 `alert_history` 审计
-- 推飞书 RED 卡
+`trigger` 和 `reset` 需要原因与交互确认，会修改共享暂停状态。详情见[操作说明](docs/local_api.md)。
 
 **完全手动触发**,无任何自动阈值绑定。基于实证:CBOE VIX 36 年史中 VIX > 50
 共 5 次,之后 SPY 250 日平均涨 **+44.6%**(是抄底信号而非清仓信号)。

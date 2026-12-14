@@ -1,4 +1,4 @@
-"""Backtest orchestration shared by the eventual non-Streamlit research UI."""
+"""Backtest orchestration for the research API."""
 
 from __future__ import annotations
 

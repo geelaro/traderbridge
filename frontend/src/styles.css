@@ -11,7 +11,7 @@
   --green-mark: #00a843;
   --red-bg: #ffebef;
   --green-bg: #e1f8e9;
-  /* Match dashboard/signals.py and dashboard/sentiment_display.py. */
+  /* Shared risk and sentiment colors. */
   --risk-red: #c62c45;
   --risk-green: #087654;
   --risk-yellow: #91600a;

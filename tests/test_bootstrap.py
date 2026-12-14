@@ -10,7 +10,7 @@ from utils import bootstrap
 
 
 _RUNTIME_ENTRYPOINTS = (
-    "dashboard.py",
+    "api/main.py",
     "daily.py",
     "live_trader.py",
     "scripts/check_golden_drift.py",
@@ -28,7 +28,7 @@ _RUNTIME_ENTRYPOINTS = (
     "engine/portfolio.py",
     "engine/trader.py",
 )
-_RUNTIME_IMPORTS = {"analysis", "dashboard", "data", "engine", "matplotlib",
+_RUNTIME_IMPORTS = {"analysis", "api", "data", "engine", "matplotlib",
                     "numpy", "pandas", "strategy"}
 
 
@@ -53,7 +53,7 @@ def test_idempotent_call():
 def test_matplotlib_backend_env_set():
     """setup_runtime must export MPLBACKEND so any subsequent matplotlib
     import defaults to the non-interactive Agg backend.  Without this
-    headless deployments (Docker / Streamlit) would crash on chart code."""
+    headless deployments (Docker / FastAPI) would crash on chart code."""
     bootstrap.setup_runtime()
     assert os.environ.get("MPLBACKEND") == "Agg"
 

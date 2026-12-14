@@ -1,2 +1,4 @@
 #!/usr/bin/env bash
-exec pipenv run streamlit run dashboard.py --server.port 8501 --server.headless true "$@"
+set -eu
+npm --prefix frontend run build
+exec pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000 "$@"

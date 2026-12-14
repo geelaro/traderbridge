@@ -526,22 +526,22 @@
 ### D-1 Dashboard 决策摘要化
 
 - [x] 完成 (2026-07-15)
-- **文件:** 新增 `dashboard/decision_summary.py` (`build_decision_summary` 纯计算 + `render_decision_summary` 渲染) + `dashboard/main.py` (接在 `render_risk_light` 之前) + `tests/test_decision_summary.py` (16 用例)
+- **文件:** 新增 旧版决策摘要 (`build_decision_summary` 纯计算 + `render_decision_summary` 渲染) + 旧版看板入口 (接在 `render_risk_light` 之前) + `tests/test_decision_summary.py` (16 用例)
 - **问题:** Dashboard 功能齐全但偏"模块陈列", 缺一句话结论: 今日该不该交易/为什么/风险变化多少/信号被拒了几个
 - **实现落地时与原方案的偏差** (调研发现原方案两处引用不成立, 详见实现过程):
   1. **被拒信号数据源写错**: `RiskController` 没有 `reason_if_blocked`; 真正的 `(bool,reason)` 门禁是 `utils/signal_gate.py` 的 `SignalGate.allow_buy/allow_sell`, 但此前只有 `live_trader.py` 的实盘循环调用过, Dashboard 从未跑过。`decision_history.signal_ignored` 也是零调用点的死记录类型。
      **v1 范围**: 只跑 `PAUSE_*` 和 `RANGING_BLOCK_*`/`TRENDING_BLOCK_*` 两类判定 (不需要 qty)。`EXPOSURE_CAP_EXCEEDED` (需要真实下单量) 和 `ORPHAN_BUY_BLOCKED` (live_trader 专属概念) 明确排除, 假设持仓语境下没有真实数据支撑, 不假装覆盖。
   2. **风险较昨日 Δ 没有持久化基础**: `risk_state` 表原本只存 `day_start_equity`/`peak_equity` 等交易状态。用户确认方案: **Dashboard 直接写** — 复用 `risk_state` 现成的 key/value 结构, 写入 `risk_snapshot:<date>` JSON, 不新增表、不需要 schema migration。理由: 这是只读分析缓存, 不是仓位/订单等交易执行状态, 不落入 AGENTS.md "dashboard 不能直接写新表"规则要防的那类风险。
-- **验证**: 1251 个已有测试全绿 (无回归) + 16 个新测试 (`_verdict` 5 分支 / `_rejected_signals` regime 拦截 / `_risk_delta` 快照 round-trip) + 对真实 `watchlist.toml` 跑通完整链路 (6 信号中 2 个被 regime 门禁真实拦截, sector_hhi=5555 与 W-1 结论吻合) + Streamlit server 启动无异常。**未验证**: 浏览器实际渲染效果 — 环境无 `chromium-cli`/`playwright`, 未截图确认, 留给用户目测复核。
+- **验证**: 1251 个已有测试全绿 (无回归) + 16 个新测试 (`_verdict` 5 分支 / `_rejected_signals` regime 拦截 / `_risk_delta` 快照 round-trip) + 对真实 `watchlist.toml` 跑通完整链路 (6 信号中 2 个被 regime 门禁真实拦截, sector_hhi=5555 与 W-1 结论吻合) + 旧版看板 server 启动无异常。**未验证**: 浏览器实际渲染效果 — 环境无 `chromium-cli`/`playwright`, 未截图确认, 留给用户目测复核。
 - **一句话结论算法**: `trading_paused` → 🛑 已暂停; `risk_level==RED` → 🔴 不建议开仓; 无信号 → ⚪; 信号全被拒 → 🟡; 否则 → 🟢 可正常交易 + N 个可执行信号
 
 ### Ops-1 数据源可观测性
 
 - [x] 完成 (2026-07-16)
-- **文件:** 新增 `data/source_health.py` (`record_fetch_result` / `is_in_cooldown` / `source_health_report` / `check_splits_changed`) + 改 `data/cache.py` (migration v4: `source_health` 表 + `StateStore.record_source_health`/`get_last_source_failure`/`get_source_health`) + 改 `data/provider.py` (`_fetch_from_sources` 接入 cooldown 判定与健康记录) + 改 `dashboard/ops.py` (两个新 expander + splits 提醒) + `tests/test_source_health.py` (18 用例)
+- **文件:** 新增 `data/source_health.py` (`record_fetch_result` / `is_in_cooldown` / `source_health_report` / `check_splits_changed`) + 改 `data/cache.py` (migration v4: `source_health` 表 + `StateStore.record_source_health`/`get_last_source_failure`/`get_source_health`) + 改 `data/provider.py` (`_fetch_from_sources` 接入 cooldown 判定与健康记录) + 改 旧版运行记录 (两个新 expander + splits 提醒) + `tests/test_source_health.py` (18 用例)
 - **问题:** 已有多源 fallback + 拆股修正 + drift warning, 但故障是否发生/ 哪个源在退化不可见, 也没有面板
 - **实现落地时与原方案的偏差** (调研发现原方案假设不成立, 详见实现过程):
-  1. **"失败冷却机制"此前名不副实**: `DataProvider._failed_sources` 是纯内存、只增不减的会话内熔断, 每次新建 `DataProvider()`（包括每次 Streamlit rerun）就清零, 起不到"冷却"的观测价值。新的 `is_in_cooldown` 是持久化、真正随时间过期的时间窗口判定（`source_health` 表按 `(source,date)` 记 success/failure 计数 + `last_failure_ts`）, 跨 rerun/跨进程一致。旧的 `_failed_sources` 集合作为同 tick 内的快速短路保留, 不冲突。
+  1. **"失败冷却机制"此前名不副实**: `DataProvider._failed_sources` 是纯内存、只增不减的会话内熔断, 每次新建 `DataProvider()`（包括每次 旧版看板 rerun）就清零, 起不到"冷却"的观测价值。新的 `is_in_cooldown` 是持久化、真正随时间过期的时间窗口判定（`source_health` 表按 `(source,date)` 记 success/failure 计数 + `last_failure_ts`）, 跨 rerun/跨进程一致。旧的 `_failed_sources` 集合作为同 tick 内的快速短路保留, 不冲突。
   2. **`data/quality.py` 复用的是函数本身, 不是现成集成** — 此前零调用点。接入时发现 `quality_report(df)` 依赖 `flag_missing`/`flag_price_jumps`/`flag_non_trading` 先跑过打标列, 直接传原始 df 会静默返回全 `None`（原方案没提到这个前置步骤）。
   3. **没有用 `ops_log`** — 它是交易语义表 (`gate_reject`/`risk_reject`/`trading_paused`), 数据源健康事件语义不搭, 改用新表。
   4. **`splits.json` 变更检测只做提醒, 不自动生效** — `_US_SPLITS` 是模块级常量, 检测到变更只能提示"需重启进程 + force_refresh", 不会自动重载或触发批量重拉（那是破坏性操作, 需人工确认）。
@@ -568,7 +568,7 @@
 ### 阶段八后追加: 历史信号 Tab
 
 - [x] 完成 (2026-07-25)
-- **文件:** 新增 `dashboard/signal_history.py` (`render_signal_history`) + 改 `dashboard/main.py` (研究 tab 组新增"历史信号"子 tab, 位于"信号有效性"和"历史类比"之间) + `tests/test_dashboard_smoke.py` (import 冒烟 + 1 个 render 冒烟用例)
+- **文件:** 新增 旧版历史信号 (`render_signal_history`) + 改 旧版看板入口 (研究 tab 组新增"历史信号"子 tab, 位于"信号有效性"和"历史类比"之间) + `tests/test_dashboard_smoke.py` (import 冒烟 + 1 个 render 冒烟用例)
 - **问题:** 用户想看"今日信号"的历史记录。调研发现 `render_signal_detail`("今日信号"区块) 每次调用 `daily.scan_day` 时, `SignalScanner` 已经把每次扫描结果写入 `signal_history` 表 (`data/cache.py`) —— 这个持久化本来就存在, 只是没有任何 UI 能看到, 唯一入口是 CLI `daily.py --history`。**不需要新增持久化逻辑, 纯读取现有表。**
 - **关键设计: 按 (标的, 策略, K线日期, 信号) 去重** — weekly 策略的同一次信号会在 bar 收盘前被逐日重复扫描并重复写入 (例如 QQQ 的 weekly_macd 死叉在 7/24-7/25 两天扫描中各写了一条, bar_date 相同)。直接罗列 scan_date 会把 1 次真实信号显示成多次。去重后展示"首次探测 / 最近确认 / 确认天数", 用真实生产库验证: 101 条原始非零记录 → 71 个去重后的信号事件。
 - **明确排除**: 不重新对全历史价格跑策略算信号时间线 (那是 `signal_effectiveness.py` 的 forward-return 分析在做的事, 不同问题) —— 这个 tab 只是`signal_history` 表的浏览器。
@@ -579,7 +579,7 @@
 - [x] 完成 (2026-07-28)
 - **文件:** 改 `data/provider.py`(`__init__` 移除 `_failed_sources` 字段, `_fetch_from_sources` 移除该黑名单的读写逻辑, 只保留 Ops-1 已有的 `is_in_cooldown`/`_record_health` 持久化冷却机制)
 - **问题:** 用户发现 Dashboard"市场风险灯"截止日期停留在 7/24, 而当天已经是 7/28。排查发现 `data/sources.py` 的 sina_us/tencent 直接测试都能拿到 7/27 的新数据, 说明不是数据源没数据, 是 `DataProvider` 层的 bug。
-- **根因:** `_failed_sources`(`data/provider.py:99` 原有代码, 注释写着"stale sources — skip for all symbols")是一个**没有过期机制的全局黑名单**——只要某个源对**任意标的**的近期抓取返回过一次空结果, 就会在这个 `DataProvider` 实例的整个生命周期里被跳过。配合 `dashboard/main.py` 的 `@st.cache_resource def get_provider()` 单例模式, "session" 的实际含义变成了"直到 Streamlit 进程重启为止"——一次偶发的空结果(比如 yahoo_chart 被限流那次)就能让 SPY/QQQ/^VIX 这类标的的数据新鲜度永久性劣化。
+- **根因:** `_failed_sources`(`data/provider.py:99` 原有代码, 注释写着"stale sources — skip for all symbols")是一个**没有过期机制的全局黑名单**——只要某个源对**任意标的**的近期抓取返回过一次空结果, 就会在这个 `DataProvider` 实例的整个生命周期里被跳过。配合 旧版看板入口 的 行情服务 单例模式, "session" 的实际含义变成了"直到 旧版看板 进程重启为止"——一次偶发的空结果(比如 yahoo_chart 被限流那次)就能让 SPY/QQQ/^VIX 这类标的的数据新鲜度永久性劣化。
 - **修复:** 删除 `_failed_sources` 这套永久黑名单, 统一改用 Ops-1 已经建好的 `is_in_cooldown`(基于 `source_health` 表, 15 分钟自动过期)。两套机制原本并行存在, 新的这套有时效性但从未真正接管旧逻辑的位置, 这次是把旧的一次性剔除。
 - **验证:** 用干净的临时 cache(无历史失败记录)复现修复前后行为 —— 修复前 `force_refresh=True` 仍卡在 7/24 (旧黑名单在同进程内测试脚本触发过一次空结果后永久生效); 修复后干净环境下 sina_us 正确拿到 7/27 数据。`tests/test_source_health.py` + `tests/test_provider.py`(75 用例)全绿, 全量回归 1343 个测试无回归。
 - **修复当天验证时又发现一个衍生缺口**: `_is_source_cooling_down` 不管 `force_refresh` 是否为 True 都会拦截, 导致真实场景下(反复调试同一个源触发了 sina_us/tencent 的真实短暂失败)用户主动 `force_refresh=True` 也拿不到新数据, 要傻等 15 分钟冷却期自然过期。修了 `_fetch_from_sources` 新增 `bypass_cooldown` 参数, 只有显式 `force_refresh=True` 时才跳过冷却检查, 普通增量抓取路径不受影响。新增 `test_force_refresh_bypasses_cooldown` 用例锁定这个行为。最终 1344 个测试全绿。

@@ -292,10 +292,8 @@ class DataProvider:
         (see data/source_health.py) and skipped while in cooldown — a
         transient failure degrades fetches for ~15 minutes, not for the
         rest of the process's life. (Previously this used an in-memory
-        _failed_sources set with no expiry; combined with dashboard/main.py's
-        @st.cache_resource singleton DataProvider, one empty result for any
-        symbol could permanently blacklist a source for the whole Streamlit
-        session. See ROADMAP.md.)
+        _failed_sources set with no expiry; a single empty result could
+        blacklist a source for the lifetime of a shared provider.)
 
         ``bypass_cooldown`` is set only for an explicit caller-requested
         ``force_refresh`` — a deliberate manual retry should not be silently

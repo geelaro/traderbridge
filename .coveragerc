@@ -3,8 +3,6 @@ source = .
 omit =
     # Tests themselves
     tests/*
-    # Streamlit dashboard layer — hard to unit-test without a session
-    dashboard/*
     # One-off scripts (not part of the runtime engine)
     scripts/*
     # Generated / vendored / non-code

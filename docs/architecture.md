@@ -19,7 +19,7 @@
 | 业务代码 | **~19,000 行** Python(不含测试) |
 | 测试代码 | **68 个测试文件 / 1411 passed / 2 skipped**(2026-11-07) |
 | 覆盖率 | **79.6%**(2026-11-07;排除 tests/dashboard/scripts) |
-| Dashboard tab | **11 个** |
+| Dashboard | 5 个主页面 |
 | 数据源 | 6 个(sina_us / tencent / cboe / yahoo_chart / yahoo_realtime / futu) |
 | 策略库 | 13 个(9 个 active + 3 个弃用 + 1 个 ensemble) |
 | 分析模块 | 22 个独立 analysis/*.py |
@@ -32,7 +32,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  dashboard/    14 文件 · 3139 行    Streamlit 展示层             │
+│  frontend/ React 工作台 → api/ FastAPI 分析及本机操作接口         │
 │                11 个 tab,纯渲染逻辑,不持有业务状态              │
 ├─────────────────────────────────────────────────────────────────┤
 │  scripts/      4 文件 · 364 行     Cron / 命令入口              │
@@ -247,21 +247,14 @@ fc.yahoo.com),historical 继续用 `_yahoo_session()`。
 涨 **+44.6%**(vs 基线 +11.4%)— 是**抄底信号**而非清仓信号。任何基于
 VIX/回撤的自动平仓触发器都会反向伤害。
 
-**决定**: Kill Switch 完全手动,无任何阈值绑定。Dashboard 双确认 UI
-(输 CONFIRM + 必填 reason)+ Dry Run 预演。
+**决定**: Kill Switch 完全手动，无任何阈值绑定。网页只读，本机命令使用模拟券商，支持预演，写入须输入 CONFIRM 和原因。
 
 **影响**: 防止用户构建反向工具。所有未来的"自动响应"功能都应该先做
 实证验证(类似 VIX 这种)再设计触发条件。
 
-### 5. Streamlit st.session_state 持久化
+### 5. 操作与预览绑定
 
-**Why**: Streamlit 按按钮会重渲染整个 page。如果用局部变量持有
-"生成的报告" 状态,点"推送飞书"时局部变量已经丢失,导致提前 return。
-
-**决定**: Dashboard 跨多 step 的状态必须用 `st.session_state` 缓存。
-
-**影响**: 所有 dashboard tab 涉及"生成 + 操作"的两步流程都要审查
-session_state 用法。
+报告推送与风险快照保存只接受服务端生成的短期单次令牌，不接收客户端拼接的报告或风险数据。
 
 ### 6. NotifyLogHandler 不自动安装
 
@@ -288,13 +281,12 @@ Python 默认会用 ERROR 级别 log,推送大量噪音卡片。
 | trade_pnl 表无 strategy 字段 | 低 | Brinson 等无法按策略再归因 |
 | 数据源各 API 超时/解析策略不一致 | 中 | 已有跨源回退、持久化 15 分钟 source cooldown 和标的 retry window;缺统一 endpoint retry/backoff 策略 |
 | logs/ 文件没有 rotation | 低 | 长跑可能堆爆 |
-| dashboard/ 排除在覆盖率统计外 | 低 | 有少量 render smoke tests,但 UI 行为覆盖有限 |
 | `@st.cache_resource` 单例 cache/provider | 低 | multi-user 部署冲突,单用户 OK |
 | 11 标 watchlist 全 Tech,有效赌注 1.01 | **高** | **业务层问题**,需要 user 自己调整 watchlist |
 
 ### 分析快照持久化
 
-`dashboard/decision_summary.py` 通过 `CacheManager` 将组合风险派生快照写入
+`api/main.py` 仅在用户确认后通过 `CacheManager` 将组合风险派生快照写入
 `portfolio_risk_snapshots`,与 daemon/Kill Switch 使用的 `risk_state` 隔离。
 变化量按最近一条更早的快照计算,因此周末或中间未打开仪表盘时仍可比较。
 这张表仅供分析界面读取,不作为交易状态或下单条件。

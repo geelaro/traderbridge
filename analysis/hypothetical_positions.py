@@ -16,7 +16,7 @@ daemon's stop-proximity alert state machine.
 Why this lives in ``analysis/``
 -------------------------------
 The function takes ``(config, target_date, provider)`` and returns a
-list of dicts.  No broker calls, no DB writes, no Streamlit, no network
+list of dicts.  No broker calls, no DB writes, no UI, no network
 of its own.  Originally lived in ``live/position_stops.py`` because the
 first consumer was the live alerter, but it's conceptually a research
 / read-only computation and belongs in the pure-compute analysis layer.

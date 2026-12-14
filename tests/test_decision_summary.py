@@ -1,9 +1,3 @@
-"""Tests for dashboard/decision_summary.py — pure-compute paths only.
-
-render_decision_summary is Streamlit rendering and is intentionally not
-covered here (see module docstring: "不需要 Streamlit").
-"""
-
 import json
 from datetime import date
 from unittest.mock import MagicMock
@@ -12,16 +6,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from analysis.risk_monitor import RiskLevel
+from api.services.risk_analytics import RiskDataUnavailable
 from data.protocol import DataSource
-from dashboard.decision_summary import (
-    _live_risk_snapshot,
-    _rejected_signals,
-    _risk_delta,
+from api.services.decision_summary import (
+    _operational_state,
+    _rejected,
+    _risk_snapshot,
     _verdict,
     build_decision_summary,
 )
-from utils.market_state import MarketRegime, Volatility
 
 
 class TestLiveRiskSnapshot:
@@ -29,7 +22,7 @@ class TestLiveRiskSnapshot:
         cache = MagicMock()
         cache.load_risk_state.return_value = json.dumps({"as_of": "2026-11-07", "paused": True})
 
-        snapshot = _live_risk_snapshot(cache, as_of="2026-11-07")
+        snapshot = _operational_state(cache, date(2026, 11, 7))[0]
 
         assert snapshot["paused"] is True
 
@@ -37,7 +30,7 @@ class TestLiveRiskSnapshot:
         cache = MagicMock()
         cache.load_risk_state.return_value = json.dumps({"as_of": "2026-11-06", "paused": True})
 
-        assert _live_risk_snapshot(cache, as_of="2026-11-07") is None
+        assert _operational_state(cache, date(2026, 11, 7))[0] is None
 
 
 # ===================================================================
@@ -47,95 +40,86 @@ class TestLiveRiskSnapshot:
 
 class TestVerdict:
     def test_paused_wins_over_everything(self):
-        code, text = _verdict(RiskLevel.RED, True, "daily_loss", [{"signal": 1}], [])
+        code, text = _verdict({"level": "red"}, True, "daily_loss", [{"signal": 1}], [])
         assert code == "paused"
         assert "daily_loss" in text
 
     def test_red_risk_blocks_when_not_paused(self):
-        code, text = _verdict(RiskLevel.RED, False, "", [{"signal": 1}], [])
+        code, text = _verdict({"level": "red"}, False, "", [{"signal": 1}], [])
         assert code == "red"
 
     def test_no_signals(self):
-        code, text = _verdict(RiskLevel.GREEN, False, "", [], [])
+        code, text = _verdict({"level": "green", "top_risk_level": "low"}, False, "", [], [])
         assert code == "no_signal"
 
     def test_all_signals_blocked(self):
         signals = [{"signal": 1}, {"signal": 1}]
         rejected = [{"symbol": "A", "strategy": "s", "reason": "X"},
                     {"symbol": "B", "strategy": "s", "reason": "X"}]
-        code, text = _verdict(RiskLevel.GREEN, False, "", signals, rejected)
+        code, text = _verdict({"level": "green", "top_risk_level": "low"}, False, "", signals, rejected)
         assert code == "all_blocked"
 
     def test_actionable_when_some_pass(self):
         signals = [{"signal": 1}, {"signal": 1}]
         rejected = [{"symbol": "A", "strategy": "s", "reason": "X"}]
-        code, text = _verdict(RiskLevel.GREEN, False, "", signals, rejected)
+        code, text = _verdict({"level": "green", "top_risk_level": "low"}, False, "", signals, rejected)
         assert code == "actionable"
         assert "1" in text
 
     def test_top_risk_changes_action_to_no_chasing(self):
         code, text = _verdict(
-            RiskLevel.GREEN, False, "", [{"signal": 1}], [],
-            top_risk_level="high",
+            {"level": "green", "top_risk_level": "high"}, False, "", [{"signal": 1}], [],
         )
         assert code == "top_caution"
-        assert "追高" in text
+        assert "过热" in text
 
 
 # ===================================================================
-# _rejected_signals — regime-block path (v1 scope)
+# _rejected — regime-block path (v1 scope)
 # ===================================================================
 
 
 class TestRejectedSignals:
     def test_ranging_blocks_trend_strategy(self):
         config = {"market_state": {"enabled": True}}
-        ms = MagicMock()
-        ms.regime = MarketRegime.RANGING
-        ms.volatility = Volatility.NORMAL
-        signals = [{"symbol": "AAPL", "strategy": "turtle_trading", "signal": 1}]
+        ms = {"regime": "RANGING", "volatility": "NORMAL"}
+        signals = [{"symbol": "AAPL", "strategy": "turtle_trading", "action": "open_long"}]
 
-        rejected = _rejected_signals(config, ms, signals, errors=[])
+        rejected = _rejected(config, ms, signals)
         assert len(rejected) == 1
         assert rejected[0]["symbol"] == "AAPL"
         assert "RANGING_BLOCK" in rejected[0]["reason"]
 
     def test_trending_market_allows_trend_strategy(self):
         config = {"market_state": {"enabled": True}}
-        ms = MagicMock()
-        ms.regime = MarketRegime.TRENDING_UP
-        ms.volatility = Volatility.NORMAL
-        signals = [{"symbol": "AAPL", "strategy": "turtle_trading", "signal": 1}]
+        ms = {"regime": "TRENDING_UP", "volatility": "NORMAL"}
+        signals = [{"symbol": "AAPL", "strategy": "turtle_trading", "action": "open_long"}]
 
-        rejected = _rejected_signals(config, ms, signals, errors=[])
+        rejected = _rejected(config, ms, signals)
         assert rejected == []
 
     def test_sell_signals_never_blocked(self):
         config = {"market_state": {"enabled": True}}
-        ms = MagicMock()
-        ms.regime = MarketRegime.RANGING
-        ms.volatility = Volatility.NORMAL
-        signals = [{"symbol": "AAPL", "strategy": "turtle_trading", "signal": -1}]
+        ms = {"regime": "RANGING", "volatility": "NORMAL"}
+        signals = [{"symbol": "AAPL", "strategy": "turtle_trading", "action": "close_long"}]
 
-        rejected = _rejected_signals(config, ms, signals, errors=[])
+        rejected = _rejected(config, ms, signals)
         assert rejected == []
 
     def test_empty_signals_short_circuits(self):
-        assert _rejected_signals({}, None, [], errors=[]) == []
+        assert _rejected({}, {}, []) == []
 
     def test_market_state_disabled_never_blocks(self):
         config = {"market_state": {"enabled": False}}
-        ms = MagicMock()
-        ms.regime = MarketRegime.RANGING
-        ms.volatility = Volatility.NORMAL
-        signals = [{"symbol": "AAPL", "strategy": "turtle_trading", "signal": 1}]
+        ms = {"regime": "RANGING", "volatility": "NORMAL"}
+        signals = [{"symbol": "AAPL", "strategy": "turtle_trading", "action": "open_long"}]
 
-        rejected = _rejected_signals(config, ms, signals, errors=[])
+        rejected = _rejected(config, ms, signals)
         assert rejected == []
 
 
 # ===================================================================
-# _risk_delta — snapshot round-trip via the analysis snapshot store
+# _risk_snapshot — snapshot round-trip via the analysis snapshot store
 # ===================================================================
 
 
@@ -202,18 +186,18 @@ def two_symbol_config():
 class TestRiskDelta:
     def test_no_prior_snapshot_returns_none_delta(self, temp_cache, price_provider, two_symbol_config):
         target = date(2023, 10, 2)
-        snapshot, delta = _risk_delta(two_symbol_config, target, price_provider, temp_cache, errors=[])
+        snapshot, delta = _risk_snapshot(two_symbol_config, target, price_provider, temp_cache)
         assert snapshot is not None
         assert delta is None
 
-    def test_writes_snapshot_without_polluting_live_risk_state(self, temp_cache, price_provider, two_symbol_config):
+    def test_previews_snapshot_without_polluting_live_risk_state(self, temp_cache, price_provider, two_symbol_config):
         target = date(2023, 10, 2)
-        _risk_delta(two_symbol_config, target, price_provider, temp_cache, errors=[])
+        snapshot, _ = _risk_snapshot(two_symbol_config, target, price_provider, temp_cache)
 
         stored = temp_cache.load_risk_snapshot(target.isoformat())
-        assert stored is not None
-        assert "var_pct" in stored
-        assert "hhi" in stored
+        assert stored is None
+        assert "var_pct" in snapshot
+        assert "hhi" in snapshot
         assert temp_cache.load_risk_state(f"risk_snapshot:{target.isoformat()}") is None
 
     def test_delta_uses_latest_prior_snapshot(self, temp_cache, price_provider, two_symbol_config):
@@ -225,23 +209,20 @@ class TestRiskDelta:
             {"var_pct": 1.0, "hhi": 5000.0, "sector_hhi": 6000.0, "effective_n": 2.0},
         )
 
-        snapshot, delta = _risk_delta(two_symbol_config, today, price_provider, temp_cache, errors=[])
+        snapshot, delta = _risk_snapshot(two_symbol_config, today, price_provider, temp_cache)
         assert snapshot is not None
         assert delta is not None
         assert delta["comparison_date"] == friday.isoformat()
         assert delta["hhi"] == pytest.approx(snapshot["hhi"] - 5000.0)
         assert delta["var_pct"] == pytest.approx(snapshot["var_pct"] - 1.0)
 
-    def test_insufficient_symbols_returns_none_without_raising(self, temp_cache, price_provider):
+    def test_insufficient_symbols_raise_unavailable(self, temp_cache, price_provider):
         config = {
             "scanner": {"lookback_years": 1},
             "watchlist": [{"symbol": "AAA", "name": "AAA", "active": "weekly_macd", "monitor": []}],
         }
-        errors = []
-        snapshot, delta = _risk_delta(config, date(2023, 10, 2), price_provider, temp_cache, errors)
-        assert snapshot is None
-        assert delta is None
-        assert errors  # recorded, not raised
+        with pytest.raises(RiskDataUnavailable):
+            _risk_snapshot(config, date(2023, 10, 2), price_provider, temp_cache)
 
 
 # ===================================================================

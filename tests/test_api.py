@@ -340,11 +340,11 @@ def test_api_does_not_import_ui_or_trading_layers():
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 assert not (node.module or "").startswith(
-                    ("dashboard", "streamlit", "live", "broker")
+                    ("live", "broker")
                 ), path
             elif isinstance(node, ast.Import):
                 assert all(not alias.name.startswith(
-                    ("dashboard", "streamlit", "live", "broker")
+                    ("live", "broker")
                 ) for alias in node.names), path
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 assert node.func.attr != "submit_order", path

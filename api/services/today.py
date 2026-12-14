@@ -110,7 +110,7 @@ def cnn_fear_greed(target_date: date) -> dict | None:
 
 
 def build_market_state(config: dict, target_date: date, provider) -> dict:
-    """Use the same risk computations as the old dashboard, without Streamlit."""
+    """Compute market risk for the Today view."""
     end = target_date.isoformat()
     start = _start_date(config, target_date)
     errors = []

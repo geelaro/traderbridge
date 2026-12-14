@@ -37,13 +37,13 @@ Flat single-package layout — everything is at the top level. No `src/` layout,
 | `engine/` | 2525 | Backtest engines — single-symbol + portfolio + walk-forward optimize |
 | `analysis/` | **5299** | ★ **22 risk/performance analysis modules** — VaR / EVT / Stress / Concentration / Correlation / Brinson / Drawdown / Marginal VaR / What-If / Risk Report aggregator / …  Pure compute, no I/O side effects |
 | `live/` | 1146 | Live trading bridge — `RiskController` / `OrderManager` / `RiskAlerter` / **`KillSwitch`** / `position_stops` |
-| `dashboard/` | 3139 | Streamlit UI — **4 top-level tabs** (研究/绩效/风控/设置) with nested sub-tabs, pure render |
+| `api/`, `frontend/` | | FastAPI services and React dashboard |
 | `utils/` | 1787 | Cross-cutting — notify (Feishu) / sizing / risk / market_state / signal_gate / logging / sectors |
 | `scripts/` | 364 | Cron entry — `weekly_risk_report.py` etc. |
 | `tests/` | **68 files** | **1411 passed, 2 skipped**; **79.6%** runtime coverage on 2026-11-07 |
 | `docs/` | — | `architecture.md` (full design doc) |
 
-Entry points: `live_trader.py`, `daily.py`, `dashboard.py`, `scripts/weekly_risk_report.py`. None are importable as libraries — they're scripts.
+Entry points: `live_trader.py`, `daily.py`, `api/main.py`, `scripts/weekly_risk_report.py`. The API is imported as `api.main:app`.
 
 ## Runtime bootstrap
 
@@ -138,7 +138,6 @@ human-readable string**. If a `logger.info(msg)` literally repeats a
 - **`kdj_d=1`** — causes zero trades. Documented in README, don't set it.
 - **`bollinger_mean_reversion`** and **`bollinger_squeeze`** — rated 0 stars, known to produce zero trades. Don't use for live.
 - **`enhanced_macd`** — rated 0 stars, documented as overfitted. Don't use for live.
-- **Streamlit requires `--server.headless true`** on servers/headless machines.
 
 ## Critical design rules
 
@@ -183,15 +182,9 @@ return after those events averaged **+44.6%** (vs baseline +11.4%).
 Same logic applies to any "X% drawdown → auto liquidate" trigger.
 Manual control only.  This is a `live/kill_switch.py` invariant.
 
-### 5. Streamlit cross-button state needs `st.session_state`
+### 5. Bind report sends and snapshot writes to single-use server previews
 
-Every button click in Streamlit re-runs the page from top.  Local
-variables are reset.  If a tab has two buttons (e.g. "Generate" then
-"Send"), the "Send" branch will never see the data built in the
-"Generate" branch unless that data is stashed in `st.session_state`.
-
-See `dashboard/risk_report.py` for the canonical pattern (`_rr_report`,
-`_rr_data`, `_rr_md` keys).
+GET requests must not send notifications or persist risk snapshots.
 
 ### 6. `NotifyLogHandler` is NOT auto-installed
 
@@ -205,12 +198,9 @@ the caller already surfaces to the user.  Use `logger.error(...)`
 only for genuine unexpected errors that warrant Feishu attention
 (when the handler is installed in `live_trader.py`).
 
-### 7. Dashboard tabs are stateless renders
+### 7. Dashboard boundaries
 
-`dashboard/*.py` files only render — never persist state outside
-`st.session_state` or `cache.save_*`.  Provider and cache are shared
-singletons via `@st.cache_resource`.  Don't introduce module-level
-mutable state in dashboard modules.
+React uses the local API. No broker imports or trading actions in the web layer.
 
 ## Module boundaries (layer contract)
 
@@ -234,7 +224,7 @@ analysis    ← pure-compute risk/perf modules; deps: engine, strategy, data, ut
 live        ← live trading bridge (risk_controller, order_manager,
               kill_switch, decision_logger, risk_alerts); deps: broker,
               strategy, data, utils, analysis (read-only)
-dashboard   ← Streamlit UI; deps: analysis, engine, data, broker, live, utils
+api         ← FastAPI; deps: analysis, engine, data, strategy, utils
 scripts     ← cron entry; deps: most modules
 ```
 
@@ -262,43 +252,20 @@ compatibility with the 7 other call sites that hadn't been migrated.
 | `decision_history` | `live/decision_logger` (via `live_trader.py` + KillSwitch) | dashboard `decision_review` |
 | `alert_history` | `live/risk_alerts`, `live/kill_switch` | dashboard `alert_history` |
 | `risk_state` | `live/risk_controller`, `live/kill_switch` | dashboard, daemon next tick |
-| `portfolio_risk_snapshots` | `dashboard/decision_summary` via the cache API | dashboard |
+| `portfolio_risk_snapshots` | `api/main.py` on explicit confirmation via the cache API | dashboard |
 | `entry_prices` | `live/risk_controller` | engine, analysis |
 | `ops_log` | utility code across `live/`, `broker/` | dashboard `ops` tab |
 
-`dashboard/`, `analysis/`, `scripts/` are **read-only** with respect to
+`api/`, `analysis/` are **read-only** with respect to
 the trading-state tables above. The dashboard may persist derived portfolio
 risk snapshots in `portfolio_risk_snapshots` through the dedicated cache API;
 this table is analytical history and is not read by the trading daemon.
 
 Do not generalise analytical snapshot persistence to trading-state writes.
-For a new trading action, dashboard writes a *request flag* to `risk_state`
-→ daemon next tick reads the flag → daemon performs the action → daemon writes
-the trading-state table. `analysis/` remains pure compute and never writes.
-
-### Sanctioned exception: Kill Switch is dashboard→broker direct
-
-`dashboard/kill_switch.py` constructs `KillSwitch(broker, ...)` directly
-and calls `ks.trigger()`, which executes `broker.submit_order()` from
-the **dashboard process** — bypassing the `live_trader` daemon entirely.
-
-This is **by design**, not a layering violation:
-
-- KillSwitch must work when the daemon is dead, hung, or unreachable.
-  Routing it through the daemon would make daemon failure also disable
-  the emergency exit — the single worst possible failure mode for a
-  safety control.
-- The `KillSwitch` class itself lives in `live/`, so dashboard depends
-  on `live/`, not the reverse.  Layer direction is preserved.
-- Audit trail flows the same way it would have through the daemon:
-  `KillSwitch.trigger` writes to `alert_history` AND `decision_history`,
-  and pauses the daemon via `risk_state` so the daemon won't open new
-  positions when it next ticks.
-- Locking is via SQLite + WAL; no in-process coordination needed.
-
-**Do not generalise this pattern.**  KillSwitch is the only sanctioned
-dashboard→broker write path.  Every other dashboard action must follow
-the "write a request flag" pattern above.
+The web layer never writes request flags or submits orders. `scripts/kill_switch.py`
+uses `live/kill_switch.py` locally with a mock broker. It can change shared pause
+state after confirmation but cannot liquidate real positions. Keep the emergency
+control independent of the web server and daemon.
 
 ### Layer-import enforcement
 
@@ -307,7 +274,7 @@ The rule distinguishes **broker value types** (`Order`, `OrderSide`,
 implementations** (`Broker`, `MockBroker`, `FutuBroker`, `RetryingBroker`
 — actual order-submitting code).  Value types are shared vocabulary;
 engine and strategy may use them.  Implementations may only be touched
-by `live/`, `dashboard/` (KillSwitch only), `scripts/`, and tests.
+by `live/`, `scripts/`, and tests.
 
 Executable AST checks in `tests/test_layer_boundaries.py` enforce these
 boundaries in CI; `.github/workflows/ci.yml` runs the full test suite.  The
@@ -330,7 +297,7 @@ grep -rn "Broker\b" engine/ \
 # Who may IMPORT broker — broader (need types/factory)
 # Who may CALL broker.submit_order — narrower (only live_trader daemon + KillSwitch)
 grep -rn "from broker\|^import broker\b" \
-  | grep -v "^live/\|^dashboard/\|^scripts/\|^broker/\|^tests/\|^engine/\|^live_trader.py\|^daily.py\|^analysis/"
+  | grep -v "^live/\|^scripts/\|^broker/\|^tests/\|^engine/\|^live_trader.py\|^daily.py\|^analysis/"
 # should be empty
 
 # Critical: broker.submit_order calls — should only appear in:
@@ -400,33 +367,14 @@ CI.  Don't suppress.
 ## Dashboard
 
 ```bash
-pipenv run streamlit run dashboard.py --server.port 8501 --server.headless true
+npm --prefix frontend ci
+npm --prefix frontend run build
+pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
-Access at `http://localhost:8501`. Layout: **always-visible "今日" header**
-(risk light + today's signals + position watch) above **4 top-level tabs**
-grouped by workflow stage:
-
-**🔬 研究** (5 sub-tabs)
-- 单标的回测 — single-symbol backtest + risk-adjusted metrics
-- 组合回测 — portfolio backtest + PnL attribution + 回撤归因 + Monte Carlo
-- 因子归因 — 6-factor OLS + Newey-West HAC, Jensen α + β
-- 业绩归因 Brinson — sector allocation / selection / interaction
-- 信号有效性 — Forward return distribution
-
-**💰 绩效** (3 sub-tabs)
-- 盈亏分析 — Realized + Unrealized PnL breakdown
-- 📓 决策复盘 — decision history × risk-light × realised PnL hit-rate
-- 实盘记录 — sector pie + live trade log + ops health
-
-**🚨 风控** (4 sub-tabs)
-- 风险量化 — VaR + EVT + Stress + Concentration + Correlation + Marginal VaR + What-If + 前瞻 VaR (GARCH) + 覆盖率回测
-- 📑 风险报告 — 9-section weekly report + Feishu push
-- 风险告警历史 — alert timeline + per-type daily bar chart
-- 🚨 Kill Switch — emergency liquidation (manual + double confirm + dry-run)
-
-**⚙ 设置**
-- 配置管理 — watchlist editor
+Access at http://127.0.0.1:8000. For hot reload use `npm --prefix frontend run dev`
+in a separate terminal. See [local API](docs/local_api.md) for the page map,
+watchlist editor, report delivery, snapshots and local Kill Switch command.
 
 ## Weekly risk report (cron)
 

@@ -16,7 +16,7 @@ would use the wrong backend and headless deployments would crash.
 
 New flow
 --------
-Each ENTRY POINT (live_trader.py, daily.py, dashboard.py, scripts/*.py,
+Each ENTRY POINT (live_trader.py, daily.py, api/main.py, scripts/*.py,
 tests/conftest.py) calls :func:`setup_runtime` exactly once at top, BEFORE
 any business import.  Library modules no longer need the ``import utils``
 ceremony — they can just ``import matplotlib`` directly.
@@ -39,7 +39,7 @@ def setup_runtime() -> None:
     Effects (in order):
       1. Force matplotlib's non-interactive backend via MPLBACKEND env var
          so any subsequent ``import matplotlib`` uses it (works in headless
-         servers / Docker / streamlit).
+         servers / Docker / FastAPI).
       2. Reconfigure stdout to UTF-8 on Windows (avoid GBK encoding errors
          on emojis / Chinese characters).
       3. Load .env from the project root.

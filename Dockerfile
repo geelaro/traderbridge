@@ -17,7 +17,4 @@ RUN pip install --no-cache-dir pipenv && \
 # App
 COPY . .
 
-# Dashboard port
-EXPOSE 8501
-
 CMD ["python", "live_trader.py", "--broker", "futu", "--futu-host", "host.docker.internal", "--futu-port", "11111", "--daemon", "--interval", "5", "--notify", "--all-day"]

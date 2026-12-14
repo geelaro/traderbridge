@@ -13,8 +13,7 @@
 `/risk/what-if` 比较等权基准与模拟方案。两者均不代表真实账户。
 `/risk` 展示紧急停止状态和风险告警，`/risk/report` 展示当前综合风险报告，支持浏览器打印。
 `/settings` 展示当前观察列表、策略参数和运行配置。
-旧 Streamlit Dashboard 暂时保留用于对照。此阶段不迁移任何交易、配置保存、
-飞书推送或 Kill Switch 触发/重置操作。
+设置页可保存观察列表；今日页可保存风险快照；报告可下载 Markdown 或推送到飞书。
 
 ## 启动
 
@@ -28,7 +27,7 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 接口文档：`http://127.0.0.1:8000/docs`。只绑定本机回环地址，不要将
 Uvicorn 改为 `--host 0.0.0.0`；当前没有鉴权。
 
-另开终端启动新版只读界面：
+另开终端启动前端开发服务：
 
 ```bash
 cd frontend
@@ -40,7 +39,9 @@ npm run dev
 `/research/portfolio`。开发服务将 `/api` 请求代理到本机的
 `127.0.0.1:8000`；需保持上述两个服务同时运行。
 
-## 接口
+也可先运行 `npm --prefix frontend ci` 和 `npm --prefix frontend run build`，再启动 API，直接访问 http://127.0.0.1:8000 。
+
+## 查询接口
 
 | 路径 | 内容 |
 | --- | --- |
@@ -77,7 +78,7 @@ npm run dev
 VIX 另给出日线日期及当前值来源。接口不会把
 “无信号”与“某标的数据缺失”混为一谈。
 
-这些接口不会提交订单、修改 watchlist、推送飞书、写入信号历史或持久化
+这些 GET 接口不会提交订单、修改 watchlist、推送飞书、写入信号历史或持久化
 新的组合风险快照。`config` 仅返回 `watchlist.toml` 中的界面配置，
 不读取 `.env` 或代理/券商凭据。`kill-switch/status` 不读取真实券商持仓。
 `position-watch` 仅表示策略回放后的假设持仓，不是券商实盘持仓。
@@ -123,16 +124,36 @@ SHV 作为无风险利率代理。`rolling_window` 为 60–750 个交易日（�
 最多 365 天；响应条数有上限。`operations.splits_changed` 只比较已保存哈希，
 不会像旧页面那样自动确认变更。
 
-旧界面与接口对应：今日头部使用 `decision-summary`、`market-state`、
+页面与接口对应：今日使用 `decision-summary`、`market-state`、
 `signals`、`position-watch`；研究页使用 `backtest/*`、`research/*`、
 `history/signals`、`decision-cards/*`；绩效页使用 `pnl`、
 `history/decisions`、`operations`；风控页使用 `risk/*`、`risk-report`、
 `history/alerts`、`kill-switch/status`；设置页使用 `config`。
-旧页面仍负责 Kill Switch 触发/重置、Watchlist 保存和风险报告飞书推送；
-这些写操作按当前范围不提供 API。
+## 本地写操作
+
+仅限单进程、单人、回环地址使用。无鉴权，不可将服务转发到公网或局域网。
+POST 需要本地 Origin、JSON 和 `X-TraderBridge-Action: confirm`。这些检查不替代鉴权。
+
+- `/api/v1/config/watchlist`：使用配置查询的 revision 新增、修改、删除标的，冲突时刷新；组合策略请手动编辑 TOML。
+- `/api/v1/decision-summary/snapshot`：保存当前预览到分析快照表，不改变交易状态。
+- `/api/v1/risk-report/send`：向已配置的飞书发送预览报告。
+
+后两项使用单次预览令牌，15 分钟有效，最多保留最近 64 个。过期、提交失败或进程重启后重新加载预览。
+
+## Kill Switch
+
+网页仅查询状态。独立命令沿用模拟券商，无法查询或平掉真实持仓，不发送真实通知。
+trigger 和 reset 都需要原因及交互输入 CONFIRM，会写入共享暂停状态，解除后可能恢复交易。
+
+```bash
+pipenv run python scripts/kill_switch.py status
+pipenv run python scripts/kill_switch.py preview --reason "本地演练"
+```
+
+仅在明确需要时使用 `trigger --reason "原因"` 或 `reset --reason "原因"` 替换上述 preview 参数。
 
 运行接口契约测试：
 
 ```bash
-pipenv run pytest tests/test_api.py -q
+pipenv run pytest tests/test_api.py tests/test_local_actions.py tests/test_web_bundle.py -q
 ```

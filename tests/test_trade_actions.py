@@ -186,20 +186,17 @@ def test_unrealized_pnl_uses_signed_direction():
 
 
 def test_long_only_risk_view_excludes_hypothetical_shorts(monkeypatch):
-    import dashboard.risk_analytics as view
+    import api.services.risk_analytics as view
 
     monkeypatch.setattr(view, "compute_hypothetical_positions", lambda *a, **k: [
         {"symbol": "LONG", "direction": "LONG"},
         {"symbol": "SHORT", "direction": "SHORT"},
     ])
-    notices = []
-    monkeypatch.setattr(view.st, "info", notices.append)
-    assert view._build_weights({}, None, None, "假设持仓") == {"LONG": 1.0}
-    assert "空头" in notices[0]
+    assert view._symbols({}, "hypothetical", None, None) == (["LONG"], ["SHORT"], False)
     monkeypatch.setattr(view, "compute_hypothetical_positions", lambda *a, **k: [
         {"symbol": "SHORT", "direction": "SHORT"},
     ])
-    assert view._build_weights({}, None, None, "假设持仓") == {}
+    assert view._symbols({}, "hypothetical", None, None) == ([], ["SHORT"], False)
 
 
 def market_frame(down=False):
