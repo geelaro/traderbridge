@@ -366,6 +366,25 @@ def test_forward_returns_short_direction_and_unavailable_horizon(monkeypatch):
     assert no_long.json()["samples"] == []
 
 
+def test_forward_returns_weekly_uses_daily_horizons(monkeypatch):
+    class Weekly:
+        min_bars = 5
+
+        def calculate_indicators(self, frame):
+            weekly = frame.resample("W-FRI").last()
+            weekly["Signal"] = 1
+            return weekly
+
+    monkeypatch.setitem(research_views.STRATEGY_MAP, "api_weekly", Weekly)
+    with _client(_Provider()) as client:
+        result = client.get("/api/v1/research/forward-returns?symbol=AAPL"
+                            "&strategy=api_weekly&date=2024-02-19&years=1&horizon=1")
+    assert result.status_code == 200
+    samples = result.json()["samples"]
+    assert samples[-1]["date"] == "2024-02-16"
+    assert samples[-1]["returns"]["1"] is not None
+
+
 def test_forward_returns_rejects_unbounded_inputs():
     provider = _Provider()
     provider.frames["AAPL"] = pd.DataFrame()

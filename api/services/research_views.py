@@ -43,7 +43,14 @@ def build_forward_returns(
         )
 
     signals = strategy.calculate_indicators(frame.copy())
-    returns = compute_forward_returns(signals, horizons=horizons, direction=direction)
+    # Weekly labels can fall on a holiday or beyond the last available session.
+    # Keep completed signals sparse, but measure every horizon in trading days.
+    daily = frame[["Close"]].copy()
+    daily["Signal"] = 0
+    events = signals.loc[(signals.index <= frame.index[-1]) & (signals["Signal"] == direction)]
+    positions = frame.index.get_indexer(events.index, method="pad")
+    daily.iloc[positions[positions >= 0], daily.columns.get_loc("Signal")] = direction
+    returns = compute_forward_returns(daily, horizons=horizons, direction=direction)
     stats = summarise(returns, direction=direction)
     best = max(stats.horizons, key=lambda item: abs(item.sharpe)) if stats.horizons else None
     return {

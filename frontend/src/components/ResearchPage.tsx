@@ -6,6 +6,7 @@ import { localToday, number, percent, shortDate, signedTone } from "../format";
 import type { ConfigurationResponse, SingleBacktestResponse, StrategyComparisonResponse } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
 import BacktestTrades from "./BacktestTrades";
+import ForwardReturns from "./ForwardReturns";
 import SignalHistory from "./SignalHistory";
 import PortfolioResearch from "./PortfolioResearch";
 
@@ -135,15 +136,21 @@ function SingleResearch({ targetDate, refreshKey, onRetry }: { targetDate: strin
 export default function ResearchPage(props: { targetDate: string; refreshKey: number; onRetry: () => void }) {
   const path = window.location.pathname.replace(/\/$/, "");
   const history = path === "/research/signals";
-  const isPortfolio = path === "/research/portfolio";
+  const views = [
+    ["/research","单标回测",SingleResearch],
+    ["/research/portfolio","组合回测",PortfolioResearch],
+    ["/research/signals","历史信号",SignalHistory],
+    ["/research/forward","信号有效性",ForwardReturns],
+  ] as const;
+  const [active,,View] = views.find(([href])=>href===path) ?? views[0];
   const dateSuffix = props.targetDate === localToday() ? "" : `?date=${encodeURIComponent(props.targetDate)}`;
   return <main className="main-content research-content">
     <div className="page-title-row"><h1>研究</h1><span className="page-date">{history ? "截至当前" : shortDate(props.targetDate)}</span></div>
     <nav className="research-nav" aria-label="研究视图">
-      <a href={`/research${dateSuffix}`} aria-current={!history && !isPortfolio ? "page" : undefined}>单标回测</a>
-      <a href={`/research/portfolio${dateSuffix}`} aria-current={isPortfolio ? "page" : undefined}>组合回测</a>
-      <a href={`/research/signals${dateSuffix}`} aria-current={history ? "page" : undefined}>历史信号</a>
+      {views.map(([href,title])=><a key={href} href={href+dateSuffix} aria-current={active===href?"page":undefined}>{title}</a>)}
+
+
     </nav>
-    {history ? <SignalHistory {...props} /> : isPortfolio ? <PortfolioResearch {...props} /> : <SingleResearch {...props} />}
+    <View {...props}/>
   </main>;
 }

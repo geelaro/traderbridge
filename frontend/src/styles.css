@@ -187,7 +187,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .show-all-command { display: flex; margin: -12px auto 8px; }
 
 .research-primary { margin-top: 0; padding-top: 0; border-top: 0; }
-.research-nav { display: flex; gap: 22px; margin: -4px 0 22px; border-bottom: 1px solid #dfe8e0; }
+.analysis-form.research-form { grid-template-columns: repeat(auto-fit,minmax(min(155px,100%),1fr)); }
+.analysis-form button:disabled { cursor: wait; opacity: .65; }
+.research-nav { display: flex; flex-wrap: wrap; gap: 0 20px; margin: -4px 0 22px; border-bottom: 1px solid #dfe8e0; }
 .research-nav a { display: inline-flex; align-items: center; min-height: 38px; border-bottom: 2px solid transparent; color: #71837a; text-decoration: none; font-size: 12px; font-weight: 690; }
 .research-nav a:hover { color: #157761; }
 .research-nav a[aria-current="page"] { color: #146f5b; border-bottom-color: #168264; }
