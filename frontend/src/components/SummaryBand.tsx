@@ -2,6 +2,7 @@ import { Activity, ArrowDownRight, ArrowUpRight, ShieldAlert } from "lucide-reac
 import { percent, regimeText, riskTone } from "../format";
 import type { DecisionSummary } from "../types";
 import { ErrorBlock, LoadingBlock, RiskBadge } from "./Shared";
+import ConfirmAction from "./ConfirmAction";
 
 function verdictTone(summary: DecisionSummary): string {
   if (summary.trading_paused || summary.verdict_code === "red") return "red";
@@ -41,7 +42,9 @@ export default function SummaryBand({ data, loading, error, onRetry }: {
           </strong>
           {data.risk_delta?.comparison_date && <small>对比 {String(data.risk_delta.comparison_date)}</small>}
         </div>
-        <div className="summary-stat"><span>组合 VaR</span><strong>{percent(data.risk_snapshot?.var_pct, 2)}</strong></div>
+        <div className="summary-stat"><span>组合 VaR</span><strong>{percent(data.risk_snapshot?.var_pct, 2)}</strong>
+          {data.snapshot_token && <ConfirmAction key={data.snapshot_token} token={data.snapshot_token} day={data.target_date}/>}
+        </div>
       </div>
       {(data.rejected.length > 0 || data.errors.length > 0) && (
         <details className="summary-details">

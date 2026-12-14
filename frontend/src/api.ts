@@ -14,6 +14,16 @@ function errorDetail(body: unknown): string | null {
   return null;
 }
 
+export async function submitLocal(path: string, body: object): Promise<string> {
+  const result = await fetch("/api/v1/" + path, {
+    method: "POST", headers: {"Content-Type": "application/json", "X-TraderBridge-Action": "confirm"},
+    body: JSON.stringify(body), redirect: "error",
+  });
+  const data = await result.json();
+  if (!result.ok) throw new Error(errorDetail(data) ?? "操作未完成，请刷新后重试");
+  return data.message;
+}
+
 export function useApiResource<T>(path: string | null, refreshKey: number): Resource<T> {
   const [resource, setResource] = useState<Resource<T>>({
     data: null,

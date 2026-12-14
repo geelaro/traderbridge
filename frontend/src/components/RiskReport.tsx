@@ -1,10 +1,13 @@
-import { Printer } from "lucide-react";
+import { Download, Printer } from "lucide-react";
+import ConfirmAction from "./ConfirmAction";
 import { useApiResource } from "../api";
 import { shortDate } from "../format";
 import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader } from "./Shared";
 import type { ViewProps } from "./AnalysisView";
 
 type Report = {
+  markdown: string;
+  send_token: string;
   as_of:string; watchlist_size:number;
   sections:Array<{
     title:string; summary:string; warnings:string[];
@@ -24,7 +27,10 @@ export default function RiskReport({refreshKey,onRetry}:ViewProps) {
   if (!data.sections.length) return <EmptyState title="暂无报告章节"/>;
   return <article className="risk-report">
     <SectionHeader title="综合风险报告" subtitle={shortDate(data.as_of)+" · 观察列表 "+data.watchlist_size+" 个标的"}>
+      {data.markdown && <a className="secondary-button" download={`risk-${data.as_of}.md`}
+        href={"data:text/markdown;charset=utf-8,"+encodeURIComponent(data.markdown)}><Download size={15}/>Markdown</a>}
       <button className="secondary-button" onClick={()=>window.print()}><Printer size={15}/>打印</button>
+      {data.send_token && <ConfirmAction key={data.send_token} send token={data.send_token} day={data.as_of}/>}
     </SectionHeader>
     <p className="inline-warning">风险分析采用等权组合，未实现盈亏基于假设持仓，非账户报表。</p>
     <nav className="report-index" aria-label="报告目录">

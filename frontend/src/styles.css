@@ -32,6 +32,20 @@ button, input { font: inherit; }
 button { cursor: pointer; }
 button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #146c67; outline-offset: 2px; }
 .tabular { font-variant-numeric: tabular-nums; }
+.local-action { font-size: 12px; overflow-wrap: anywhere; }
+.summary-stat .local-action button { padding: 0; min-height: 22px; height: auto; background: none; border: 0; font-size: 12px; }
+.risk-report > .section-header, .risk-report .section-actions { flex-wrap: wrap; }
+.watch-editor { width: min(560px, 94vw); max-height: 92dvh; border: 1px solid var(--line); border-radius: 8px; padding: 22px; color: var(--ink); }
+.watch-editor::backdrop { background: rgb(15 28 35 / 40%); }
+.watch-editor form { display: grid; gap: 14px; font-size: 14px; }
+.watch-editor header, .watch-editor footer { display: flex; align-items: center; justify-content: space-between; }
+.watch-editor h2 { margin: 0; font-size: 20px; }
+.watch-editor form > label { display: grid; gap: 5px; font-weight: 600; }
+.watch-editor input:not([type=checkbox]), .watch-editor select { width: 100%; padding: 8px; border: 1px solid #bacbcf; border-radius: 4px; font: inherit; }
+.watch-editor fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 8px; border: 1px solid var(--line); min-width: 0; }
+.watch-editor fieldset label { display: flex; align-items: center; gap: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.watch-editor footer .primary-button { margin-left: auto; }
+.watch-editor footer .secondary-button { color: var(--red); background: white; }
 .text-muted { color: var(--muted); }
 .tone-text-green { color: var(--green); }
 .tone-text-green, .tone-text-red { font-weight: 700; }

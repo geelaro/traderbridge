@@ -313,6 +313,8 @@ class RiskReportSection(BaseModel):
 
 
 class RiskReportResponse(BaseModel):
+    markdown: str
+    send_token: str
     as_of: str
     watchlist_size: int
     sections: list[RiskReportSection]
@@ -567,6 +569,7 @@ class OperationsResponse(BaseModel):
 
 
 class ConfigurationResponse(BaseModel):
+    revision: str
     watchlist: list[dict[str, Any]]
     strategy_names: list[str]
     strategy_params: dict[str, Any]
@@ -586,6 +589,7 @@ class DecisionCardsResponse(BaseModel):
 
 
 class DecisionSummaryResponse(BaseModel):
+    snapshot_token: Optional[str] = None
     target_date: str
     verdict_code: str
     verdict_text: str

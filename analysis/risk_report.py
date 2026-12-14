@@ -109,7 +109,10 @@ class RiskReport:
 
     def to_markdown(self) -> str:
         """Return the report as plain Markdown."""
-        data = self.build()
+        return self.format_markdown(self.build())
+
+    @staticmethod
+    def format_markdown(data: dict) -> str:
         lines = [
             f"# Traderbridge 风险报告 — {data['as_of']}",
             f"",
@@ -126,7 +129,7 @@ class RiskReport:
             if sec.metrics:
                 lines.append("")
             for table in sec.tables:
-                lines.append(self._table_to_md(table))
+                lines.append(RiskReport._table_to_md(table))
                 lines.append("")
             for w in sec.warnings:
                 lines.append(f"> ⚠ {w}")
@@ -136,7 +139,11 @@ class RiskReport:
 
     def to_feishu_card(self) -> dict:
         """Return a Feishu interactive card payload."""
-        data = self.build()
+        return self.format_feishu_card(self.build())
+
+    @staticmethod
+    def format_feishu_card(data: dict) -> dict:
+        """Format the exact sections already presented to the user."""
         elements: list = []
         for sec in data["sections"]:
             body = []
@@ -596,7 +603,8 @@ class RiskReport:
             return pd.DataFrame()
         return pd.concat(series, axis=1).sort_index()
 
-    def _table_to_md(self, table: dict) -> str:
+    @staticmethod
+    def _table_to_md(table: dict) -> str:
         lines = [f"**{table.get('title', '')}**"]
         for row in table.get("rows", []):
             lines.append(f"- {row}")

@@ -186,11 +186,13 @@ def test_context_and_date_validation():
     assert invalid.status_code == 422
 
 
-def test_api_has_no_mutating_routes():
-    assert all(
-        route.methods <= {"GET", "HEAD"}
-        for route in app.routes if route.path.startswith("/api/v1/")
-    )
+def test_only_explicit_non_trading_writes():
+    assert {(route.path, method) for route in app.routes if route.path.startswith("/api/v1/")
+            for method in route.methods - {"GET", "HEAD"}} == {
+        ("/api/v1/config/watchlist", "POST"),
+        ("/api/v1/risk-report/send", "POST"),
+        ("/api/v1/decision-summary/snapshot", "POST"),
+    }
 
 
 def test_single_backtest_returns_research_data_and_strict_json():
@@ -303,7 +305,7 @@ def test_risk_report_builds_once_and_serializes_nonfinite(monkeypatch):
     provider = _Provider()
     calls = []
 
-    class FakeReport:
+    class FakeReport(performance.RiskReport):
         def __init__(self, config, provider_arg, cache):
             assert provider_arg is provider
 

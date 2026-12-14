@@ -126,6 +126,7 @@ export interface PositionsResponse {
 }
 
 export interface DecisionSummary {
+  snapshot_token?: string | null;
   target_date: string;
   verdict_code: string;
   verdict_text: string;
@@ -148,6 +149,7 @@ export interface DecisionSummary {
 }
 
 export interface ConfigurationResponse {
+  revision: string;
   watchlist: Array<{ symbol: string; name: string; active: string; monitor?: string[] }>;
   strategy_names: string[];
 }

@@ -47,6 +47,11 @@ def save_toml(path: str, data: dict):
         else:
             lines.append(f"{section} = {_toml_value(content)}")
     content = "\n".join(lines).lstrip() + "\n"
+    atomic_write_toml(path, content)
+
+
+def atomic_write_toml(path, content: str):
+    """Replace a complete TOML document without exposing a partially written file."""
     target = os.path.abspath(os.fspath(path))
     try:
         existing_mode = stat.S_IMODE(os.stat(target).st_mode)
@@ -57,7 +62,7 @@ def save_toml(path: str, data: dict):
         dir=os.path.dirname(target),
     )
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())

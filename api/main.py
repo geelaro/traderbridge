@@ -51,6 +51,7 @@ from api.services.audit import (
     build_signal_history,
 )
 from api.services.decision_summary import build_decision_summary
+from api.services import local_actions as actions
 from api.services.operations import build_operations
 from api.services.performance import build_pnl, build_risk_report
 from api.services.research import (
@@ -198,7 +199,8 @@ def risk_report(
     provider: DataProvider = Depends(get_provider),
     cache: CacheManager = Depends(get_cache),
 ) -> dict:
-    return build_risk_report(config, provider, cache)
+    report = build_risk_report(config, provider, cache)
+    return {**report, "send_token": actions.remember("report", report)}
 
 
 @app.get("/api/v1/research/forward-returns", response_model=ForwardReturnsResponse)
@@ -392,6 +394,7 @@ def operations(
 @app.get("/api/v1/config", response_model=ConfigurationResponse)
 def configuration(config: dict = Depends(get_config)) -> dict:
     return {
+        "revision": actions.revision(config),
         "watchlist": config.get("watchlist", []),
         "strategy_names": list(STRATEGY_MAP),
         "strategy_params": config.get("strategy", {}),
@@ -433,7 +436,31 @@ def decision_summary(
     provider: DataProvider = Depends(get_provider),
     cache: CacheManager = Depends(get_cache),
 ) -> dict:
-    return build_decision_summary(config, target_date or date.today(), provider, cache)
+    summary = build_decision_summary(config, target_date or date.today(), provider, cache)
+    if summary.get("risk_snapshot"):
+        summary["snapshot_token"] = actions.remember(
+            "snapshot", (summary["target_date"], summary["risk_snapshot"]),
+        )
+    return summary
+
+
+@app.post("/api/v1/config/watchlist", dependencies=[Depends(actions.require_local)])
+def update_watchlist(change: actions.WatchlistChange):
+    actions.change_watchlist(change)
+    return {"message": "观察列表已保存"}
+
+
+@app.post("/api/v1/risk-report/send", dependencies=[Depends(actions.require_local)])
+def send_report(body: actions.Confirmation):
+    actions.send_report(body.token)
+    return {"message": "已推送到飞书"}
+
+
+@app.post("/api/v1/decision-summary/snapshot", dependencies=[Depends(actions.require_local)])
+def save_snapshot(body: actions.Confirmation, cache: CacheManager = Depends(get_cache)):
+    day, snapshot = actions.consume("snapshot", body.token)
+    cache.save_risk_snapshot(day, snapshot)
+    return {"message": f"已保存 {day} 风险快照"}
 
 
 @app.get("/api/v1/research/strategy-comparison", response_model=StrategyComparisonResponse)

@@ -39,5 +39,6 @@ def build_risk_report(config: dict, provider, cache) -> dict:
     data = report.build()
     return json_value({
         **data,
+        "markdown": report.format_markdown(data),
         "sections": [asdict(section) for section in data["sections"]],
     })
