@@ -30,6 +30,11 @@ class TrendPoint(BaseModel):
     qqq: Optional[float] = None
 
 
+class FearGreedReading(BaseModel):
+    score: float
+    rating: str
+
+
 class MarketStateResponse(BaseModel):
     target_date: str
     level: str
@@ -42,6 +47,7 @@ class MarketStateResponse(BaseModel):
     vix: Optional[float] = None
     vix_source: Optional[str] = None
     vix_eod_as_of: Optional[str] = None
+    fear_greed: Optional[FearGreedReading] = None
     benchmarks: list[Benchmark]
     trend: list[TrendPoint]
     errors: list[str]

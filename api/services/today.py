@@ -17,7 +17,7 @@ from analysis.risk_monitor import (
     compute_risk_state,
     compute_symbol_sentiment,
 )
-from data.realtime import get_realtime_vix
+from data.realtime import get_fear_greed, get_realtime_vix
 from utils.market_state import MarketStateClassifier
 from utils.signal_scanner import SignalScanner
 from utils.trade_actions import TradeAction, action_label, has_action
@@ -90,6 +90,22 @@ def _trend(spy, qqq):
         }
         for index, row in prices.iterrows()
     ]
+
+
+def cnn_fear_greed(target_date: date) -> dict | None:
+    if target_date != date.today():
+        return None
+    try:
+        reading = get_fear_greed(timeout=2)
+    except Exception as exc:
+        logger.debug("CNN Fear & Greed unavailable: %s", exc)
+        return None
+    if reading is None:
+        return None
+    score, rating = reading
+    if not 0 <= score <= 100:
+        return None
+    return {"score": score, "rating": rating}
 
 
 def build_market_state(config: dict, target_date: date, provider) -> dict:

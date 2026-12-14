@@ -6,6 +6,33 @@ import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionH
 
 const TrendChart = lazy(() => import("./TrendChart"));
 
+const ratings: Record<string, [string, string]> = {
+  "extreme fear": ["极度恐惧", "red"],
+  fear: ["恐惧", "red"],
+  neutral: ["中性", "yellow"],
+  greed: ["贪婪", "green"],
+  "extreme greed": ["极度贪婪", "green"],
+};
+
+function MarketReadings({ data }: { data: MarketState }) {
+  const cnn = data.fear_greed;
+  const [label, tone] = cnn ? ratings[cnn.rating] ?? [cnn.rating, "neutral"] : ["暂无数据", "neutral"];
+  return (
+    <div className="market-readings">
+      <div>
+        <span>VIX 恐慌指数</span>
+        <strong>{number(data.vix, 1)}</strong>
+        <small>{data.vix == null ? "暂无数据" : data.vix_source === "realtime" ? "实时" : `日线 · ${shortDate(data.vix_eod_as_of)}`}</small>
+      </div>
+      <div>
+        <span>CNN 恐惧与贪婪指数</span>
+        <strong className={`tone-text-${tone}`}>{number(cnn?.score ?? null, 0)}</strong>
+        <small className={`tone-text-${tone}`}>{label}</small>
+      </div>
+    </div>
+  );
+}
+
 function BenchmarkCard({ item }: { item: Benchmark }) {
   return (
     <div className="benchmark-card">
@@ -33,18 +60,18 @@ export default function MarketSection({ data, loading, error, onRetry }: {
   onRetry: () => void;
 }) {
   return (
-    <section className="workspace-section" aria-label="市场状态">
+    <section className="workspace-section market-section" aria-label="市场状态">
       <SectionHeader title="市场状态" subtitle={data?.benchmarks?.[0]?.as_of ? `行情截至 ${shortDate(data.benchmarks[0].as_of)}` : undefined}>
-        {data && <div className="market-header-status"><RiskBadge level={data.level} /><span>VIX {number(data.vix, 1)}</span></div>}
+        {data && !loading && !error && <MarketReadings data={data} />}
       </SectionHeader>
       {loading ? <LoadingBlock rows={3} /> : error || !data ? <ErrorBlock message={error ?? "市场状态不可用"} onRetry={onRetry} /> : (
         <>
           <div className="market-grid">
             <div className="market-overview">
               <div className="market-meta-row">
+                <RiskBadge level={data.level} />
                 <span><Activity size={15} aria-hidden="true" />{regimeText(data.regime)}</span>
                 <span>波动 {data.volatility === "HIGH" ? "偏高" : data.volatility === "LOW" ? "偏低" : data.volatility === "NORMAL" ? "正常" : "待定"}</span>
-                <span>VIX {data.vix_source === "realtime" ? "实时" : "日线"} · {shortDate(data.vix_eod_as_of)}</span>
               </div>
               <div className="benchmark-grid">
                 {data.benchmarks.map((item) => <BenchmarkCard key={item.symbol} item={item} />)}

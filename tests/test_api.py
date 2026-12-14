@@ -68,6 +68,7 @@ def _client(provider, config=_config, cache=None):
 
 def test_market_state_contract_uses_historical_vix(monkeypatch):
     provider = _Provider()
+    monkeypatch.setattr(today, "get_fear_greed", lambda **kw: (50, "neutral"))
     monkeypatch.setattr(today, "get_realtime_vix", lambda: (_ for _ in ()).throw(
         AssertionError("historical requests must not use realtime VIX")
     ))
@@ -77,12 +78,25 @@ def test_market_state_contract_uses_historical_vix(monkeypatch):
     body = response.json()
     assert body["target_date"] == "2024-02-23"
     assert body["vix_source"] == "eod"
+    assert body["fear_greed"] is None
     assert [item["symbol"] for item in body["benchmarks"]] == ["SPY", "QQQ", "CN"]
     assert body["benchmarks"][0]["as_of"] == "2024-02-23"
     assert body["vix_eod_as_of"] == "2024-02-23"
     assert body["benchmarks"][2]["sentiment"]["score"] is not None
     assert body["trend"][-1]["date"] == "2024-02-23"
     assert len(body["trend"]) == 90
+
+
+def test_market_state_cnn_reading_is_optional(monkeypatch):
+    monkeypatch.setattr(today, "get_realtime_vix", lambda: 23.6)
+    with _client(_Provider()) as client:
+        monkeypatch.setattr(today, "get_fear_greed", lambda **kw: (0, "extreme fear"))
+        body = client.get("/api/v1/market-state").json()
+        assert body["fear_greed"] == {"score": 0, "rating": "extreme fear"}
+        monkeypatch.setattr(today, "get_fear_greed", lambda **kw: None)
+        fallback = client.get("/api/v1/market-state").json()
+        assert fallback["fear_greed"] is None
+        assert fallback["vix"] == body["vix"]
 
 
 def test_market_state_degrades_when_source_is_missing():

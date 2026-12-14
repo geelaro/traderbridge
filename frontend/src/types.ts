@@ -37,6 +37,7 @@ export interface MarketState {
   vix: number | null;
   vix_source: string | null;
   vix_eod_as_of: string | null;
+  fear_greed: { score: number; rating: string } | null;
   benchmarks: Benchmark[];
   trend: TrendPoint[];
   errors: string[];

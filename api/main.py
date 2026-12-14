@@ -75,6 +75,7 @@ from api.services.today import (
     build_market_state,
     build_positions,
     build_signals,
+    cnn_fear_greed,
 )
 from data import DataProvider
 from data.cache import CacheManager
@@ -123,7 +124,9 @@ def market_state(
     config: dict = Depends(get_config),
     provider: DataProvider = Depends(get_provider),
 ) -> dict:
-    return build_market_state(config, target_date or date.today(), provider)
+    day = target_date or date.today()
+    market = build_market_state(config, day, provider)
+    return {**market, "fear_greed": cnn_fear_greed(day)}
 
 
 @app.get("/api/v1/signals", response_model=SignalsResponse)
