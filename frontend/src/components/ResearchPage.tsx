@@ -9,6 +9,7 @@ import BacktestTrades from "./BacktestTrades";
 import DecisionCards from "./DecisionCards";
 import Brinson from "./Brinson";
 import Factors from "./Factors";
+import MonteCarlo from "./MonteCarlo";
 import Analog from "./Analog";
 import ForwardReturns from "./ForwardReturns";
 import SignalHistory from "./SignalHistory";
@@ -149,6 +150,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/cards","持仓决策卡",DecisionCards],
     ["/research/brinson","Brinson 归因",Brinson],
     ["/research/factors","因子归因",Factors],
+    ["/research/monte-carlo","蒙特卡洛",MonteCarlo],
   ] as const;
   const [active,,View] = views.find(([href])=>href===path) ?? views[0];
   const dateSuffix = props.targetDate === localToday() ? "" : `?date=${encodeURIComponent(props.targetDate)}`;
