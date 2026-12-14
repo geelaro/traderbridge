@@ -1,4 +1,4 @@
-"""Local HTTP API for gradually replacing the Streamlit dashboard.
+"""Local dashboard API and optional production React bundle.
 
 Run with: pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 """
@@ -16,6 +16,7 @@ setup_runtime()
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from api.schemas import (
     BrinsonResponse,
@@ -459,3 +460,21 @@ def strategy_comparison(
 @app.get("/api/v1/kill-switch/status", response_model=KillSwitchStatusResponse)
 def kill_switch_status(cache: CacheManager = Depends(get_cache)) -> dict:
     return build_kill_switch_status(cache)
+
+
+def mount_dashboard(application: FastAPI, dist: Path) -> None:
+    """Serve only compiled assets and known UI routes, never the project tree."""
+    index = dist / "index.html"
+    if not index.is_file() or not (dist / "assets").is_dir():
+        return
+    application.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+    def frontend():
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+
+    for route in ("/", "/settings", "/research", "/performance", "/risk",
+                  "/research/{view}", "/performance/{view}", "/risk/{view}"):
+        application.add_api_route(route, frontend, methods=["GET"], include_in_schema=False)
+
+
+mount_dashboard(app, Path(__file__).resolve().parents[1] / "frontend" / "dist")
