@@ -5,6 +5,7 @@ import { localToday, shortDate } from "./format";
 import type { DecisionSummary, MarketState, PositionsResponse, SignalsResponse } from "./types";
 import MarketSection from "./components/MarketSection";
 import PositionsSection from "./components/PositionsSection";
+import PerformancePage from "./components/PerformancePage";
 import ResearchPage from "./components/ResearchPage";
 import { ProximitySection, SignalsSection } from "./components/SignalsSection";
 import SummaryBand from "./components/SummaryBand";
@@ -18,11 +19,13 @@ export default function App() {
   });
   const [refreshKey, setRefreshKey] = useState(0);
   const isResearch = window.location.pathname.startsWith("/research");
+  const isPerformance = window.location.pathname.startsWith("/performance");
+  const isToday = !isResearch && !isPerformance;
   const dateParam = `date=${encodeURIComponent(targetDate)}`;
-  const summary = useApiResource<DecisionSummary>(isResearch ? null : `/api/v1/decision-summary?${dateParam}`, refreshKey);
-  const market = useApiResource<MarketState>(isResearch ? null : `/api/v1/market-state?${dateParam}`, refreshKey);
-  const signals = useApiResource<SignalsResponse>(isResearch ? null : `/api/v1/signals?${dateParam}`, refreshKey);
-  const positions = useApiResource<PositionsResponse>(isResearch ? null : `/api/v1/position-watch?${dateParam}`, refreshKey);
+  const summary = useApiResource<DecisionSummary>(!isToday ? null : `/api/v1/decision-summary?${dateParam}`, refreshKey);
+  const market = useApiResource<MarketState>(!isToday ? null : `/api/v1/market-state?${dateParam}`, refreshKey);
+  const signals = useApiResource<SignalsResponse>(!isToday ? null : `/api/v1/signals?${dateParam}`, refreshKey);
+  const positions = useApiResource<PositionsResponse>(!isToday ? null : `/api/v1/position-watch?${dateParam}`, refreshKey);
   const refresh = () => setRefreshKey((current) => current + 1);
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -30,7 +33,7 @@ export default function App() {
     else url.searchParams.set("date", targetDate);
     window.history.replaceState(null, "", url);
   }, [targetDate]);
-  useEffect(() => { document.title = `TraderBridge | ${isResearch ? "研究" : "今日"}`; }, [isResearch]);
+  useEffect(() => { document.title = `TraderBridge | ${isPerformance ? "绩效" : isResearch ? "研究" : "今日"}`; }, [isResearch, isPerformance]);
   const isLoading = summary.loading || market.loading || signals.loading || positions.loading;
   const navDate = targetDate === localToday() ? "" : `?${dateParam}`;
 
@@ -40,8 +43,9 @@ export default function App() {
         <div className="header-inner">
           <div className="brand"><span className="brand-mark"><Activity size={21} strokeWidth={2.3} aria-hidden="true" /></span><strong>TraderBridge</strong></div>
           <nav className="main-nav" aria-label="主导航">
-            <a href={`/${navDate}`} aria-current={!isResearch ? "page" : undefined}>今日</a>
+            <a href={`/${navDate}`} aria-current={isToday ? "page" : undefined}>今日</a>
             <a href={`/research${navDate}`} aria-current={isResearch ? "page" : undefined}>研究</a>
+            <a href={`/performance${navDate}`} aria-current={isPerformance ? "page" : undefined}>绩效</a>
           </nav>
           <div className="header-controls">
             <label className="date-control" title="选择分析日期"><CalendarDays size={17} aria-hidden="true" />
@@ -51,7 +55,7 @@ export default function App() {
           </div>
         </div>
       </header>
-      {isResearch ? <ResearchPage targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> :
+      {isPerformance ? <PerformancePage targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> : isResearch ? <ResearchPage targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> :
         <main className="main-content">
           <div className="page-title-row"><h1>今日</h1><span className="page-date">{shortDate(targetDate)}</span></div>
           <SummaryBand data={summary.data} loading={summary.loading} error={summary.error} onRetry={refresh} />
