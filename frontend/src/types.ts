@@ -149,3 +149,92 @@ export interface DecisionSummary {
   pause_reason: string;
   errors: string[];
 }
+
+export interface ConfigurationResponse {
+  watchlist: Array<{ symbol: string; name: string; active: string }>;
+  strategy_names: string[];
+}
+
+export interface CurvePoint {
+  date: string;
+  value: number | null;
+}
+
+export interface BacktestTrade {
+  direction: string;
+  entry_date: string;
+  exit_date: string | null;
+  quantity: number;
+  entry_price: number | null;
+  exit_price: number | null;
+  pnl: number | null;
+  pnl_pct: number | null;
+  exit_reason: string;
+  holding_days: number | null;
+}
+
+export interface SingleBacktestResponse {
+  symbol: string;
+  strategy: string;
+  start: string;
+  end: string;
+  data_as_of: string;
+  bars: number;
+  metrics: {
+    initial_capital: number;
+    final_equity: number;
+    total_return_pct: number;
+    cagr_pct: number;
+    sharpe_ratio: number | null;
+    max_drawdown_pct: number;
+    win_rate_pct: number;
+    profit_factor: number | null;
+    total_trades: number;
+    buy_hold_return_pct: number | null;
+    avg_win_pct: number | null;
+    avg_loss_pct: number | null;
+  };
+  equity: CurvePoint[];
+  buy_hold: CurvePoint[];
+  underwater: CurvePoint[];
+  trades: BacktestTrade[];
+  risk_adjusted: {
+    sortino: number | null;
+    calmar: number | null;
+    omega: number | null;
+    pain_index_pct: number | null;
+    pain_ratio: number | null;
+  } | null;
+  drawdown: {
+    avg_drawdown_pct: number | null;
+    pct_time_underwater: number | null;
+    top_episodes: Array<{
+      peak_date: string;
+      trough_date: string;
+      recovery_date: string | null;
+      depth_pct: number | null;
+    }>;
+    recovery_stats: {
+      median_days: number | null;
+      still_in_drawdown: boolean;
+      current_dd_days: number | null;
+    };
+  } | null;
+  latest_indicators: Record<string, number>;
+}
+
+export interface StrategyComparisonResponse {
+  symbol: string;
+  years: number;
+  target_date: string;
+  rows: Array<{
+    strategy: string;
+    data_as_of: string;
+    sharpe_ratio: number | null;
+    total_return_pct: number;
+    max_drawdown_pct: number;
+    win_rate_pct: number;
+    total_trades: number;
+  }>;
+  errors: string[];
+}

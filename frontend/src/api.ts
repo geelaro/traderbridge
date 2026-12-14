@@ -14,14 +14,19 @@ function errorDetail(body: unknown): string | null {
   return null;
 }
 
-export function useApiResource<T>(path: string, refreshKey: number): Resource<T> {
+export function useApiResource<T>(path: string | null, refreshKey: number): Resource<T> {
   const [resource, setResource] = useState<Resource<T>>({
     data: null,
-    loading: true,
+    loading: path !== null,
     error: null,
   });
 
   useEffect(() => {
+    if (path === null) {
+      setResource({ data: null, loading: false, error: null });
+      return;
+    }
+    const requestPath = path;
     const controller = new AbortController();
     let active = true;
     setResource({ data: null, loading: true, error: null });
@@ -32,7 +37,7 @@ export function useApiResource<T>(path: string, refreshKey: number): Resource<T>
 
     async function load() {
       try {
-        const response = await fetch(path, {
+        const response = await fetch(requestPath, {
           signal: controller.signal,
           cache: "no-store",
           headers: { Accept: "application/json" },

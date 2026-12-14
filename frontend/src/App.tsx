@@ -5,6 +5,7 @@ import { localToday, shortDate } from "./format";
 import type { DecisionSummary, MarketState, PositionsResponse, SignalsResponse } from "./types";
 import MarketSection from "./components/MarketSection";
 import PositionsSection from "./components/PositionsSection";
+import ResearchPage from "./components/ResearchPage";
 import { ProximitySection, SignalsSection } from "./components/SignalsSection";
 import SummaryBand from "./components/SummaryBand";
 
@@ -16,11 +17,12 @@ export default function App() {
       ? candidate : localToday();
   });
   const [refreshKey, setRefreshKey] = useState(0);
+  const isResearch = window.location.pathname === "/research";
   const dateParam = `date=${encodeURIComponent(targetDate)}`;
-  const summary = useApiResource<DecisionSummary>(`/api/v1/decision-summary?${dateParam}`, refreshKey);
-  const market = useApiResource<MarketState>(`/api/v1/market-state?${dateParam}`, refreshKey);
-  const signals = useApiResource<SignalsResponse>(`/api/v1/signals?${dateParam}`, refreshKey);
-  const positions = useApiResource<PositionsResponse>(`/api/v1/position-watch?${dateParam}`, refreshKey);
+  const summary = useApiResource<DecisionSummary>(isResearch ? null : `/api/v1/decision-summary?${dateParam}`, refreshKey);
+  const market = useApiResource<MarketState>(isResearch ? null : `/api/v1/market-state?${dateParam}`, refreshKey);
+  const signals = useApiResource<SignalsResponse>(isResearch ? null : `/api/v1/signals?${dateParam}`, refreshKey);
+  const positions = useApiResource<PositionsResponse>(isResearch ? null : `/api/v1/position-watch?${dateParam}`, refreshKey);
   const refresh = () => setRefreshKey((current) => current + 1);
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -28,15 +30,19 @@ export default function App() {
     else url.searchParams.set("date", targetDate);
     window.history.replaceState(null, "", url);
   }, [targetDate]);
+  useEffect(() => { document.title = `TraderBridge | ${isResearch ? "研究" : "今日"}`; }, [isResearch]);
   const isLoading = summary.loading || market.loading || signals.loading || positions.loading;
+  const navDate = targetDate === localToday() ? "" : `?${dateParam}`;
 
   return (
     <div className="app-shell">
       <header className="app-header">
         <div className="header-inner">
           <div className="brand"><span className="brand-mark"><Activity size={21} strokeWidth={2.3} aria-hidden="true" /></span><strong>TraderBridge</strong></div>
-          <div className="header-divider" />
-          <span className="header-current">今日</span>
+          <nav className="main-nav" aria-label="主导航">
+            <a href={`/${navDate}`} aria-current={!isResearch ? "page" : undefined}>今日</a>
+            <a href={`/research${navDate}`} aria-current={isResearch ? "page" : undefined}>研究</a>
+          </nav>
           <div className="header-controls">
             <label className="date-control" title="选择分析日期"><CalendarDays size={17} aria-hidden="true" />
               <input type="date" value={targetDate} max={localToday()} onChange={(event) => event.target.value && setTargetDate(event.target.value)} aria-label="分析日期" />
@@ -45,14 +51,15 @@ export default function App() {
           </div>
         </div>
       </header>
-      <main className="main-content">
-        <div className="page-title-row"><h1>今日</h1><span className="page-date">{shortDate(targetDate)}</span></div>
-        <SummaryBand data={summary.data} loading={summary.loading} error={summary.error} onRetry={refresh} />
-        <MarketSection data={market.data} loading={market.loading} error={market.error} onRetry={refresh} />
-        <SignalsSection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
-        <ProximitySection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
-        <PositionsSection data={positions.data} loading={positions.loading} error={positions.error} onRetry={refresh} />
-      </main>
+      {isResearch ? <ResearchPage targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> :
+        <main className="main-content">
+          <div className="page-title-row"><h1>今日</h1><span className="page-date">{shortDate(targetDate)}</span></div>
+          <SummaryBand data={summary.data} loading={summary.loading} error={summary.error} onRetry={refresh} />
+          <MarketSection data={market.data} loading={market.loading} error={market.error} onRetry={refresh} />
+          <SignalsSection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
+          <ProximitySection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
+          <PositionsSection data={positions.data} loading={positions.loading} error={positions.error} onRetry={refresh} />
+        </main>}
     </div>
   );
 }
