@@ -24,6 +24,14 @@ logger = logging.getLogger(__name__)
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _source_error(exc: Exception) -> pd.DataFrame:
+    """Preserve transport failures separately from valid empty trading periods."""
+    frame = pd.DataFrame(columns=OHLCV_COLUMNS)
+    if getattr(getattr(exc, "response", None), "status_code", None) != 404:
+        frame.attrs["source_error"] = type(exc).__name__
+    return frame
+
+
 def _make_session() -> requests.Session:
     s = requests.Session()
     s.trust_env = False
@@ -174,10 +182,11 @@ class TencentSource(DataSource):
         try:
             s = _make_session()
             r = s.get(self.URL, params=params, timeout=30)
+            r.raise_for_status()
             data = r.json()
         except (requests.RequestException, ValueError, KeyError) as e:
             logger.warning("Tencent fetch error for %s: %s", sym, e)
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(e)
 
         if data.get("code") != 0 or not isinstance(data.get("data"), dict):
             logger.debug("Tencent API error for %s: %s", sym, data.get("msg", "unknown"))
@@ -425,9 +434,10 @@ class SinaUSSource(DataSource):
             s = _make_session()
             r = s.get(self.URL, params=params,
                       headers={"Referer": "https://finance.sina.com.cn/"}, timeout=30)
+            r.raise_for_status()
         except requests.RequestException as e:
             logger.warning("SinaUS fetch error for %s: %s", sym, e)
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(e)
 
         m = re.search(r"\((\[.+\])\)", r.text)
         if not m:
@@ -490,7 +500,7 @@ class YahooChartSource(DataSource):
         yahoo_sym = sym.replace(".", "-") if _YAHOO_CLASS_SHARE_RE.fullmatch(sym) else sym
         try:
             t1 = int(pd.Timestamp(start).timestamp())
-            t2 = int(pd.Timestamp(end).timestamp())
+            t2 = int((pd.Timestamp(end) + pd.Timedelta(days=1)).timestamp())  # exclusive
         except Exception:
             return pd.DataFrame(columns=OHLCV_COLUMNS)
 
@@ -505,7 +515,7 @@ class YahooChartSource(DataSource):
             r.raise_for_status()
         except (requests.RequestException, ValueError) as e:
             logger.warning("YahooChart fetch error for %s: %s", sym, e)
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(e)
 
         data = r.json()
         chart = data.get("chart", {}).get("result", [{}])
@@ -526,7 +536,7 @@ class YahooChartSource(DataSource):
             if any(x is None for x in (o, h, lv, c, v)):
                 continue
             rows.append({
-                "date": pd.Timestamp.fromtimestamp(ts).normalize(),
+                "date": pd.Timestamp(ts, unit="s", tz="UTC").tz_localize(None).normalize(),
                 "Open": round(float(o), 4),
                 "High": round(float(h), 4),
                 "Low": round(float(lv), 4),
@@ -534,6 +544,8 @@ class YahooChartSource(DataSource):
                 "Volume": float(v),
             })
 
+        if not rows:
+            return pd.DataFrame(columns=OHLCV_COLUMNS)
         df = pd.DataFrame(rows).set_index("date").sort_index()
         df = apply_us_splits(df, sym)
         return self.validate(df, symbol)

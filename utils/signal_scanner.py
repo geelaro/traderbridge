@@ -48,7 +48,7 @@ class SignalScanner:
         self.lookback_years = lookback_years
         self.weekly_anchor = weekly_anchor
         self.preview = preview
-        self._data_cache: Dict[str, pd.DataFrame] = {}  # symbol → daily df
+        self._data_cache: Dict[str, Optional[pd.DataFrame]] = {}  # symbol → daily df
         self._weekly_cache: Dict[str, pd.DataFrame] = {}  # symbol → weekly df
         self._spy_history: Dict[str, pd.DataFrame] = {}
         self._proxy_cache: Optional[pd.DataFrame] = None  # shared proxy for ensemble
@@ -140,6 +140,7 @@ class SignalScanner:
 
         strategy_names = [active_strat] + monitor_list if active_strat else monitor_list
         if not strategy_names:
+            logger.info("[%s] 未配置可扫描策略，跳过行情读取", symbol)
             return []
 
         df = self._fetch_data(symbol, start, target_date)
@@ -330,11 +331,23 @@ class SignalScanner:
     ) -> Optional[pd.DataFrame]:
         """Fetch daily OHLCV for *symbol*, caching per-symbol within a scan pass."""
         if symbol not in self._data_cache:
-            self._data_cache[symbol] = self.provider.get_daily(symbol, start=start, end=end)
-        df = self._data_cache[symbol]
-        if df is None or df.empty:
-            return None
-        return df.loc[df.index <= pd.Timestamp(end)]
+            logger.info("[%s] 请求日线 %s 至 %s", symbol, start, end)
+            try:
+                frame = self.provider.get_daily(symbol, start=start, end=end)
+            except Exception:
+                logger.exception("[%s] 读取日线失败，跳过该标的", symbol)
+                frame = None
+            else:
+                if frame is not None and not frame.empty:
+                    frame = frame.loc[frame.index <= pd.Timestamp(end)]
+                if frame is None or frame.empty:
+                    logger.warning("[%s] %s 至 %s 行情为空，跳过该标的", symbol, start, end)
+                    frame = None
+                else:
+                    logger.info("[%s] 读取 %d 根日线，最新交易日 %s",
+                                symbol, len(frame), frame.index[-1].date())
+            self._data_cache[symbol] = frame
+        return self._data_cache[symbol]
 
     def _fetch_weekly(
         self, symbol: str, start: str, end: str

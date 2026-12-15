@@ -532,7 +532,9 @@ horizon    n   median    win%   sharpe
 |---------|--------|------|
 | `logs/live.log` | live_trader.py | JSON 行（Loki/ELK 可解析） |
 | `logs/daily.log` | scripts/daily_scan.py | JSON 行 |
-| `logs/traderbridge.log` | 全部模块 | JSON 行 |
+| `logs/traderbridge.log` | `scanner` 日线请求与结果、`data.provider` 缓存命中、数据源请求与冷却等 | JSON 行 |
+
+排查新增标的时，可在项目根目录运行 `grep -F SPCX logs/traderbridge.log | tail -20`。将 SPCX 替换为目标代码。`scanner` 记录请求和实际读到的日线，`data.provider` 记录缓存、下载和冷却。缓存完整时无需再次下载。美股盘前按上一个已收盘交易日核对数据日期。
 
 ### Docker 部署
 

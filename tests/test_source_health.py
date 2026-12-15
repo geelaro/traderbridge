@@ -313,3 +313,54 @@ class TestProviderHealthTrackingBestEffort:
         report = source_health_report(temp_cache)
         row = next(s for s in report["sources"] if s["source"] == "tencent")
         assert row["failure_count"] >= 1
+
+
+def test_empty_us_tail_does_not_block_next_watchlist_symbol(temp_cache):
+    src = _GoodSource("sina_us")
+    prices = src.fetch("SPY", "", "")
+    temp_cache.save("SPY", prices.iloc[:6], source="test")
+    src.fetch = MagicMock(side_effect=[pd.DataFrame(), prices])
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    provider.get_daily("SPY", "2025-01-01", "2025-01-15")
+    assert not is_in_cooldown(temp_cache, src.name)
+    frame = provider.get_daily("SPCX", "2025-01-01", "2025-01-15")
+    assert frame.index[-1] == pd.Timestamp("2025-01-15")
+    assert temp_cache.date_range("SPCX")[1] == "2025-01-15"
+    assert src.fetch.call_count == 2
+
+
+def test_pre_listing_miss_does_not_block_different_date_range(temp_cache):
+    src = _GoodSource("sina_us")
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    assert provider.get_daily("SPCX", "2024-01-01", "2024-02-01").empty
+    assert not provider.get_daily("SPCX", "2024-01-01", "2025-01-15").empty
+
+
+def test_us_transport_failure_still_cools_down(temp_cache, monkeypatch):
+    import requests
+    from data import sources
+
+    session = MagicMock()
+    session.get.side_effect = requests.Timeout("timeout")
+    monkeypatch.setattr(sources, "_make_session", lambda: session)
+    provider = DataProvider(cache=temp_cache, sources=[sources.SinaUSSource()])
+    assert provider.get_daily("SPCX", "2025-01-01", "2025-01-15").empty
+    assert is_in_cooldown(temp_cache, "sina_us")
+
+
+def test_us_daily_cutoff_accounts_for_early_close_and_holiday():
+    end = provider_module._us_daily_end
+    assert end("2025-11-28", pd.Timestamp("2025-11-28 17:59Z")) == "2025-11-26"
+    assert end("2025-11-28", pd.Timestamp("2025-11-28 18:00Z")) == "2025-11-28"
+    assert end("2025-11-25", pd.Timestamp("2025-11-28 18:00Z")) == "2025-11-25"
+
+
+def test_yahoo_single_day_uses_exclusive_next_midnight(monkeypatch):
+    from data import sources
+
+    session = MagicMock()
+    session.get.return_value.json.return_value = {"chart": {"result": [{}]}}
+    monkeypatch.setattr(sources, "_yahoo_session", lambda: session)
+    assert sources.YahooChartSource().fetch("SPCX", "2025-01-15", "2025-01-15").empty
+    params = session.get.call_args.kwargs["params"]
+    assert params["period2"] - params["period1"] == 86400

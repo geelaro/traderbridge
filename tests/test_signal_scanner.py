@@ -227,3 +227,19 @@ class TestEnrichScanItems:
         assert items[0]["active"] == "weekly_macd"
         assert items[0]["monitor"] == ["turtle_trading"]
         assert items[0]["params"] == {"macd_fast": 10}
+
+
+def test_scanner_logs_new_symbol_once_and_continues_after_fetch_error(scanner, caplog):
+    frame = make_ohlcv(300)
+    scanner.provider.get_daily.side_effect = [TimeoutError("offline"), pd.DataFrame(), frame]
+    config = {"watchlist": [
+        {"symbol": s, "active": "weekly_macd", "monitor": ["turtle_trading"]}
+        for s in ("FAIL", "EMPTY", "SPCX")
+    ]}
+    with caplog.at_level("INFO", logger="scanner"):
+        results = scanner.scan(config, target_date="2021-01-04")
+    assert {row["symbol"] for row in results} == {"SPCX"}
+    assert "[FAIL] 读取日线失败" in caplog.text
+    assert "[EMPTY] 2020-01-04 至 2021-01-04 行情为空" in caplog.text
+    assert caplog.text.count("[SPCX] 请求日线") == 1
+    assert "[SPCX] 读取" in caplog.text and "最新交易日 2021-01-04" in caplog.text

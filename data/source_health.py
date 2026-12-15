@@ -24,11 +24,12 @@ import pandas as pd
 _SPLITS_HASH_KEY = "splits_hash"
 
 
-def record_fetch_result(cache, source: str, success: bool, detail: str = "") -> None:
+def record_fetch_result(cache, source: str, success: bool, detail: str = "",
+                        *, cooldown: bool = True) -> None:
     """Record one fetch attempt's outcome for *source*. Never raises —
     callers (the hot fetch path in data/provider.py) must not break on a
     health-tracking failure; wrap call sites in try/except regardless."""
-    cache.record_source_health(source, success=success, detail=detail)
+    cache.record_source_health(source, success=success, detail=detail, cooldown=cooldown)
 
 
 def is_in_cooldown(cache, source: str, cooldown_minutes: int = 15) -> bool:

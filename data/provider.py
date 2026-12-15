@@ -77,6 +77,20 @@ def _get_calendar(market: str):
 # ---------------------------------------------------------------------------
 
 
+def _us_daily_end(end: str, now: pd.Timestamp) -> str:
+    """Do not request an unfinished US session (including early closes)."""
+    if end < now.date().isoformat():
+        return end
+    cal = _get_calendar("us")
+    if cal is None:
+        return end
+    closes = cal.schedule["close"]
+    if closes.empty or not (closes.index[0].date() <= now.date() <= closes.index[-1].date()):
+        return end
+    completed = closes.searchsorted(now, side="right")
+    return min(end, closes.index[completed - 1].date().isoformat()) if completed else end
+
+
 class DataProvider:
     """Unified market-data access point.
 
@@ -103,11 +117,11 @@ class DataProvider:
             YahooChartSource(),
             AKShareSource(),
         ]
-        # symbol → monotonic() timestamp of the last full-fetch failure.
+        # (symbol, start, end) → monotonic() timestamp of the last full-fetch failure.
         # Unlike the old set this expires (_SYMBOL_RETRY_WINDOW_SECONDS), so
         # a symbol whose sources recover is retried instead of being silently
         # short-circuited to cache for the rest of the session.
-        self._fetch_failures: Dict[str, float] = {}
+        self._fetch_failures: Dict[Tuple[str, str, str], float] = {}
         # (symbol, end) -> last incremental-fetch attempt; expire just like
         # full-fetch failures so a transient outage cannot stale a long-lived UI.
         self._tail_attempted: Dict[Tuple[str, str], float] = {}
@@ -149,14 +163,21 @@ class DataProvider:
         if end is None:
             end = datetime.now().strftime("%Y-%m-%d")
 
+        if market == "us":
+            end = _us_daily_end(end, pd.Timestamp.now(tz="UTC"))
+
         # If no start, try to return whatever the cache has
         if start is None:
             cached_start, _ = self.cache.date_range(sym)
             start = cached_start or "2015-01-01"
 
+        if start > end:
+            return pd.DataFrame(columns=OHLCV_COLUMNS)
+
         if not force_refresh:
             df = self._load_from_cache(sym, start, end)
             if self._is_complete(df, start, end, market):
+                logger.info("[%s] 日线缓存命中，%d 根，截至 %s", sym, len(df), df.index[-1].date())
                 return df
             # Tail-incomplete but no internal gaps → incremental fetch only
             if not df.empty and not self._has_internal_gaps(df, market):
@@ -174,18 +195,20 @@ class DataProvider:
                         self.cache.save(sym, fetched, source=src or "unknown")
                 return self._load_from_cache(sym, start, end)
 
-        # Full gap scan (force_refresh, internal gaps, or first fetch)
+        # A pre-listing interval must not suppress a later request for this ticker.
+        request_key = (sym, start, end)
         if force_refresh:
-            self._fetch_failures.pop(sym, None)
+            self._fetch_failures.pop(request_key, None)
         else:
-            fail_ts = self._fetch_failures.get(sym)
+            fail_ts = self._fetch_failures.get(request_key)
             if fail_ts is not None:
                 if time.monotonic() - fail_ts < _SYMBOL_RETRY_WINDOW_SECONDS:
+                    logger.info("[%s] %s 至 %s 仍在重试等待期，仅读缓存", sym, start, end)
                     # Recent full-fetch failure — don't hammer the sources
                     # again on every dashboard rerun; retry once the window
                     # lapses (or on an explicit force_refresh).
                     return self._load_from_cache(sym, start, end)
-                self._fetch_failures.pop(sym, None)  # window lapsed → retry
+                self._fetch_failures.pop(request_key, None)  # window lapsed → retry
 
         gaps = self._find_gaps(sym, start, end, force_refresh)
         any_fetched = False
@@ -198,7 +221,7 @@ class DataProvider:
                 self.cache.save(sym, fetched, source=actual_source or "unknown")
                 any_fetched = True
         if gaps and not any_fetched:
-            self._fetch_failures[sym] = time.monotonic()
+            self._fetch_failures[request_key] = time.monotonic()
 
         return self._load_from_cache(sym, start, end)
 
@@ -305,6 +328,7 @@ class DataProvider:
 
         for source_name in priorities:
             if not bypass_cooldown and self._is_source_cooling_down(source_name):
+                logger.info("[%s] 数据源 %s 冷却中，跳过", symbol, source_name)
                 continue
             src = self._find_source_by_name(source_name)
             if src is None or not src.supports(symbol):
@@ -313,10 +337,18 @@ class DataProvider:
             try:
                 df = src.fetch(symbol, start, end)
                 if df is not None and not df.empty:
-                    logger.info("  → got %d bars from %s", len(df), source_name)
+                    df = df.loc[(df.index >= pd.Timestamp(start)) & (df.index <= pd.Timestamp(end))]
+                if df is not None and not df.empty:
+                    logger.info("[%s] 从 %s 获取 %d 根日线，截至 %s", symbol, source_name,
+                                len(df), df.index[-1].date())
                     self._record_health(source_name, success=True)
                     return df, source_name
-                self._record_health(source_name, success=False, detail="empty result")
+                # No trades in one date range is not evidence of a source outage.
+                # The per-request retry windows above still throttle repeated misses.
+                detail = df.attrs.get("source_error") if df is not None else None
+                logger.info("[%s] %s 未返回有效日线 (%s 至 %s)", symbol, source_name, start, end)
+                self._record_health(source_name, success=False, detail=detail or "empty result",
+                                    cooldown=market != "us" or bool(detail))
             except (ConnectionError, TimeoutError, OSError, ValueError, KeyError) as exc:
                 logger.warning("Source %s failed for %s", source_name, symbol)
                 self._record_health(source_name, success=False, detail=str(exc)[:200])
@@ -337,10 +369,11 @@ class DataProvider:
             logger.debug("source_health cooldown check failed for %s", source_name, exc_info=True)
             return False
 
-    def _record_health(self, source_name: str, success: bool, detail: str = "") -> None:
+    def _record_health(self, source_name: str, success: bool, detail: str = "",
+                       *, cooldown: bool = True) -> None:
         """Best-effort health record — must never break the fetch path."""
         try:
-            record_fetch_result(self.cache, source_name, success=success, detail=detail)
+            record_fetch_result(self.cache, source_name, success=success, detail=detail, cooldown=cooldown)
         except Exception:
             logger.debug("source_health record failed for %s", source_name, exc_info=True)
 

@@ -526,14 +526,15 @@ class StateStore(_CacheBase):
 
     # -- source health --------------------------------------------------------
 
-    def record_source_health(self, source: str, success: bool, detail: str = "") -> None:
+    def record_source_health(self, source: str, success: bool, detail: str = "",
+                             *, cooldown: bool = True) -> None:
         """Upsert today's (source, date) row — accumulate success/failure
-        counts. On failure, stamps last_failure_ts/detail; a success never
-        clears a prior failure record (COALESCE keeps the old value)."""
+        counts. Empty ranges count as misses but must not start a global
+        cooldown or overwrite an earlier service error."""
         with self._lock:
             self.init_schema()
             today = pd.Timestamp.now().strftime("%Y-%m-%d")
-            fail_ts = None if success else pd.Timestamp.now().isoformat()
+            fail_ts = None if success or not cooldown else pd.Timestamp.now().isoformat()
             self.conn.execute(
                 """INSERT INTO source_health
                        (source, date, success_count, failure_count, last_failure_ts, last_failure_detail)
@@ -549,7 +550,7 @@ class StateStore(_CacheBase):
                     1 if success else 0,
                     0 if success else 1,
                     fail_ts,
-                    None if success else detail,
+                    detail if fail_ts else None,
                 ],
             )
             self._commit()
