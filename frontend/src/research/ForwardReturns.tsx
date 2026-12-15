@@ -1,9 +1,9 @@
 import { useApiResource } from "../api";
 import type { ConfigurationResponse } from "../types";
 import { number, percent, shortDate } from "../format";
-import { AnalysisView, ReturnValue, SymbolField, type ViewProps } from "./AnalysisView";
-import { Records } from "./Records";
-import { SectionHeader, ErrorsNotice } from "./Shared";
+import { AnalysisView, ReturnValue, SymbolField, type ViewProps } from "../components/AnalysisView";
+import { Records } from "../components/Records";
+import { SectionHeader, ErrorsNotice } from "../components/Shared";
 
 type Result = {
   symbol:string; strategy:string; direction:string; start:string; data_as_of:string; n_signals:number;

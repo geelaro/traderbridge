@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useApiResource } from "../api";
 import { percent, shortDate } from "../format";
-import { ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader } from "./Shared";
-import { Metrics, Records } from "./Records";
+import { ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader } from "../components/Shared";
+import { Metrics, Records } from "../components/Records";
 import type { PageProps, Trade } from "./PerformancePage";
 
 type Report = {

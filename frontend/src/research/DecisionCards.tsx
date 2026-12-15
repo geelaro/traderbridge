@@ -1,7 +1,7 @@
 import { Download, ExternalLink } from "lucide-react";
 import { useApiResource } from "../api";
-import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader } from "./Shared";
-import type { ViewProps } from "./AnalysisView";
+import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
+import type { ViewProps } from "../components/AnalysisView";
 
 const labels = {html:"原版 HTML", pdf:"PDF 合集", zip:"单股文件包"};
 type CardFile = {format:keyof typeof labels; name:string; available:boolean; url:string|null};

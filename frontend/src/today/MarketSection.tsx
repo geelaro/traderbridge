@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import { Activity, AlertTriangle, TrendingUp } from "lucide-react";
 import { money, number, percent, regimeText, riskText, riskTone, shortDate, signedTone } from "../format";
 import type { Benchmark, MarketState } from "../types";
-import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag, ToneValue } from "./Shared";
+import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag, ToneValue } from "../components/Shared";
 
 const TrendChart = lazy(() => import("./TrendChart"));
 

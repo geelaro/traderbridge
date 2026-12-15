@@ -1,7 +1,7 @@
-import { AnalysisView, ReturnValue, type ViewProps } from "./AnalysisView";
+import { AnalysisView, ReturnValue, type ViewProps } from "../components/AnalysisView";
 import { initialRisk, PortfolioBasis, rate, RiskInputs, type Portfolio } from "./RiskInputs";
-import { Metrics, Records } from "./Records";
-import { ErrorsNotice, SectionHeader } from "./Shared";
+import { Metrics, Records } from "../components/Records";
+import { ErrorsNotice, SectionHeader } from "../components/Shared";
 import { number, percent } from "../format";
 
 type Coverage = {n_oos:number; n_violations:number; observed_rate:number; expected_rate:number;

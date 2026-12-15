@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useApiResource } from "../api";
 import { number, percent } from "../format";
-import { ErrorBlock, LoadingBlock, RiskBadge, SectionHeader } from "./Shared";
-import { Metrics, Records } from "./Records";
+import { ErrorBlock, LoadingBlock, RiskBadge, SectionHeader } from "../components/Shared";
+import { Metrics, Records } from "../components/Records";
 import type { PageProps } from "./PerformancePage";
 
 const kinds: Record<string,string> = { trade_buy:"买入", trade_sell:"卖出", kill_switch:"紧急停止", rebalance:"调仓", manual_override:"人工干预", signal_ignored:"忽略信号" };

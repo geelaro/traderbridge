@@ -3,14 +3,14 @@ import { Activity, ChartNoAxesCombined, LayoutDashboard, RefreshCw, Search, Sett
 import { useApiResource } from "./api";
 import { localToday } from "./format";
 import type { DecisionSummary, MarketState, PositionsResponse, SignalsResponse } from "./types";
-import MarketSection from "./components/MarketSection";
-import PositionsSection from "./components/PositionsSection";
-import SettingsPage from "./components/SettingsPage";
-import RiskPage from "./components/RiskPage";
-import PerformancePage from "./components/PerformancePage";
-import ResearchPage from "./components/ResearchPage";
-import { ProximitySection, SignalsSection } from "./components/SignalsSection";
-import SummaryBand from "./components/SummaryBand";
+import MarketSection from "./today/MarketSection";
+import PositionsSection from "./today/PositionsSection";
+import SettingsPage from "./settings/SettingsPage";
+import RiskPage from "./risk/RiskPage";
+import PerformancePage from "./performance/PerformancePage";
+import ResearchPage from "./research/ResearchPage";
+import { ProximitySection, SignalsSection } from "./today/SignalsSection";
+import SummaryBand from "./today/SummaryBand";
 
 const pages = [
   { path: "/", title: "今日", icon: LayoutDashboard, component: null, dated: true },

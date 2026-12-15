@@ -1,9 +1,9 @@
 import { Download, Printer } from "lucide-react";
-import ConfirmAction from "./ConfirmAction";
+import ConfirmAction from "../components/ConfirmAction";
 import { useApiResource } from "../api";
 import { shortDate } from "../format";
-import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader } from "./Shared";
-import type { ViewProps } from "./AnalysisView";
+import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
+import type { ViewProps } from "../components/AnalysisView";
 
 type Report = {
   markdown: string;

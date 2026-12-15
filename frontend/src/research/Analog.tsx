@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { money, percent, shortDate } from "../format";
-import { AnalysisView, ReturnValue, SymbolField, type ViewProps } from "./AnalysisView";
-import { SectionHeader } from "./Shared";
-import { Metrics, Records } from "./Records";
+import { AnalysisView, ReturnValue, SymbolField, type ViewProps } from "../components/AnalysisView";
+import { SectionHeader } from "../components/Shared";
+import { Metrics, Records } from "../components/Records";
 
 const periods = [3,5,10,20,60];
 const initial = {symbol:"QQQ",years:"20",threshold_pct:"-3",top_n:"10"};

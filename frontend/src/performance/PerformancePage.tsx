@@ -3,9 +3,9 @@ import Decisions from "./Decisions";
 import { useState } from "react";
 import { useApiResource } from "../api";
 import { money, percent, shortDate, signedTone } from "../format";
-import ViewNav from "./ViewNav";
-import { ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
-import { Metrics, Records } from "./Records";
+import ViewNav from "../components/ViewNav";
+import { ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
+import { Metrics, Records } from "../components/Records";
 
 export type PageProps = { targetDate: string; refreshKey: number; onRetry: () => void };
 export type Trade = { symbol: string; exit_date: string; side: string; qty: number; entry_price: number; exit_price: number; pnl: number; pnl_pct: number; order_id: string | null };

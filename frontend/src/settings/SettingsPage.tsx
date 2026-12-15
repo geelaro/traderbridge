@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { submitLocal, useApiResource } from "../api";
 import type { ConfigurationResponse } from "../types";
-import { Records } from "./Records";
-import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader } from "./Shared";
+import { Records } from "../components/Records";
+import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
 
 type Config = ConfigurationResponse & {
   settings: Record<string, Record<string,unknown>>;

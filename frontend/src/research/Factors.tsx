@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
-import { AnalysisView, ReturnValue, type ViewProps } from "./AnalysisView";
-import { Metrics, Records } from "./Records";
-import { EmptyState, SectionHeader } from "./Shared";
+import { AnalysisView, ReturnValue, type ViewProps } from "../components/AnalysisView";
+import { Metrics, Records } from "../components/Records";
+import { EmptyState, SectionHeader } from "../components/Shared";
 import StrategyField, { defaultStrategy } from "./StrategyField";
 import { number, percent, shortDate } from "../format";
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { AnalysisView, SymbolField, type ViewProps } from "./AnalysisView";
-import { Metrics } from "./Records";
-import { EmptyState, SectionHeader } from "./Shared";
+import { AnalysisView, SymbolField, type ViewProps } from "../components/AnalysisView";
+import { Metrics } from "../components/Records";
+import { EmptyState, SectionHeader } from "../components/Shared";
 import StrategyField, { defaultStrategy } from "./StrategyField";
 import { percent, shortDate } from "../format";
 

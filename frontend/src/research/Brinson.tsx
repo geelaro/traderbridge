@@ -1,7 +1,7 @@
-import { AnalysisView, ReturnValue, type ViewProps } from "./AnalysisView";
-import { PortfolioBasis, rate, type Portfolio } from "./RiskInputs";
-import { Metrics, Records } from "./Records";
-import { SectionHeader } from "./Shared";
+import { AnalysisView, ReturnValue, type ViewProps } from "../components/AnalysisView";
+import { PortfolioBasis, rate, type Portfolio } from "../risk/RiskInputs";
+import { Metrics, Records } from "../components/Records";
+import { SectionHeader } from "../components/Shared";
 import { shortDate } from "../format";
 
 type Effects = {allocation:number; selection:number; interaction:number};

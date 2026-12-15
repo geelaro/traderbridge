@@ -1,8 +1,8 @@
-import { AnalysisView, type ViewProps } from "./AnalysisView";
+import { AnalysisView, type ViewProps } from "../components/AnalysisView";
 import { initialRisk, PortfolioBasis, rate, RiskInputs, type Portfolio } from "./RiskInputs";
 import { number, percent } from "../format";
-import { Records } from "./Records";
-import { SectionHeader } from "./Shared";
+import { Records } from "../components/Records";
+import { SectionHeader } from "../components/Shared";
 
 const presets:Record<string,string> = {
   risk_parity:"风险平价",drop_top:"移除风险贡献最大标的",halve_top:"最大风险贡献标的权重减半后归一化",

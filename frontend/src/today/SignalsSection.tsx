@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Crosshair, Search, TriangleAlert } from "lucide-react";
 import { actionReasonText, actionTone, isIndicatorOnly, money, number, percent, riskTone, shortDate } from "../format";
 import type { StrategyAlert, SignalItem, SignalsResponse } from "../types";
-import { Drawer, EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag } from "./Shared";
+import { Drawer, EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag } from "../components/Shared";
 
 type SignalFilter = "all" | "open" | "close";
 

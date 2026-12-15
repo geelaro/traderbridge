@@ -1,8 +1,8 @@
 import { Activity, ArrowDownRight, ArrowUpRight, ShieldAlert } from "lucide-react";
 import { percent, regimeText, riskTone } from "../format";
 import type { DecisionSummary } from "../types";
-import { ErrorBlock, LoadingBlock, RiskBadge } from "./Shared";
-import ConfirmAction from "./ConfirmAction";
+import { ErrorBlock, LoadingBlock, RiskBadge } from "../components/Shared";
+import ConfirmAction from "../components/ConfirmAction";
 
 function verdictTone(summary: DecisionSummary): string {
   if (summary.trading_paused || summary.verdict_code === "red") return "red";

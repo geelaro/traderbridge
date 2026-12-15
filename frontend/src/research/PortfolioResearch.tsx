@@ -5,7 +5,7 @@ import { useApiResource } from "../api";
 import { money, number, percent, shortDate, signedTone } from "../format";
 import type { ConfigurationResponse, PortfolioBacktestResponse } from "../types";
 import BacktestTrades from "./BacktestTrades";
-import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "./Shared";
+import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
 
 const BacktestChart = lazy(() => import("./BacktestChart"));
 type PortfolioParams = { strategy: string; allocation: "equal" | "dynamic_equal"; years: number };

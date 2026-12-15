@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Search, ShieldAlert } from "lucide-react";
 import { isIndicatorOnly, money, percent, positionActionText, shortDate, signedTone } from "../format";
 import type { PositionItem, PositionsResponse } from "../types";
-import { Drawer, EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, SentimentTag, ToneValue } from "./Shared";
+import { Drawer, EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, SentimentTag, ToneValue } from "../components/Shared";
 
 function PositionDetail({ item, onClose }: { item: PositionItem; onClose: () => void }) {
   return (

@@ -1,12 +1,12 @@
 import RiskReport from "./RiskReport";
 import WhatIf from "./WhatIf";
 import RiskAnalytics from "./RiskAnalytics";
-import type { ViewProps } from "./AnalysisView";
-import ViewNav from "./ViewNav";
+import type { ViewProps } from "../components/AnalysisView";
+import ViewNav from "../components/ViewNav";
 import { useState } from "react";
 import { useApiResource } from "../api";
-import { ErrorBlock, LoadingBlock, SectionHeader } from "./Shared";
-import { Metrics, Records } from "./Records";
+import { ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
+import { Metrics, Records } from "../components/Records";
 
 type Alert = {ts:string; alert_type:string; payload:unknown};
 type History = {total:number; by_type:Record<string,number>; by_day:Record<string,number>; items:Alert[]};

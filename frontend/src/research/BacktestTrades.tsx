@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { money, percent, shortDate, signedTone } from "../format";
 import type { BacktestTrade } from "../types";
-import { EmptyState, SectionHeader, ToneValue } from "./Shared";
+import { EmptyState, SectionHeader, ToneValue } from "../components/Shared";
 
 export default function BacktestTrades({ trades, symbol }: { trades: BacktestTrade[]; symbol?: string }) {
   const [direction, setDirection] = useState<"all" | "LONG" | "SHORT">("all");

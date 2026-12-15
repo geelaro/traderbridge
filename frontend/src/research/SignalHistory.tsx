@@ -2,8 +2,8 @@ import { useState } from "react";
 import { useApiResource } from "../api";
 import { money, number, shortDate } from "../format";
 import type { ConfigurationResponse } from "../types";
-import { Metrics, Records } from "./Records";
-import { ErrorBlock, LoadingBlock, SectionHeader } from "./Shared";
+import { Metrics, Records } from "../components/Records";
+import { ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
 
 const actions:Record<string,string> = {open_long:"做多",open_short:"做空",close_long:"多头平仓",close_short:"空头平仓",
   legacy_buy:"旧版买入",legacy_sell:"旧版卖出",hold:"观望"};

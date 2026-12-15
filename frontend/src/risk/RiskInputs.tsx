@@ -1,5 +1,5 @@
 import { percent, shortDate } from "../format";
-import { SectionHeader } from "./Shared";
+import { SectionHeader } from "../components/Shared";
 
 export type Portfolio = {
   source:string; fallback_to_watchlist:boolean; end:string; start:string;
