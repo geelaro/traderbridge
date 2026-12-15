@@ -35,7 +35,9 @@ OPEN = dict(symbol="KO", revision=0, day="2025-02-03", kind="opening", quantity=
 def test_watchlist_membership_and_local_only(client):
     book = client.get(URL).json()
     assert book["balances"] == []
-    assert [c["currency"] for c in book["choices"]] == ["USD", "CNY"]
+    assert {c["symbol"]: c["currency"] for c in book["choices"]} == {
+        "KO": "USD", "600519": "CNY", "EUV": "USD", "SPY": "USD", "^VIX": "XXX",
+    }
     assert client.post(URL, json=OPEN, headers={"Origin": "https://other.invalid"}).status_code == 403
     assert client.post(URL, json=dict(OPEN, symbol="IBM")).status_code == 409
     for kwargs in (dict(quantity=0), dict(price=-1), dict(fee=-2), dict(quantity="NaN"),
@@ -109,14 +111,20 @@ def test_asset_roles_do_not_change_the_watchlist(client):
     assert catalog["SH510500"]["canonical"] == "510500"
     assert catalog["510300"]["roles"] == ["indicator"]
     assert catalog["EUV"]["status"] == "pending"
-    assert catalog["SPY"]["roles"] == ["benchmark"]
+    assert catalog["SPY"]["roles"] == ["benchmark", "holding"]
     assert not catalog["SNDK"]["listed"]
     assert catalog["KO"]["eligible"]
-    for symbol in ("510300", "SH510500", "EUV", "SPY", "BRK-B", "^VIX", "SNDK"):
+    for symbol in ("510300", "SH510500", "BRK-B", "SNDK"):
         assert not catalog[symbol]["eligible"]
         for kind in ("opening", "buy"):
             assert client.post(URL, json=dict(OPEN, symbol=symbol, kind=kind)).status_code == 409
     assert client.get(URL).json()["revision"] == 0
+    choices = {row["symbol"] for row in client.get(URL).json()["choices"]}
+    for i, symbol in enumerate(("EUV", "SPY", "^VIX")):
+        assert symbol in choices
+        for offset, kind in enumerate(("opening", "buy")):
+            entry = dict(OPEN, symbol=symbol, kind=kind, revision=2 * i + offset)
+            assert client.post(URL, json=entry).is_success
     assert local_actions.WATCHLIST.read_bytes() == before
 
 

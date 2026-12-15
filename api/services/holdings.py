@@ -49,7 +49,7 @@ def validate_change(change, config):
     if change.kind in ("opening", "buy"):
         asset = instruments(config, change.day)[change.symbol]
         if not (asset["eligible"] and current["eligible"] and asset["asset_id"] == current["asset_id"]):
-            raise HTTPException(409, "该标的仅供观察、身份待核或代码无效，不能新增真实持仓")
+            raise HTTPException(409, "该标的仅作指标、代码无效或标识不一致，不能新增真实持仓")
 
 
 def save(change, cache):

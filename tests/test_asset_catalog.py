@@ -22,7 +22,17 @@ def test_directory_keeps_roles_separate():
     assert rows["GOOGL"]["eligible"] and rows["GOOGL"]["exchange"] == "XNAS"
     assert rows["BRK-B"]["asset_id"] == rows["BRK.B"]["asset_id"]
     assert rows["BRK.B"]["eligible"] and not rows["BRK-B"]["eligible"]
-    assert rows["ABC"]["status"] == "pending" and not rows["ABC"]["eligible"]
+    assert rows["ABC"]["status"] == "pending" and rows["ABC"]["eligible"]
     assert describe("XYZ", DAY)["asset_id"] is None
     assert describe("510300.SS", DAY, listed=True)["roles"] == ("indicator",)
     assert describe("510500.SH", DAY, listed=True)["currency"] == "CNY"
+
+
+def test_index_and_etf_holdings_keep_their_research_roles():
+    for symbol in ("SPY", "QQQ", "SMH", "VGT", "EUV", "DRAM", "^GSPC", "510050"):
+        row = describe(symbol, DAY, listed=True)
+        assert row["eligible"] and "holding" in row["roles"]
+        assert not describe(symbol, DAY)["eligible"]
+    for symbol in ("510300", "510500"):
+        for code in (symbol, "sh" + symbol, symbol + ".SS", symbol + ".SH"):
+            assert not describe(code, DAY, listed=True)["eligible"]

@@ -165,16 +165,18 @@ def test_disabled_api_does_not_schedule(monkeypatch):
     assert not started.is_set()
 
 
-def test_snapshot_preserves_unresolved_balances_without_prices(cache):
+def test_snapshot_prices_listed_funds_and_preserves_unknown_balances(cache):
     with holdings.ledger(cache.db_path, writing=True) as db:
         db.executemany("""INSERT INTO manual_entries(symbol, day, kind, quantity, price, fee)
                           VALUES (?, ?, 'buy', '2', '10', '1')""", [("EUV", END), ("XYZ", END)])
 
     class Provider:
-        def get_daily(self, *args, **kwargs):
-            pytest.fail("Do not price an unresolved balance")
+        def get_daily(self, symbol, *args, **kwargs):
+            assert symbol == "EUV"
+            return pd.DataFrame({"Close": [12.]}, index=pd.to_datetime([END]))
 
     config = {"watchlist": [{"symbol": "EUV"}]}
     rows = service.portfolio_snapshot(config, DAY, cache, Provider())["items"]
     assert [(r["symbol"], r["status"]) for r in rows] == [("EUV", "pending"), ("XYZ", "unknown")]
-    assert all(r["basis"] == "21" and r["value"] is None for r in rows)
+    assert all(r["basis"] == "21" for r in rows)
+    assert float(rows[0]["value"]) == 24 and rows[1]["value"] is None

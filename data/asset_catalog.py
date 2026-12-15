@@ -6,6 +6,8 @@ from datetime import date
 
 from data.protocol import classify_symbol
 
+WATCHLIST_SYMBOL = re.compile(r"[A-Z0-9^][A-Z0-9.^=_-]{0,31}")
+
 
 @dataclass(frozen=True)
 class Asset:
@@ -34,9 +36,9 @@ CATALOG = (
     Asset("research:spcx", "SPCX", "us", ("research", "holding")),
     Asset("research:micron", "MU", "us", ("research", "holding"), exchange="XNAS"),
     Asset("research:sndk", "SNDK", "us", ("research", "holding")),
-    Asset("research:dram", "DRAM", "us", ("research",), pending=True),
-    Asset("research:euv", "EUV", "us", ("research",), pending=True),
-    *(Asset(f"benchmark:{symbol}", symbol, "us", ("benchmark",), pending=True)
+    Asset("research:dram", "DRAM", "us", ("research", "holding"), pending=True),
+    Asset("research:euv", "EUV", "us", ("research", "holding"), pending=True),
+    *(Asset(f"benchmark:{symbol}", symbol, "us", ("benchmark", "holding"), pending=True)
       for symbol in ("SPY", "QQQ", "SMH", "VGT")),
     *(Asset(f"indicator:{symbol}", symbol, "cn", ("indicator",),
             ("SH" + symbol, symbol + ".SS", symbol + ".SH"), exchange="XSHG")
@@ -58,17 +60,17 @@ def describe(symbol, day, *, name="", listed=False, catalog=CATALOG):
         status = "pending" if asset.pending else "local"
     elif candidates:
         status = "ambiguous" if matches else "inactive"
-    elif listed and market in ("us", "cn") and re.fullmatch(
-            r"[A-Z]{1,5}([.-][A-Z])?|(?:SH|SZ)?[0-9]{6}", symbol):
-        # Existing manual entry for ordinary watchlist symbols stays local.
-        pending = "ETF" in name.upper()
+    elif listed and WATCHLIST_SYMBOL.fullmatch(symbol):
+        # Match the Watchlist editor, including index symbols. A local ledger
+        # entry does not certify the instrument's identity or currency.
+        pending = "ETF" in name.upper() or market not in ("us", "cn")
         asset = Asset(f"watchlist:{market}:{symbol}", symbol, market,
-                      () if pending else ("holding",), pending=pending)
+                      ("holding",), pending=pending)
         status = "pending" if pending else "local"
     else:
         status = "unknown"
     roles = asset.roles if asset else ()
-    eligible = bool(asset and listed and status == "local" and "holding" in roles and symbol == asset.symbol)
+    eligible = bool(asset and listed and "holding" in roles and symbol == asset.symbol)
     return dict(symbol=symbol, name=name or symbol, market=market,
                 currency={"cn": "CNY", "us": "USD"}.get(market, "XXX"),
                 asset_id=asset.key if asset else None, status=status, roles=roles,

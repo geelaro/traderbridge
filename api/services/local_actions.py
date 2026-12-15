@@ -5,7 +5,6 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import re
 from secrets import token_urlsafe
 from threading import Lock
 from time import monotonic
@@ -17,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from analysis.risk_report import RiskReport, Section
 from data import holdings
+from data.asset_catalog import WATCHLIST_SYMBOL
 from strategy import STRATEGY_MAP
 from utils.env import atomic_write_toml
 from utils.notify import Notifier
@@ -123,7 +123,7 @@ def change_watchlist(change: WatchlistChange, cache):
             del rows[index]
         else:
             symbol = change.symbol.strip().upper()
-            if not re.fullmatch(r"[A-Z0-9^][A-Z0-9.^=_-]{0,31}", symbol):
+            if not WATCHLIST_SYMBOL.fullmatch(symbol):
                 raise HTTPException(422, "标的代码格式无效")
             if any(s == symbol and i != index for i, s in enumerate(symbols)):
                 raise HTTPException(409, "标的代码已存在")
