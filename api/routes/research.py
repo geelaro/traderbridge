@@ -253,9 +253,10 @@ def save_review(change: Review, cache=Depends(get_cache)):
 
 @router.get("/decision-cards/valuations", response_model=CardValuationsResponse)
 def valuations(response: Response, target_date: date | None = Query(default=None, alias="date"),
+               config=Depends(get_config),
                provider: DataProvider = Depends(get_provider), cache=Depends(get_cache)):
     response.headers["Cache-Control"] = "private, no-store"
-    return reviews.valuations(cache, target_date or date.today(), provider)
+    return reviews.valuations(cache, target_date or date.today(), provider, config)
 
 
 @router.get("/examples/decision-cards/{format}")

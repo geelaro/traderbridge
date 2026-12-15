@@ -11,14 +11,14 @@ SNAPSHOT = date(2026, 12, 11)
 CARDS = Path(__file__).resolve().parents[2] / "docs/decision-cards/src/cards.json"
 
 
-def card_valuations(day: date, provider, positions: dict) -> dict:
+def card_valuations(day: date, provider, positions: dict, priced: list[str]) -> dict:
     fundamentals = {}
-    if positions and day >= SNAPSHOT and CARDS.is_file():
+    if priced and day >= SNAPSHOT and CARDS.is_file():
         source = json.loads(CARDS.read_text(encoding="utf-8"))
-        fundamentals = {s: source[s]["financials"] for s in positions if s in source}
+        fundamentals = {s: source[s]["financials"] for s in priced if s in source}
     # Do not backfill a historical analysis with earnings published later.
     start = day - timedelta(days=14)
-    closes, dates = fetch_closes(positions, start.isoformat(), day.isoformat(), provider, min_samples=1)
+    closes, dates = fetch_closes(priced, start.isoformat(), day.isoformat(), provider, min_samples=1)
     items = []
     for symbol, position in positions.items():
         price = pe = growth = None

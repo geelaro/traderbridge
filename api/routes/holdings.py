@@ -1,12 +1,18 @@
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Response
 
 from api.dependencies import get_cache, get_config, get_provider
-from api.schemas.holdings import Entry, Holdings, Quote, Undo
+from api.schemas.holdings import DirectoryItem, Entry, Holdings, Quote, Undo
 from api.services import holdings, local_actions
 
 router = APIRouter()
+
+
+@router.get("/holdings/assets", response_model=list[DirectoryItem])
+def assets(day: date | None = None, config=Depends(get_config)):
+    return list(holdings.instruments(config, day).values())
 
 
 @router.get("/holdings", response_model=Holdings)

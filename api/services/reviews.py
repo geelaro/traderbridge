@@ -22,21 +22,23 @@ def book(config, cache, day):
         db.execute("BEGIN")
         revision, history, positions = _snapshot(db, day)
         notes = holdings.review_history(db, day.isoformat())
-    assets = instruments(config)
+    assets = instruments(config, day)
     items = []
     for symbol, pos in positions.items():
-        asset = asset_for(assets, symbol)
+        asset = asset_for(assets, symbol, day)
         versions = [dict(row, fields=ReviewFields.model_validate_json(row["fields"]))
                     for row in notes if row["first_entry"] == pos["first_entry"]]
         items.append(dict(**asset, **pos, reviews=versions))
     return dict(revision=revision, target_date=day, items=items, history=history[::-1])
 
 
-def valuations(cache, day, provider):
+def valuations(cache, day, provider, config):
     with holdings.ledger(cache.db_path) as db:
         revision, _, positions = _snapshot(db, day)
     active = {s: p for s, p in positions.items() if p["quantity"]}
-    return dict(card_valuations(day, provider, active), revision=revision)
+    assets = instruments(config, day)
+    priced = [s for s in active if assets.get(s, {}).get("eligible")]
+    return dict(card_valuations(day, provider, active, priced), revision=revision)
 
 
 def save(cache, change):

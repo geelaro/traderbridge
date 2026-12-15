@@ -30,17 +30,21 @@ def test_card_prices_are_bounded_and_missing_symbols_remain_visible(monkeypatch,
         {"Close": [250, 0, 800]}, index=pd.to_datetime(["2026-12-11", "2026-12-14", "2026-12-15"])
     )
     cache = CacheManager(str(tmp_path / "review.db"))
-    with _client(provider, cache=cache) as client:
+
+    def config():
+        return {"watchlist": [{"symbol": "GOOGL"}, {"symbol": "EUV"}]}
+
+    with _client(provider, config=config, cache=cache) as client:
         url = "/api/v1/decision-cards/valuations?date="
         assert client.get(url + "2026-12-16").status_code == 422
         assert client.get(url + "2026-12-14").json()["items"] == []
         assert not provider.calls
-        for symbol in ("GOOGL", "XYZ"):
+        for symbol in ("GOOGL", "XYZ", "EUV"):
             add(cache, symbol, "2026-12-11")
         assert client.get(url + "2026-12-10").json()["items"] == []
         result = client.get(url + "2026-12-14").json()
         rows = {r["symbol"]: r for r in result["items"]}
-        assert set(rows) == {"GOOGL", "XYZ"}
+        assert set(rows) == {"GOOGL", "XYZ", "EUV"}
         assert rows["XYZ"]["close"] is None
         row = rows["GOOGL"]
         assert row["close"] == 250 and row["price_date"] == "2026-12-11"
@@ -48,7 +52,7 @@ def test_card_prices_are_bounded_and_missing_symbols_remain_visible(monkeypatch,
         assert row["adjusted_pe"] == pytest.approx(pe)
         assert row["implied_growth_pct"] == pytest.approx(100 * (1.1 * (pe / 25)**0.2 - 1))
         assert client.get(url + "2026-12-15").json()["items"][0]["close"] == 800
-        assert {c[0] for c in provider.calls} == set(rows)
+        assert {c[0] for c in provider.calls} == {"GOOGL"}
     cache.close()
 
 

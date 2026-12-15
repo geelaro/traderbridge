@@ -13,7 +13,10 @@ from utils.env import load_toml
 def client(tmp_path, monkeypatch):
     path = tmp_path / "watchlist.toml"
     path.write_text('[[watchlist]]\nsymbol="KO"\nactive="weekly_macd"\n'
-                    '[[watchlist]]\nsymbol="510300"\nactive="weekly_macd"\n')
+                    '[[watchlist]]\nsymbol="600519"\nactive="weekly_macd"\n')
+    with path.open("a") as f:
+        for symbol in ("510300", "SH510500", "EUV", "SPY", "BRK-B", "^VIX"):
+            f.write(f'[[watchlist]]\nsymbol="{symbol}"\nactive="weekly_macd"\n')
     monkeypatch.setattr(local_actions, "WATCHLIST", path)
     cache = CacheManager(str(tmp_path / "test.db"))
     app.dependency_overrides[get_config] = lambda: load_toml(path)
@@ -92,9 +95,42 @@ def test_quotes_ignore_closed_positions_and_prices_before_entry(client):
     assert client.get(URL + "/quotes").json() == {}
     entry = dict(OPEN, day=str(today))
     assert client.post(URL, json=entry).is_success
-    assert client.post(URL, json=dict(entry, symbol="510300", revision=1)).is_success
+    assert client.post(URL, json=dict(entry, symbol="600519", revision=1)).is_success
     assert client.get(URL + "/quotes").json() == {"KO": {"close": 57.23, "day": str(today)}}
-    assert calls == ["KO", "510300"]
+    assert calls == ["KO", "600519"]
     assert client.post(URL, json=dict(entry, kind="sell", revision=2)).is_success
     assert client.get(URL + "/quotes").json() == {}
-    assert calls[-1] == "510300" and len(calls) == 3
+    assert calls[-1] == "600519" and len(calls) == 3
+
+
+def test_asset_roles_do_not_change_the_watchlist(client):
+    before = local_actions.WATCHLIST.read_bytes()
+    catalog = {item["symbol"]: item for item in client.get(URL + "/assets").json()}
+    assert catalog["SH510500"]["canonical"] == "510500"
+    assert catalog["510300"]["roles"] == ["indicator"]
+    assert catalog["EUV"]["status"] == "pending"
+    assert catalog["SPY"]["roles"] == ["benchmark"]
+    assert not catalog["SNDK"]["listed"]
+    assert catalog["KO"]["eligible"]
+    for symbol in ("510300", "SH510500", "EUV", "SPY", "BRK-B", "^VIX", "SNDK"):
+        assert not catalog[symbol]["eligible"]
+        for kind in ("opening", "buy"):
+            assert client.post(URL, json=dict(OPEN, symbol=symbol, kind=kind)).status_code == 409
+    assert client.get(URL).json()["revision"] == 0
+    assert local_actions.WATCHLIST.read_bytes() == before
+
+
+def test_legacy_indicator_can_be_reduced_and_undone(client):
+    from data import holdings
+    from api.schemas.holdings import Entry
+
+    cache = app.dependency_overrides[get_cache]()
+    with holdings.ledger(cache.db_path, writing=True) as db:
+        holdings.record(db, Entry(**dict(OPEN, symbol="510300")))
+    item, = client.get(URL).json()["balances"]
+    assert item["quantity"] == 10 and not item["eligible"]
+    assert item["roles"] == ["indicator"]
+    assert client.post(URL, json=dict(OPEN, symbol="510300", kind="buy", revision=1)).status_code == 409
+    assert client.post(URL, json=dict(OPEN, symbol="510300", kind="sell", revision=1)).is_success
+    assert client.post(URL, json=dict(symbol="510300", kind="undo", entry_id=2, revision=2)).is_success
+    assert client.get(URL).json()["balances"][0]["quantity"] == 10

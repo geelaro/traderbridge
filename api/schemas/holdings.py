@@ -28,6 +28,20 @@ class Instrument(BaseModel):
     symbol: str
     name: str
     currency: str
+    asset_id: str | None
+    market: str
+    roles: list[str]
+    status: str
+    listed: bool
+    eligible: bool
+
+
+class DirectoryItem(Instrument):
+    exchange: str | None
+    canonical: str | None
+    aliases: list[str]
+    valid_from: date | None
+    valid_until: date | None
 
 
 class Balance(Instrument):

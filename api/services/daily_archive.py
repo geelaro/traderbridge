@@ -27,9 +27,10 @@ def portfolio_snapshot(config, day, cache, provider):
     with holdings.ledger(cache.db_path) as db:
         rows = [row for row in holdings.entries(db) if row["day"] <= end]
     positions = holdings.balances(rows)
-    choices = instruments(config)
+    choices = instruments(config, day)
     symbols = [s for s, pos in positions.items() if pos["quantity"]]
-    prices, dates = fetch_closes(symbols, (day - timedelta(days=30)).isoformat(),
+    eligible = [s for s in symbols if choices.get(s, {}).get("eligible")]
+    prices, dates = fetch_closes(eligible, (day - timedelta(days=30)).isoformat(),
                                 end, provider, min_samples=1)
     items = []
     for symbol in symbols:
@@ -40,7 +41,7 @@ def portfolio_snapshot(config, day, cache, provider):
             value = close * pos["quantity"]
             quote = dict(price_as_of=dates[symbol], close=str(close), value=str(value),
                          unrealized=str(value - pos["basis"]))
-        items.append({**asset_for(choices, symbol), **quote,
+        items.append({**asset_for(choices, symbol, day), **quote,
                       "quantity": str(pos["quantity"]), "basis": str(pos["basis"]),
                       "realized": str(pos["realized"])})
     return dict(target_date=end, items=items)

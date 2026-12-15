@@ -163,3 +163,18 @@ def test_disabled_api_does_not_schedule(monkeypatch):
     with TestClient(app):
         pass
     assert not started.is_set()
+
+
+def test_snapshot_preserves_unresolved_balances_without_prices(cache):
+    with holdings.ledger(cache.db_path, writing=True) as db:
+        db.executemany("""INSERT INTO manual_entries(symbol, day, kind, quantity, price, fee)
+                          VALUES (?, ?, 'buy', '2', '10', '1')""", [("EUV", END), ("XYZ", END)])
+
+    class Provider:
+        def get_daily(self, *args, **kwargs):
+            pytest.fail("Do not price an unresolved balance")
+
+    config = {"watchlist": [{"symbol": "EUV"}]}
+    rows = service.portfolio_snapshot(config, DAY, cache, Provider())["items"]
+    assert [(r["symbol"], r["status"]) for r in rows] == [("EUV", "pending"), ("XYZ", "unknown")]
+    assert all(r["basis"] == "21" and r["value"] is None for r in rows)

@@ -52,6 +52,7 @@ npm run dev
 | `GET /api/v1/decision-summary?date=YYYY-MM-DD` | 今日风险、信号门禁、暂停状态和与上次持久化快照的风险差异；不保存新快照 |
 | `GET /api/v1/signals?date=YYYY-MM-DD` | 当日研究信号、实际 K 线日期、个股情绪、策略观察、接近触发提示和参考止损/止盈 |
 | `GET /api/v1/position-watch?date=YYYY-MM-DD` | 收盘价策略持仓、止损距离和个股情绪 |
+| `GET /api/v1/holdings/assets?day=YYYY-MM-DD` | 只读资产目录，日期可省略，默认今天。返回本地标识、市场、别名、角色、有效期、核验状态和录入资格 |
 | `GET /api/v1/holdings` | 观察列表可选标的、持仓余额、流水和版本号 |
 | `GET /api/v1/holdings/quotes` | 当前持仓最近 30 天内的有效收盘价及日期 |
 | `GET /api/v1/backtest/single?symbol=AAPL&strategy=turtle_trading&years=4&date=YYYY-MM-DD` | 单标的回测、买入持有对照、交易与回撤 |
@@ -163,7 +164,7 @@ pipenv run pytest tests/web -q
 
 ## 手工持仓
 
-`/holdings` 展示单账户多头账本。先在设置中添加美股或 A 股标的，再从观察列表选择。持仓数量大于零时，设置页禁止删除或改代码。若直接修改 TOML 移除了持仓标的，请先重新添加该代码。
+`/holdings` 展示单账户多头账本。先在设置中添加标的，再从具备录入资格的代码中选择。仅 `eligible=true` 的标的允许新增期初和买入，提交时重新检查当日与流水日的资格及标识。指标、待核基金和非标准别名无法新增。历史余额仍保留，未匹配的报价和估值留空。仍在观察列表中的旧仓可通过接口卖出或撤销最后一笔有效流水。详见[目录规则](pios/r01-validation.md)。持仓数量大于零时，设置页禁止删除或改代码。若直接修改 TOML 移除了持仓标的，请先重新添加该代码。
 
 `POST /api/v1/holdings` 遵循本地写操作要求。用最新 GET 返回的 `revision` 提交，每次成功保存或撤销后都须重新读取。示例仅在 KO 已加入观察列表且账本为空时适用。
 

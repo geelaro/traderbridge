@@ -7,34 +7,33 @@ from fastapi import HTTPException
 from api.services import local_actions
 from api.services.market_data import fetch_closes
 from data import holdings
-from data.protocol import classify_symbol
+from data.asset_catalog import describe, directory
 from utils.env import load_toml
 
 
-def instruments(config):
-    result = {}
-    for item in config.get("watchlist", []):
-        symbol = item["symbol"].strip().upper()
-        currency = {"us": "USD", "cn": "CNY"}.get(classify_symbol(symbol))
-        if currency:
-            result[symbol] = dict(symbol=symbol, name=item.get("name") or symbol, currency=currency)
-    return result
+def instruments(config, day=None):
+    return directory(config, day or date.today())
 
 
-def asset_for(choices, symbol):
-    return choices.get(symbol) or dict(symbol=symbol, name="已移出观察列表",
-                                       currency="CNY" if classify_symbol(symbol) == "cn" else "USD")
+def asset_for(assets, symbol, day=None):
+    asset = assets.get(symbol) or describe(symbol, day or date.today())
+    if not asset["listed"]:
+        return {**asset, "name": "已移出观察列表 · 待核对"}
+    if not asset["eligible"]:
+        return {**asset, "name": asset["name"] + " · 仅保留历史记录"}
+    return asset
 
 
 def overview(config, cache):
-    choices = instruments(config)
+    assets = instruments(config)
+    choices = [a for a in assets.values() if a["eligible"]]
     with holdings.ledger(cache.db_path) as db:
         rows = holdings.entries(db)
     balances = []
     for symbol, pos in holdings.balances(rows).items():
-        asset = asset_for(choices, symbol)
+        asset = asset_for(assets, symbol)
         balances.append({**asset, **pos})
-    return dict(choices=list(choices.values()), balances=balances, history=rows[::-1],
+    return dict(choices=choices, balances=balances, history=rows[::-1],
                 revision=holdings.revision(rows))
 
 
@@ -46,9 +45,16 @@ def save(change, cache):
             raise HTTPException(422, "期初均价应已包含费用")
     # Re-read under the same lock as the settings editor to avoid a stale selector.
     with local_actions.config_lock:
-        choices = instruments(load_toml(local_actions.WATCHLIST))
-        if change.symbol not in choices:
+        config = load_toml(local_actions.WATCHLIST)
+        current = instruments(config).get(change.symbol)
+        if not current or not current["listed"]:
             raise HTTPException(409, "请先在设置的观察列表中添加该标的")
+        if change.kind in ("opening", "buy"):
+            asset = instruments(config, change.day)[change.symbol]
+            if not (asset["eligible"] and current["eligible"] and asset["asset_id"] == current["asset_id"]):
+                raise HTTPException(409, "该标的仅供观察、身份待核或代码无效，不能新增真实持仓")
+        # A legacy balance can still be reduced or its last entry undone.
+        # Ledger validation rejects oversells and unrelated undo requests.
         try:
             with holdings.ledger(cache.db_path, writing=True) as db:
                 holdings.record(db, change)
@@ -61,7 +67,7 @@ def quotes(config, cache, provider):
     choices = instruments(config)
     with holdings.ledger(cache.db_path) as db:
         positions = holdings.balances(holdings.entries(db))
-    symbols = [s for s, pos in positions.items() if pos["quantity"] and s in choices]
+    symbols = [s for s, pos in positions.items() if pos["quantity"] and choices.get(s, {}).get("eligible")]
     today = date.today()
     prices, days = fetch_closes(symbols, (today - timedelta(days=30)).isoformat(),
                                 today.isoformat(), provider, min_samples=1)
