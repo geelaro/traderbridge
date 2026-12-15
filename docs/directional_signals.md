@@ -80,4 +80,4 @@ Actual short execution accounting and broker readiness remain separate work.
 
 `tests/test_trade_actions.py` covers the action matrix, state replay, stops,
 history, independent strategy parameters, short PnL and directional risk.
-`tests/test_api.py` checks the dashboard API. Existing engine, order-manager and golden tests also apply.
+`tests/web/test_today.py` checks the dashboard API. Existing engine, order-manager and golden tests also apply.

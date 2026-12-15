@@ -15,7 +15,6 @@ def client():
         "Origin": "http://127.0.0.1:5173", "X-TraderBridge-Action": "confirm",
     }) as http:
         yield http
-    app.dependency_overrides.clear()
 
 
 def test_watchlist_roundtrip_and_conflicts(client, tmp_path, monkeypatch):

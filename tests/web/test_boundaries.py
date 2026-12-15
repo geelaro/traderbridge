@@ -1,0 +1,33 @@
+import ast
+from pathlib import Path
+
+from api.main import app
+
+
+def test_only_explicit_non_trading_writes():
+    from fastapi.routing import iter_route_contexts
+
+    assert {(route.path, method) for route in iter_route_contexts(app.routes)
+            if (route.path or "").startswith("/api/v1/")
+            for method in route.original_route.methods - {"GET", "HEAD"}} == {
+        ("/api/v1/config/watchlist", "POST"),
+        ("/api/v1/risk-report/send", "POST"),
+        ("/api/v1/decision-summary/snapshot", "POST"),
+    }
+
+
+def test_api_does_not_import_ui_or_trading_layers():
+    api_dir = Path(__file__).resolve().parents[2] / "api"
+    for path in api_dir.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith(
+                    ("live", "broker")
+                ), path
+            elif isinstance(node, ast.Import):
+                assert all(not alias.name.startswith(
+                    ("live", "broker")
+                ) for alias in node.names), path
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                assert node.func.attr != "submit_order", path

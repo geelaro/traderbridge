@@ -155,5 +155,5 @@ pipenv run python scripts/kill_switch.py preview --reason "本地演练"
 运行接口契约测试：
 
 ```bash
-pipenv run pytest tests/test_api.py tests/test_local_actions.py tests/test_web_bundle.py -q
+pipenv run pytest tests/web -q
 ```
