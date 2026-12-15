@@ -55,3 +55,41 @@ def test_isolated_wal_backup_restore_and_rollback(tmp_path):
                                   kind="sell", quantity=1, price=51))
     with holdings.ledger(original) as db:
         assert holdings.entries(db) == rows
+
+
+def test_authenticated_ledger_backup(tmp_path):
+    from data.ledger_backup import backup, restore
+
+    original, vault, restored = [tmp_path / name for name in ("sample.db", "sample.tbvault", "new.db")]
+    password = "演练口令-only-for-test"
+    with holdings.ledger(original, writing=True) as db:
+        holdings.record(db, Entry(symbol="GOOGL", day="2025-02-03", revision=0,
+                                  kind="opening", quantity=10, price=50))
+        db.execute("""INSERT INTO manual_reviews
+                   (symbol, day, fields, quantity, basis, realized, first_entry)
+                   VALUES ('GOOGL','2025-02-03','{"reason":"private note"}','10','500','0',1)""")
+        db.execute("CREATE TABLE unrelated(private_data TEXT)")
+        expected = holdings.entries(db), holdings.review_history(db, "2025-02-03")
+    with pytest.raises(ValueError):
+        backup(original, vault, "short")
+    backup(original, vault, password)
+    blob = vault.read_bytes()
+    assert b"GOOGL" not in blob and b"private note" not in blob
+    assert vault.stat().st_mode & 0o077 == 0
+    with pytest.raises(FileExistsError):
+        backup(original, vault, password)
+    with pytest.raises(ValueError):
+        restore(vault, restored, "different password")
+    assert not restored.exists()
+    vault.write_bytes(blob[:-1] + bytes([blob[-1] ^ 1]))
+    with pytest.raises(ValueError):
+        restore(vault, restored, password)
+    assert not restored.exists()
+    vault.write_bytes(blob)
+    with pytest.raises(FileExistsError):
+        restore(vault, original, password)
+    restore(vault, restored, password)
+    with holdings.ledger(restored) as db:
+        assert (holdings.entries(db), holdings.review_history(db, "2025-02-03")) == expected
+        assert db.execute("SELECT 1 FROM sqlite_master WHERE name='unrelated'").fetchone() is None
+        assert holdings.balances(holdings.entries(db))["GOOGL"]["basis"] == 500

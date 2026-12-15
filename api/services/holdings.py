@@ -37,22 +37,26 @@ def overview(config, cache):
                 revision=holdings.revision(rows))
 
 
-def save(change, cache):
+def validate_change(change, config):
     if change.kind != "undo":
         if change.day > date.today():
             raise HTTPException(422, "日期不能晚于今天")
         if change.kind == "opening" and change.fee:
             raise HTTPException(422, "期初均价应已包含费用")
+    current = instruments(config).get(change.symbol)
+    if not current or not current["listed"]:
+        raise HTTPException(409, "请先在设置的观察列表中添加该标的")
+    if change.kind in ("opening", "buy"):
+        asset = instruments(config, change.day)[change.symbol]
+        if not (asset["eligible"] and current["eligible"] and asset["asset_id"] == current["asset_id"]):
+            raise HTTPException(409, "该标的仅供观察、身份待核或代码无效，不能新增真实持仓")
+
+
+def save(change, cache):
     # Re-read under the same lock as the settings editor to avoid a stale selector.
     with local_actions.config_lock:
         config = load_toml(local_actions.WATCHLIST)
-        current = instruments(config).get(change.symbol)
-        if not current or not current["listed"]:
-            raise HTTPException(409, "请先在设置的观察列表中添加该标的")
-        if change.kind in ("opening", "buy"):
-            asset = instruments(config, change.day)[change.symbol]
-            if not (asset["eligible"] and current["eligible"] and asset["asset_id"] == current["asset_id"]):
-                raise HTTPException(409, "该标的仅供观察、身份待核或代码无效，不能新增真实持仓")
+        validate_change(change, config)
         # A legacy balance can still be reduced or its last entry undone.
         # Ledger validation rejects oversells and unrelated undo requests.
         try:

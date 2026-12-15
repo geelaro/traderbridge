@@ -13,6 +13,8 @@ _RUNTIME_ENTRYPOINTS = (
     "api/main.py",
     "scripts/daily_scan.py",
     "scripts/daily_archive.py",
+    "scripts/ledger_backup.py",
+    "scripts/sandbox_api.py",
     "scripts/daily_report.py",
     "scripts/optimize.py",
     "live_trader.py",

@@ -12,6 +12,8 @@ All other loggers → logs/traderbridge.log (JSON) + console (text).
 
 import json
 import logging
+import re
+import os
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -22,6 +24,53 @@ CONSOLE_FORMAT = (
 FILE_FORMAT = (
     "%(asctime)s  %(levelname)-7s  %(name)-18s  %(message)s"
 )
+
+
+# Mask structured fields and common HTTP credential forms before serialization.
+_SENSITIVE = re.compile(
+    r"(?i)\b(?:authorization|(?:[a-z]+_)*(?:password|token|secret|webhook|api_key|"
+    r"account(?:_?id|_?no|_?number)?|acc_id|chat_id))\b"
+)
+_FIELD = re.compile(
+    r"""(?ix)(\b(?:authorization|(?:[a-z]+_)*(?:password|token|secret|webhook|api_key|
+    account(?:_?id|_?no|_?number)?|acc_id|chat_id))\b["']?\s*[:=]\s*)
+    (?:"[^"]*"|'[^']*'|(?:(?:basic|bearer)\s+)?[^\s&,;}]+)"""
+)
+_WEBHOOK = re.compile(r"(?i)(/bot/v2/hook/)[^\s/?&#]+")
+_USERINFO = re.compile(r"(?i)(https?://)[^/\s@]+@")
+
+
+def redact(value):
+    if isinstance(value, dict):
+        return {k: "[redacted]" if _SENSITIVE.fullmatch(str(k)) else redact(v)
+                for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact(v) for v in value]
+    if not isinstance(value, str):
+        return value
+    for key in ("TRADERBRIDGE_OWNER_PASSWORD", "TRADERBRIDGE_READER_PASSWORD",
+                "FEISHU_APP_SECRET", "FEISHU_WEBHOOK", "FEISHU_CHAT_ID"):
+        secret = os.getenv(key)
+        if secret and len(secret) >= 8:
+            value = value.replace(secret, "[redacted]")
+    value = _FIELD.sub(r"\1[redacted]", value)
+    value = _WEBHOOK.sub(r"\1[redacted]", value)
+    return _USERINFO.sub(r"\1[redacted]@", value)
+
+
+class ConsoleFormatter(logging.Formatter):
+    def format(self, record):
+        return redact(super().format(record))
+
+
+class AccessLogFilter(logging.Filter):
+    """Uvicorn logs request targets including query strings by default."""
+
+    def filter(self, record):
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            client, method, target, protocol, status = record.args
+            record.args = (client, method, str(target).partition("?")[0], protocol, status)
+        return True
 
 
 class JsonFormatter(logging.Formatter):
@@ -46,7 +95,7 @@ class JsonFormatter(logging.Formatter):
                 obj[key] = val
         if record.exc_info and record.exc_info[1]:
             obj["exception"] = str(record.exc_info[1])
-        return json.dumps(obj, ensure_ascii=False, default=str)
+        return json.dumps(redact(obj), ensure_ascii=False, default=str)
 
 _log_initialized = False
 
@@ -104,7 +153,7 @@ def setup_logging(
     # Console — everything
     console = logging.StreamHandler(sys.stdout)
     console.setLevel(logging.DEBUG)
-    console.setFormatter(logging.Formatter(CONSOLE_FORMAT, datefmt="%H:%M:%S"))
+    console.setFormatter(ConsoleFormatter(CONSOLE_FORMAT, datefmt="%H:%M:%S"))
     root.addHandler(console)
 
     # Shared file — captures all loggers that don't have their own file

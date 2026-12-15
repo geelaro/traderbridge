@@ -15,13 +15,17 @@ function errorDetail(body: unknown): string | null {
 }
 
 export async function submitLocal(path: string, body: object): Promise<string> {
+  return (await postLocal<{message: string}>(path, body)).message;
+}
+
+export async function postLocal<T>(path: string, body: object): Promise<T> {
   const result = await fetch("/api/v1/" + path, {
     method: "POST", headers: {"Content-Type": "application/json", "X-TraderBridge-Action": "confirm"},
     body: JSON.stringify(body), redirect: "error",
   });
   const data = await result.json();
   if (!result.ok) throw new Error(errorDetail(data) ?? "操作未完成，请刷新后重试");
-  return data.message;
+  return data;
 }
 
 export function useApiResource<T>(path: string | null, refreshKey: number): Resource<T> {

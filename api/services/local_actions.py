@@ -3,6 +3,7 @@
 from collections import OrderedDict
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 from secrets import token_urlsafe
@@ -65,6 +66,8 @@ def consume(kind, token):
 
 
 def send_report(token):
+    if os.getenv("TRADERBRIDGE_SANDBOX") == "1":
+        raise HTTPException(403, "演练环境禁止发送飞书消息")
     report = consume("report", token)
     notifier = Notifier(async_mode=False)
     if not notifier.available:

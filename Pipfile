@@ -19,6 +19,7 @@ py-mini-racer = {version = "==0.6.0", markers = "platform_system == 'Linux'"}
 tomli = "*"
 python-dotenv = "*"
 futu-api = "*"
+pycryptodome = "*"
 tomlkit = "*"
 exchange-calendars = "*"
 statsmodels = "*"

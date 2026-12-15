@@ -9,10 +9,12 @@ export function EntryDialog({ book, initial, close, saved }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [symbol, setSymbol] = useState(initial);
-  const asset = book.choices.find(a => a.symbol === symbol)!;
+
   const balance = book.balances.find(p => p.symbol === symbol);
   const held = balance?.quantity ?? 0;
-  const [kind, setKind] = useState<Kind>(held ? "buy" : "opening");
+  const sellOnly = balance?.listed && !balance.eligible && held > 0;
+  const asset = sellOnly ? balance : book.choices.find(a => a.symbol === symbol)!;
+  const [kind, setKind] = useState<Kind>(sellOnly ? "sell" : held ? "buy" : "opening");
   const [day, setDay] = useState(localToday);
   const [quantity, setQuantity] = useState("");
   const [price, setPrice] = useState("");
@@ -35,7 +37,7 @@ export function EntryDialog({ book, initial, close, saved }: {
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
     <form onSubmit={async e => {
       e.preventDefault();
-      if (busy) return;
+      if (busy || (sellOnly && !selling)) return;
       setBusy(true);
       try {
         await submitLocal("holdings", { symbol, revision: book.revision, kind, day, quantity, price, fee: opening ? "0" : fee });
@@ -45,17 +47,22 @@ export function EntryDialog({ book, initial, close, saved }: {
         setBusy(false);
       }
     }}>
-      <header><h2 id="entry-title">录入持仓</h2>
+      <header><h2 id="entry-title">{sellOnly ? "记录卖出" : "录入持仓"}</h2>
         <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={close}><X size={18}/></button>
       </header>
-      <label>观察列表<select value={symbol} onChange={e => selectAsset(e.target.value)}>
-        {book.choices.map(a => <option key={a.symbol} value={a.symbol}>{a.symbol} · {a.name} ({a.currency})</option>)}
-      </select></label>
-      <div className="segmented-control" role="group" aria-label="记录类型">
-        {(Object.keys(kinds) as Kind[]).filter(k => held ? k !== "opening" : k !== "sell").map(k =>
-          <button type="button" key={k} className={kind === k ? "active" : ""} aria-pressed={kind === k}
-            onClick={() => { setKind(k); setError(""); }}>{kinds[k]}</button>)}
-      </div>
+      {sellOnly ? <div>
+        <strong>{symbol} · {asset.currency}</strong>
+        <p className="ledger-note">该标的暂不可加仓，仅可记录已有持仓的卖出。</p>
+      </div> : <>
+        <label>观察列表<select value={symbol} onChange={e => selectAsset(e.target.value)}>
+          {book.choices.map(a => <option key={a.symbol} value={a.symbol}>{a.symbol} · {a.name} ({a.currency})</option>)}
+        </select></label>
+        <div className="segmented-control" role="group" aria-label="记录类型">
+          {(Object.keys(kinds) as Kind[]).filter(k => held ? k !== "opening" : k !== "sell").map(k =>
+            <button type="button" key={k} className={kind === k ? "active" : ""} aria-pressed={kind === k}
+              onClick={() => { setKind(k); setError(""); }}>{kinds[k]}</button>)}
+        </div>
+      </>}
       <label>{opening ? "持仓日期" : "成交日期"}<input type="date" required min={balance?.last_day} max={localToday()}
         value={day} onChange={e => setDay(e.target.value)}/></label>
       <div className="entry-fields">
@@ -69,7 +76,7 @@ export function EntryDialog({ book, initial, close, saved }: {
       <div className="ledger-note">当前持有 {decimal(held)}
         {selling && <button type="button" className="text-command" onClick={() => setQuantity(String(held))}>全部卖出</button>}
         {quantity && <> · 记录后 {decimal(remaining)}</>}
-        {quantity && price && <> · {selling ? "净收入" : opening ? "总成本" : "总支出"} {money(amount, symbol)}</>}
+        {quantity && price && <> · {selling ? "净收入" : opening ? "总成本" : "总支出"} {asset.currency === "XXX" ? decimal(amount, 2) : money(amount, asset.currency)}</>}
       </div>
       {error && <div role="alert">{error}</div>}
       <footer><span className="ledger-note">仅本地记账，不会下单</span><button className="primary-button" disabled={busy}>

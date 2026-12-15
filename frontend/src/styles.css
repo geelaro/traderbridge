@@ -1042,10 +1042,10 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .ledger .records :is(td, th) { padding-inline: 6px; }
 }
 @media (max-width: 760px) {
-  .ledger .records tr:has(> td) td:first-child { grid-column: 1; flex-wrap: wrap; }
-  .ledger .records tr:has(> td) td:first-child::before { display: none; }
-  .ledger .records tr:has(> td) td:last-child:nth-child(n) { grid-column: 2; grid-row: 1; justify-self: end; }
-  .ledger .records td:last-child::before { display: none; }
+  .ledger .workspace-section:not(.import-lab) .records tr:has(> td) td:first-child { grid-column: 1; flex-wrap: wrap; }
+  .ledger .workspace-section:not(.import-lab) .records tr:has(> td) td:first-child::before { display: none; }
+  .ledger .workspace-section:not(.import-lab) .records tr:has(> td) td:last-child:nth-child(n) { grid-column: 2; grid-row: 1; justify-self: end; }
+  .ledger .workspace-section:not(.import-lab) .records td:last-child::before { display: none; }
   .ledger .metric-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ledger-editor { padding: 16px; }
   .entry-fields { grid-template-columns: 1fr; }
@@ -1080,3 +1080,14 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .holding-actions { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
 .review-scenario output { font-size:14px; font-weight:600; align-self:center; }
 .review-scenario summary { color:var(--accent); }
+
+.import-lab h3 { margin: 20px 0 6px; font-size: 14px; }
+.import-lab [role="alert"] { color: var(--red); }
+.import-lab summary { cursor: pointer; font-size: 13px; padding-block: 10px; }
+.import-tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 12px 0; }
+.import-tools .ledger-note { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .import-lab .records tr:has(> td) td:is(:first-child, :last-child) {
+    grid-column: auto; display: block;
+  }
+}

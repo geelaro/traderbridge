@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Response
+from fastapi import APIRouter, Body, Depends, Request, Response
 
 from api.dependencies import get_cache, get_config, get_provider
 from api.schemas.holdings import DirectoryItem, Entry, Holdings, Quote, Undo
@@ -16,9 +16,9 @@ def assets(day: date | None = None, config=Depends(get_config)):
 
 
 @router.get("/holdings", response_model=Holdings)
-def portfolio(response: Response, config=Depends(get_config), cache=Depends(get_cache)):
+def portfolio(request: Request, response: Response, config=Depends(get_config), cache=Depends(get_cache)):
     response.headers["Cache-Control"] = "private, no-store"
-    return holdings.overview(config, cache)
+    return {**holdings.overview(config, cache), "sandbox_imports": hasattr(request.app.state, "import_root")}
 
 
 @router.post("/holdings", dependencies=[Depends(local_actions.require_local)])

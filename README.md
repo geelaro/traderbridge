@@ -137,6 +137,8 @@
 | 风控 | [risk/](frontend/src/risk/) | [risk.py](api/routes/risk.py) | [risk.py](api/schemas/risk.py) |
 | 设置 | [settings/](frontend/src/settings/) | [settings.py](api/routes/settings.py) | [settings.py](api/schemas/settings.py) |
 
+本机工作台支持[可选口令和独立演练环境](docs/local_api.md#本机权限与演练环境)。使用合成数据演练时运行 `pipenv run python scripts/sandbox_api.py`。
+
 根目录的 `watchlist.toml` 和 `.env` 是运行配置。`trading_data.db` 与同名 WAL/SHM 文件是本机数据库，不属于构建产物。
 `frontend/dist/`、`charts/`、`reports/`、`logs/` 分别存放前端构建、图表、报告和日志。
 

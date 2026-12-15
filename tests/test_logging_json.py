@@ -59,3 +59,29 @@ class TestJsonFormatter:
         data = json.loads(output)
         assert "symbol" not in data
         assert "detail" not in data
+
+
+def test_credentials_scrubbed_from_console_json_and_exception(monkeypatch):
+    monkeypatch.setenv("TRADERBRIDGE_OWNER_PASSWORD", "private-raw-secret")
+    from utils.logging import ConsoleFormatter
+    try:
+        raise ValueError("https://example.org/bot/v2/hook/private-id?token=private-token")
+    except ValueError:
+        import sys
+        record = logging.LogRecord("test", logging.ERROR, "path", 1,
+                                   "private-raw-secret Authorization: Basic private-key account_id=%s", ("private-number",),
+                                   sys.exc_info())
+    record.detail = {"account_id": 123456, "nested": [{"app_secret": "private-token"}]}
+    for formatter in (ConsoleFormatter(), JsonFormatter()):
+        output = formatter.format(record)
+        assert "private-" not in output and "123456" not in output
+        assert "[redacted]" in output
+
+
+def test_query_not_logged():
+    from utils.logging import AccessLogFilter
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "path", 1, "%s %s %s %s %d",
+                               ("localhost", "GET", "/api/v1/config?unrelated=private-id", "1.1", 200), None)
+    assert AccessLogFilter().filter(record)
+    assert "private-id" not in record.getMessage()
+    assert "/api/v1/config" in record.getMessage()

@@ -7,6 +7,7 @@ import { ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../component
 import { percent, positionActionText, signedTone } from "../format";
 import type { PositionItem, PositionsResponse } from "../types";
 import { decimal, kinds, type Balance, type Book, type Entry } from "./book";
+import { ImportLab } from "./ImportLab";
 import { EntryDialog } from "./EntryDialog";
 
 type Quotes = Record<string, { day: string; close: number }>;
@@ -23,7 +24,7 @@ function reference(item?: PositionItem) {
 }
 
 function money(value: number | null, currency: string) {
-  if (value == null) return "—";
+  if (value == null || currency === "XXX") return "—";
   return value.toLocaleString("en-US", { style: "currency", currency, currencyDisplay: "narrowSymbol" });
 }
 
@@ -48,7 +49,7 @@ function CurrencyGroup({ balances, signals, loading, quotes, pricing, edit }: {
   const missing = positions.filter(p => p.value == null).length;
   const total = missing ? null : positions.reduce((n, p) => n + (p.value ?? 0), 0);
   return <section className="workspace-section">
-    <SectionHeader title={currency === "CNY" ? "人民币 · CNY" : "美元 · USD"} subtitle={positions.length + " 项持仓"} />
+    <SectionHeader title={currency === "CNY" ? "人民币 · CNY" : currency === "USD" ? "美元 · USD" : "币种待核对"} subtitle={positions.length + " 项持仓"} />
     <Metrics items={{
       持仓市值: money(total, currency), 持仓成本: money(basis, currency),
       浮动盈亏: gain(total == null ? null : total - basis, currency), 累计已实现盈亏: gain(realized, currency),
@@ -95,8 +96,14 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
   }
   const choices = book?.choices ?? [];
   const available = new Set(choices.map(a => a.symbol));
+  const balancesBySymbol = new Map(book?.balances.map(p => [p.symbol, p]));
+  const selectedBalance = balancesBySymbol.get(selected);
+  const sellOnly = selectedBalance?.listed && !selectedBalance.eligible && selectedBalance.quantity > 0;
   const held = book?.balances.some(p => p.quantity > 0);
   function edit(symbol: string) {
+    if (!available.has(symbol) && balancesBySymbol.get(symbol)?.listed) {
+      return <button className="text-command" onClick={() => setSelected(symbol)}>记卖出</button>;
+    }
     return available.has(symbol) ? <button className="text-command" onClick={() => setSelected(symbol)}>
       {held ? "记交易" : "录入"}</button> : <a href="/settings">重新添加</a>;
   }
@@ -108,9 +115,10 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
     </div>
     <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
     {ledger.loading ? <LoadingBlock/> : !book ? <ErrorBlock message={ledger.error ?? "无法读取持仓"} onRetry={onRetry}/> : <>
+      {book.sandbox_imports && <ImportLab/>}
       {quotes.error && <ErrorBlock message={"行情暂不可用 · " + quotes.error} onRetry={onRetry}/>}
       {strategy.error && <ErrorBlock message={"策略暂不可用 · " + strategy.error} onRetry={onRetry}/>}
-      {["USD", "CNY"].map(currency => {
+      {["USD", "CNY", "XXX"].map(currency => {
         const balances = book.balances.filter(p => p.currency === currency);
         return balances.length ? <CurrencyGroup key={currency} balances={balances} signals={signals}
           quotes={quotes.data} pricing={quotes.loading} loading={strategy.loading} edit={edit}/> : null;
@@ -119,7 +127,7 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
         <SectionHeader title="从观察列表录入" subtitle="当前没有未平仓记录">
           <a href="/settings">管理观察列表</a>
         </SectionHeader>
-        <Records headers={["标的", "名称", "币种", "策略持仓", "操作"]} empty="请先在设置中添加观察标的"
+        <Records headers={["标的", "名称", "币种", "策略持仓", "操作"]} empty="暂无可录入的标的，请核对观察列表和资产资格"
           rows={choices.map(a => [a.symbol, a.name, a.currency, strategy.loading ? "计算中…" : reference(signals.get(a.symbol)), edit(a.symbol)])}/>
       </section>}
       {!!book.history.length && <section className="workspace-section">
@@ -127,15 +135,15 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
         {error && <ErrorBlock message={error} onRetry={onRetry}/>}
         <Records headers={["标的", "日期", "类型", "数量", "单价", "费用", "已实现盈亏", "状态"]}
           rows={book.history.map(row => {
-            const balance = book.balances.find(p => p.symbol === row.symbol);
+            const balance = balancesBySymbol.get(row.symbol);
             return [<>{row.symbol}<small>{balance?.currency ?? choices.find(a => a.symbol === row.symbol)?.currency}</small></>,
               row.day, kinds[row.kind], decimal(row.quantity), decimal(row.price, 2),
               row.kind === "opening" ? "已含" : decimal(row.fee, 2), row.realized == null || !balance ? "—" : gain(row.realized, balance.currency),
-              row.cancelled ? "已撤销" : balance?.last_id === row.id && available.has(row.symbol)
+              row.cancelled ? "已撤销" : balance?.last_id === row.id && balance.listed
                 ? <button className="text-command" disabled={busy} onClick={() => undo(row, book.revision)}>撤销</button> : "已记录"];
           })}/>
       </section>}
-      {available.has(selected) && <EntryDialog book={book} initial={selected} close={() => setSelected("")} saved={saved}/>}
+      {(available.has(selected) || sellOnly) && <EntryDialog key={selected} book={book} initial={selected} close={() => setSelected("")} saved={saved}/>}
     </>}
   </main>;
 }

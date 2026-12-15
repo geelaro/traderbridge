@@ -40,29 +40,34 @@ def balances(rows):
     for row in rows:
         if row["cancelled"]:
             continue
-        position = positions.setdefault(row["symbol"], {
-            "quantity": Decimal(0), "basis": Decimal(0), "realized": Decimal(0),
-            "last_day": "", "last_id": 0, "first_entry": row["id"],
-        })
-        qty, price, fee = (Decimal(row[k]) for k in ("quantity", "price", "fee"))
-        held = position["quantity"]
-        if row["day"] < position["last_day"]:
-            raise LedgerConflict("请按该标的的成交日期顺序录入")
-        if row["kind"] == "sell":
-            if qty > held:
-                raise LedgerConflict("卖出数量不能超过当前持仓")
-            removed = position["basis"] if qty == held else position["basis"] * qty / held
-            position["quantity"] -= qty
-            position["basis"] -= removed
-            row["realized"] = qty * price - fee - removed
-            position["realized"] += row["realized"]
-        else:
-            if held and row["kind"] == "opening":
-                raise LedgerConflict("该标的已有持仓，请使用买入记录加仓")
-            position["quantity"] += qty
-            position["basis"] += qty * price + fee
-        position.update(last_day=row["day"], last_id=row["id"])
+        apply_entry(positions, row)
     return positions
+
+
+def apply_entry(positions, row):
+    """Apply one active entry using the same rules for replay and CSV preview."""
+    position = positions.setdefault(row["symbol"], {
+        "quantity": Decimal(0), "basis": Decimal(0), "realized": Decimal(0),
+        "last_day": "", "last_id": 0, "first_entry": row["id"],
+    })
+    qty, price, fee = (Decimal(row[k]) for k in ("quantity", "price", "fee"))
+    held = position["quantity"]
+    if row["day"] < position["last_day"]:
+        raise LedgerConflict("请按该标的的成交日期顺序录入")
+    if row["kind"] == "sell":
+        if qty > held:
+            raise LedgerConflict("卖出数量不能超过当前持仓")
+        removed = position["basis"] if qty == held else position["basis"] * qty / held
+        position["quantity"] -= qty
+        position["basis"] -= removed
+        row["realized"] = qty * price - fee - removed
+        position["realized"] += row["realized"]
+    else:
+        if held and row["kind"] == "opening":
+            raise LedgerConflict("该标的已有持仓，请使用买入记录加仓")
+        position["quantity"] += qty
+        position["basis"] += qty * price + fee
+    position.update(last_day=row["day"], last_id=row["id"])
 
 
 def revision(rows):
@@ -77,6 +82,9 @@ def record(db, change):
         pos = balances(rows).get(change.symbol)
         if not pos or pos["last_id"] != change.entry_id:
             raise LedgerConflict("仅可撤销该标的最后一笔有效记录")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_imports'").fetchone():
+            if db.execute("SELECT 1 FROM manual_imports WHERE id=?", (change.entry_id,)).fetchone():
+                raise LedgerConflict("批量导入的记录需整批撤销")
         db.execute("UPDATE manual_entries SET cancelled=1 WHERE id=?", (change.entry_id,))
     else:
         db.execute("""INSERT INTO manual_entries(symbol,day,kind,quantity,price,fee)

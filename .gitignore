@@ -27,6 +27,7 @@ output/
 *.db
 *.db-shm
 *.db-wal
+*.tbvault
 
 # IDE
 .idea/
