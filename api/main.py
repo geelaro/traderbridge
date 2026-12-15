@@ -22,20 +22,13 @@ from api.archive_scheduler import lifespan
 from api.dependencies import get_cache, get_config, get_provider
 from api.routes import holdings, performance, research, risk, settings, today
 
-__all__ = ["app", "get_cache", "get_config", "get_provider", "mount_dashboard"]
+__all__ = ["app", "create_app", "get_cache", "get_config", "get_provider", "mount_dashboard"]
 
-app = FastAPI(title="TraderBridge Local API", version="1.0.0", lifespan=lifespan)
-app.add_middleware(DashboardAccess)
 logging.getLogger("uvicorn.access").addFilter(AccessLogFilter())
 
 
-@app.get("/api/v1/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
-
-
-for section in (today, holdings, research, performance, risk, settings):
-    app.include_router(section.router, prefix="/api/v1")
 
 
 def mount_dashboard(application: FastAPI, dist: Path) -> None:
@@ -53,4 +46,15 @@ def mount_dashboard(application: FastAPI, dist: Path) -> None:
         application.add_api_route(route, frontend, methods=["GET"], include_in_schema=False)
 
 
-mount_dashboard(app, Path(__file__).resolve().parents[1] / "frontend" / "dist")
+def create_app() -> FastAPI:
+    """Keep middleware and dependency overrides local to each application."""
+    application = FastAPI(title="TraderBridge Local API", version="1.0.0", lifespan=lifespan)
+    application.add_middleware(DashboardAccess)
+    application.add_api_route("/api/v1/health", health, methods=["GET"])
+    for section in (today, holdings, research, performance, risk, settings):
+        application.include_router(section.router, prefix="/api/v1")
+    mount_dashboard(application, Path(__file__).resolve().parents[1] / "frontend" / "dist")
+    return application
+
+
+app = create_app()

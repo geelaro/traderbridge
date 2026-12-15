@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.access import DashboardAccess
-from api.main import app
+from api.main import create_app
 
 OWNER = ("owner", "sample-owner-credential")
 READER = ("reader", "sample-reader-credential")
@@ -13,8 +13,7 @@ READER = ("reader", "sample-reader-credential")
 def secured(monkeypatch):
     monkeypatch.setenv("TRADERBRIDGE_OWNER_PASSWORD", OWNER[1])
     monkeypatch.setenv("TRADERBRIDGE_READER_PASSWORD", READER[1])
-    protected = DashboardAccess(app)
-    with TestClient(protected, base_url="http://127.0.0.1:8000") as client:
+    with TestClient(create_app(), base_url="http://127.0.0.1:8000") as client:
         yield client
 
 
@@ -49,4 +48,13 @@ def test_reader_only_and_invalid_config(monkeypatch):
     for invalid in ("", "short", READER[1]):
         monkeypatch.setenv("TRADERBRIDGE_OWNER_PASSWORD", invalid)
         with pytest.raises(RuntimeError):
-            DashboardAccess(app)
+            DashboardAccess(FastAPI())
+
+
+def test_credentials_do_not_leak_between_apps(monkeypatch):
+    with monkeypatch.context() as env:
+        env.setenv("TRADERBRIDGE_READER_PASSWORD", READER[1])
+        with TestClient(create_app()) as protected:
+            assert protected.get("/openapi.json").status_code == 401
+    with TestClient(create_app()) as local:
+        assert local.get("/openapi.json").status_code == 200

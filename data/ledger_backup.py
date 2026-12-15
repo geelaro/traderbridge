@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+import subprocess
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,12 +36,34 @@ def _snapshot(db):
     return result
 
 
+def _private_folder(folder):
+    """Protect new files, including SQLite journals, before writing any data."""
+    if os.name != "nt":
+        return  # TemporaryDirectory is already private on POSIX.
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    # Windows chmod does not set access rights. Only change the fresh temp directory.
+    try:
+        user = subprocess.check_output([system / "whoami.exe", "/user", "/fo", "csv", "/nh"])
+        sid = user.strip().rsplit(b",", 1)[-1].strip(b'"').decode("ascii")
+        if not sid.startswith("S-1-"):
+            raise OSError("无法确定本机用户标识")
+        subprocess.run([system / "icacls.exe", folder, "/inheritance:r",
+                        "/grant:r", f"*{sid}:(OI)(CI)F"], check=True, capture_output=True)
+    except subprocess.CalledProcessError as exc:
+        raise OSError("无法限制临时账本目录的访问权限") from exc
+
+
 def _publish(tmp, target):
-    # A hard link publishes the complete file atomically and refuses existing names.
-    tmp.chmod(0o600)
-    with tmp.open("rb") as f:
+    if os.name != "nt":
+        tmp.chmod(0o600)
+    # Windows requires a writable handle for fsync. Do not truncate the snapshot.
+    with tmp.open("r+b") as f:
         os.fsync(f.fileno())
-    os.link(tmp, target)
+    # Both publish atomically without replacing an existing destination.
+    if os.name == "nt":
+        os.rename(tmp, target)
+    else:
+        os.link(tmp, target)
 
 
 def backup(source: Path, target: Path, password: str):
@@ -52,6 +75,7 @@ def backup(source: Path, target: Path, password: str):
     salt, nonce = os.urandom(16), os.urandom(12)
     ciphertext, tag = _cipher(password, salt, nonce).encrypt_and_digest(payload)
     with TemporaryDirectory(dir=target.parent) as folder:
+        _private_folder(folder)
         tmp = Path(folder) / "encrypted"
         tmp.write_bytes(MAGIC + salt + nonce + tag + ciphertext)
         _publish(tmp, target)
@@ -67,6 +91,7 @@ def restore(source: Path, target: Path, password: str):
     if any(Path(str(target) + suffix).exists() for suffix in ("", "-wal", "-shm", "-journal")):
         raise FileExistsError("恢复目标或关联文件已存在")
     with TemporaryDirectory(dir=target.parent) as folder:
+        _private_folder(folder)
         tmp = Path(folder) / "restored.db"
         with holdings.ledger(tmp, writing=True) as db:
             tables = TABLES

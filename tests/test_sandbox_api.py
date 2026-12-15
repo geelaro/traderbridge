@@ -12,7 +12,8 @@ def test_sandbox_overrides_inherited_paths_and_confines_writes(tmp_path):
     original.write_bytes(b"never open this database")
     config = tmp_path / "watchlist.toml"
     config.write_bytes(b"# unchanged")
-    env = dict(os.environ, TRADERBRIDGE_DB=str(original), MYTRADER_DB=str(original),
+    env = dict(os.environ, PYTHONIOENCODING="utf-8",
+               TRADERBRIDGE_DB=str(original), MYTRADER_DB=str(original),
                TRADERBRIDGE_DAILY_ARCHIVE="1", TRADERBRIDGE_OWNER_PASSWORD="example-owner-secret",
                TRADERBRIDGE_READER_PASSWORD="example-reader-secret", FEISHU_WEBHOOK="private-webhook")
     check = """
@@ -52,8 +53,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 assert not sandbox.exists()
 """
     result = subprocess.run([sys.executable, "-c", check, str(script)], env=env, cwd=tmp_path,
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, encoding="utf-8", timeout=60)
     assert result.returncode == 0, result.stderr
+    assert "本机演练环境" in result.stdout
     assert "example-owner-secret" not in result.stdout + result.stderr
     assert not (tmp_path / "logs").exists()
     assert original.read_bytes() == b"never open this database"

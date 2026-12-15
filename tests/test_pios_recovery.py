@@ -1,6 +1,8 @@
 """R01B rehearsal using only disposable SQLite files and synthetic manual entries."""
 
+import os
 import sqlite3
+import subprocess
 from contextlib import closing
 from decimal import Decimal
 
@@ -75,7 +77,19 @@ def test_authenticated_ledger_backup(tmp_path):
     backup(original, vault, password)
     blob = vault.read_bytes()
     assert b"GOOGL" not in blob and b"private note" not in blob
-    assert vault.stat().st_mode & 0o077 == 0
+    if os.name == "nt":
+        # Windows exposes permissions through ACLs, not POSIX mode bits.
+        check = """
+        $ErrorActionPreference = 'Stop'
+        $rules = [System.IO.File]::GetAccessControl($env:TEST_VAULT).GetAccessRules(
+            $true, $true, [System.Security.Principal.SecurityIdentifier])
+        $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        if ($rules.Count -ne 1 -or $rules[0].IdentityReference -ne $user) { exit 1 }
+        """
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", check],
+                       env=dict(os.environ, TEST_VAULT=str(vault)), check=True)
+    else:
+        assert vault.stat().st_mode & 0o077 == 0
     with pytest.raises(FileExistsError):
         backup(original, vault, password)
     with pytest.raises(ValueError):
