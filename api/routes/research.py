@@ -4,7 +4,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import Response, APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from api.dependencies import get_cache, get_config, get_provider
@@ -21,7 +21,8 @@ from api.schemas.research import (
     CardValuationsResponse,
     StrategyComparisonResponse,
 )
-from api.services.card_valuations import SNAPSHOT, card_valuations
+from api.services import reviews, local_actions
+from api.schemas.holdings import Review, ReviewBook
 from api.services.audit import build_signal_history
 from api.services.research import (
     BacktestUnavailable,
@@ -223,7 +224,7 @@ def signal_history(
                                 strategy, action, only_active, limit)
 
 
-@router.get("/decision-cards", response_model=DecisionCardsResponse)
+@router.get("/examples/decision-cards", response_model=DecisionCardsResponse)
 def decision_cards() -> dict:
     files = []
     for suffix in _CARD_MIME:
@@ -232,29 +233,32 @@ def decision_cards() -> dict:
         files.append({
             "format": suffix, "name": path.name, "available": available,
             "size_bytes": path.stat().st_size if available else None,
-            "url": f"/api/v1/decision-cards/{suffix}" if available else None,
+            "url": f"/api/v1/examples/decision-cards/{suffix}" if available else None,
         })
     return {"files": files}
 
 
-def _today() -> date:
-    return date.today()
+@router.get("/decision-cards", response_model=ReviewBook)
+def review_cards(response: Response, target_date: date | None = Query(default=None, alias="date"),
+                 config=Depends(get_config), cache=Depends(get_cache)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return reviews.book(config, cache, target_date or date.today())
+
+
+@router.post("/decision-cards", dependencies=[Depends(local_actions.require_local)])
+def save_review(change: Review, cache=Depends(get_cache)):
+    reviews.save(cache, change)
+    return {"message": "已保存复盘"}
 
 
 @router.get("/decision-cards/valuations", response_model=CardValuationsResponse)
-def valuations(
-    target_date: date | None = Query(default=None, alias="date"),
-    provider: DataProvider = Depends(get_provider),
-) -> dict:
-    day = target_date or _today()
-    if day < SNAPSHOT:
-        raise HTTPException(422, f"所选日期早于行情快照日，请选择 {SNAPSHOT} 或之后的日期")
-    if day > _today():
-        raise HTTPException(422, "请选择今天或之前的日期")
-    return card_valuations(day, provider)
+def valuations(response: Response, target_date: date | None = Query(default=None, alias="date"),
+               provider: DataProvider = Depends(get_provider), cache=Depends(get_cache)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return reviews.valuations(cache, target_date or date.today(), provider)
 
 
-@router.get("/decision-cards/{format}")
+@router.get("/examples/decision-cards/{format}")
 def decision_card_file(format: Literal["html", "pdf", "zip"]) -> FileResponse:
     path = _CARD_DIR / f"{_CARD_STEM}.{format}"
     if not path.is_file():

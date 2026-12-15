@@ -33,7 +33,7 @@ function Results({data:d}:{data:BrinsonData}) {
 
 export default function Brinson(props:ViewProps) {
   return <AnalysisView<BrinsonData> {...props} endpoint="research/brinson" initial={{source:"hypothetical",period:"180d"}} render={data=><Results data={data}/>}>
-    <label>组合来源<select name="source"><option value="hypothetical">假设多头</option><option value="watchlist">观察列表</option></select></label>
+    <label>组合来源<select name="source"><option value="hypothetical">策略持仓（多头）</option><option value="watchlist">观察列表</option></select></label>
     <label>归因区间<select name="period" defaultValue="180d">
       {Object.entries({"30d":"近 30 天","90d":"近 90 天","180d":"近 180 天","1y":"近一年",ytd:"今年以来"}).map(([k,v])=>
         <option key={k} value={k}>{v}</option>)}

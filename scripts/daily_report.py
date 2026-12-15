@@ -13,7 +13,6 @@ setup_runtime()
 
 import exchange_calendars as xcals
 
-from api.services.card_valuations import SNAPSHOT, card_valuations
 from api.services.decision_summary import summarize_scan
 from api.services.today import build_market_state, build_positions, build_signals
 from data import DataProvider
@@ -81,13 +80,8 @@ def build_brief(config, day, provider, cache):
         ("市场概览", "\n".join(market_lines)),
         ("今日判断", verdict + "\n" + risk),
         ("策略动作", "\n".join(actions) or ("未检测到动作" if scan["scan_count"] else "无扫描数据")),
-        ("模拟持仓 · 非实盘", "\n".join(holdings) or ("数据不足" if positions["errors"] else "无持仓")),
+        ("策略持仓 · 非实盘", "\n".join(holdings) or ("数据不足" if positions["errors"] else "无策略持仓")),
     ]
-    if day >= SNAPSHOT:
-        rows = card_valuations(day, provider)["items"]
-        sections.append(("决策卡 · 隐含利润年增速（2026 Q3 财务数据、5 年、年回报 10%、期末 25 倍）",
-                         "\n".join(f"{r['symbol']} {fmt(r['implied_growth_pct'], '%')} "
-                                   f"（{r['price_date'] or '缺行情'}）" for r in rows)))
     sections.append(("下一交易日关注", "\n".join(focus[:8]) or "暂无额外提示"))
     if errors:
         sections.append(("数据提示", "\n".join(dict.fromkeys(errors))))

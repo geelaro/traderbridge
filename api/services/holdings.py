@@ -21,14 +21,18 @@ def instruments(config):
     return result
 
 
+def asset_for(choices, symbol):
+    return choices.get(symbol) or dict(symbol=symbol, name="已移出观察列表",
+                                       currency="CNY" if classify_symbol(symbol) == "cn" else "USD")
+
+
 def overview(config, cache):
     choices = instruments(config)
     with holdings.ledger(cache.db_path) as db:
         rows = holdings.entries(db)
     balances = []
     for symbol, pos in holdings.balances(rows).items():
-        asset = choices.get(symbol) or dict(symbol=symbol, name="已移出观察列表",
-                                             currency="CNY" if classify_symbol(symbol) == "cn" else "USD")
+        asset = asset_for(choices, symbol)
         balances.append({**asset, **pos})
     return dict(choices=list(choices.values()), balances=balances, history=rows[::-1],
                 revision=holdings.revision(rows))

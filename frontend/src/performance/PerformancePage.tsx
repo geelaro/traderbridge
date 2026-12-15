@@ -52,7 +52,7 @@ function Results({ data }: { data: Pnl }) {
       <Trades trades={r.trades} />
     </> : <div className="signal-empty"><div className="empty-state">该区间暂无平仓成交</div></div>}
     <section className="workspace-section">
-      <SectionHeader title="假设持仓" subtitle={u.n_positions + " 个标的 · 各按 1 股估算，非账户持仓"} />
+      <SectionHeader title="策略持仓" subtitle={u.n_positions + " 个标的 · 各按 1 股估算，非账户持仓"} />
       <Records headers={["标的","方向","入场日期","入场价","现价","每股浮盈亏","收益率","策略"]}
         rows={u.by_symbol.map(p => [p.symbol, p.direction === "SHORT" ? "做空" : "做多", shortDate(p.entry_date),
           money(p.entry_price,p.symbol), money(p.current_price,p.symbol), gain(p.pnl,p.symbol), percent(p.pnl_pct,2,true), p.strategy])} />

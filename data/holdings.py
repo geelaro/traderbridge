@@ -21,6 +21,12 @@ def ledger(path, *, writing=False):
             day TEXT NOT NULL, kind TEXT NOT NULL, quantity TEXT NOT NULL,
             price TEXT NOT NULL, fee TEXT NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS manual_reviews (
+            id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, day TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, fields TEXT NOT NULL,
+            quantity TEXT NOT NULL, basis TEXT NOT NULL, realized TEXT NOT NULL,
+            first_entry INTEGER NOT NULL REFERENCES manual_entries(id)
+        )""")
         yield db
 
 
@@ -36,7 +42,7 @@ def balances(rows):
             continue
         position = positions.setdefault(row["symbol"], {
             "quantity": Decimal(0), "basis": Decimal(0), "realized": Decimal(0),
-            "last_day": "", "last_id": 0,
+            "last_day": "", "last_id": 0, "first_entry": row["id"],
         })
         qty, price, fee = (Decimal(row[k]) for k in ("quantity", "price", "fee"))
         held = position["quantity"]
@@ -78,3 +84,17 @@ def record(db, change):
                    (change.symbol, change.day.isoformat(), change.kind,
                     str(change.quantity), str(change.price), str(change.fee)))
         balances(entries(db))  # Any invalid trade rolls back the transaction.
+
+
+def review_history(db, day):
+    return [dict(row) for row in db.execute(
+        "SELECT * FROM manual_reviews WHERE day <= ? ORDER BY day DESC, id DESC", (day,))]
+
+
+def append_review(db, change, position):
+    db.execute("""INSERT INTO manual_reviews
+        (symbol, day, fields, quantity, basis, realized, first_entry)
+        VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (change.symbol, change.day.isoformat(), change.fields.model_dump_json(),
+         str(position["quantity"]), str(position["basis"]), str(position["realized"]),
+         position["first_entry"]))

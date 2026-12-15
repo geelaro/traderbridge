@@ -31,11 +31,11 @@
 
 | 系统 | 已有且可复用 | 尚缺的关键能力 | 对应迭代 |
 | --- | --- | --- | --- |
-| 01 财富战略 | [风险分析 API](../../api/services/risk_analytics.py)、[压力测试](../../analysis/stress.py)、[仓位调整比较](../../analysis/what_if.py) | API 当前按假设持仓或观察列表等权分析。需补账户、负债、现金流、汇率、实际权重、目标和 ETF 穿透 | R02–R03、R09 |
+| 01 财富战略 | [风险分析 API](../../api/services/risk_analytics.py)、[压力测试](../../analysis/stress.py)、[仓位调整比较](../../analysis/what_if.py) | API 当前按策略持仓或观察列表等权分析。需补账户、负债、现金流、汇率、实际权重、目标和 ETF 穿透 | R02–R03、R09 |
 | 02 投资研究 | [行情与缓存](../../data/provider.py)、[历史研究](../../api/services/research_views.py)、[宏观事件标记](../../analysis/macro_calendar.py) | 日历目前有启发式推断。需补可核实发布日期、共识快照、基本面、产业变化与反方证据 | R04–R05、R10 |
-| 03 投资决策 | [模拟持仓静态决策卡](../decision-cards/README.md)、[信号门控](../../utils/signal_gate.py) | 卡片是 2026-12-11 模拟快照。需补有版本的研究、六关、优先级和人工批准 | R06、R11 |
+| 03 投资决策 | [策略持仓历史示例](../decision-cards/README.md)、[信号门控](../../utils/signal_gate.py) | 旧卡片为 2026-12-11 策略快照，已归档。[真实持仓复盘卡](../local_api.md#真实持仓复盘卡)按手工流水独立保存判断。需补有版本的研究、六关、优先级和人工批准 | R06、R11 |
 | 04 交易执行 | [仓位计算](../../utils/sizing.py)、[运行及告警记录](../../api/services/audit.py) | 独立的手工计划、成交核对、预算占用与失效管理。旧交易进程隔离 | R07、R11 |
-| 05 认知复盘 | [盈亏分析](../../api/services/performance.py)、[决策归因](../../analysis/decision_attribution.py)、[行业归因](../../analysis/brinson.py) | 未实现部分按假设持仓每股计算，历史归因可按代码匹配。需补真实现金流收益、精确关联与知识版本 | R08、R12 |
+| 05 认知复盘 | [盈亏分析](../../api/services/performance.py)、[决策归因](../../analysis/decision_attribution.py)、[行业归因](../../analysis/brinson.py) | 未实现部分按策略持仓每股计算，历史归因可按代码匹配。需补真实现金流收益、精确关联与知识版本 | R08、R12 |
 
 公共权限和版本由 R01 建立，R13–R14 验证自动化与发布边界。此前选跑的 129 项测试只说明当时部分已有能力通过回归，不能计入 PIOS 验收。本次修订未运行测试。
 

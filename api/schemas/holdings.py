@@ -60,3 +60,43 @@ class Holdings(BaseModel):
 class Quote(BaseModel):
     day: date
     close: float = Field(gt=0)
+
+
+class ReviewFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, str_max_length=3000)
+    thesis: str = ""
+    growth: str = ""
+    advantage: str = ""
+    valuation: str = ""
+    indicators: str = ""
+    invalidation: str = ""
+    sizing: str = ""
+    reason: str = Field(min_length=1)
+    outcome: str = ""
+
+
+class Review(Change):
+    day: date
+    previous_id: int = Field(ge=0)
+    fields: ReviewFields
+
+
+class SavedReview(BaseModel):
+    id: int
+    day: date
+    created_at: str
+    fields: ReviewFields
+    quantity: float
+    basis: float
+    realized: float
+
+
+class ReviewCard(Balance):
+    reviews: list[SavedReview]
+
+
+class ReviewBook(BaseModel):
+    revision: int
+    target_date: date
+    items: list[ReviewCard]
+    history: list[History]

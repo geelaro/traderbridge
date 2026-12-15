@@ -12,7 +12,7 @@ type Alert = {ts:string; alert_type:string; payload:unknown};
 type History = {total:number; by_type:Record<string,number>; by_day:Record<string,number>; items:Alert[]};
 type Status = {active:boolean; reason:string; triggered_at:string; history:Alert[]};
 const labels:Record<string,string> = {
-  risk_light:"风险灯变化", vix_spike:"VIX 异动", position_stop:"持仓止损预警",
+  risk_light:"风险灯变化", vix_spike:"VIX 异动", position_stop:"策略持仓止损预警",
   kill_switch:"紧急停止", kill_switch_reset:"紧急停止重置"
 };
 

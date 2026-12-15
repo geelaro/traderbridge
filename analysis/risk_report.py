@@ -468,7 +468,7 @@ class RiskReport:
         rl = summ["realized"]
         un = summ["unrealized"]
         return Section(
-            title="💰 盈亏分析 (Realized 30 日 + Unrealized 当前)",
+            title="💰 盈亏分析 (30 日已实现 + 策略持仓浮盈亏)",
             summary=(f"30 日 Realized **${rl['total']:+,.0f}**"
                      f" | Unrealized **${un['total']:+,.0f}**"
                      f" | 合计 **${summ['total']:+,.0f}**"),
@@ -477,9 +477,9 @@ class RiskReport:
                 "Realized 胜率": f"{rl['win_rate_pct']:.1f}%",
                 "Realized 均盈": f"${rl['avg_win']:+,.0f}",
                 "Realized 均亏": f"${rl['avg_loss']:+,.0f}",
-                "当前持仓": un["n_positions"],
-                "浮盈持仓": un["n_winning"],
-                "浮亏持仓": un["n_losing"],
+                "策略持仓": un["n_positions"],
+                "策略浮盈持仓": un["n_winning"],
+                "策略浮亏持仓": un["n_losing"],
                 "Unrealized 合计": f"${un['total']:+,.0f}",
             },
         )

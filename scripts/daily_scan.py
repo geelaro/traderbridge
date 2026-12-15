@@ -147,7 +147,7 @@ def print_summary(results: list[dict]):
 
     if any("action" in r for r in results):
         active_actions = [r for r in results if has_action(r)]
-        print("\n  策略动作（收盘价假设持仓，非交易指令）")
+        print("\n  策略动作（按收盘价回放策略持仓，非交易指令）")
         for r in active_actions:
             print(f"  {r['symbol']:<10} {r['strategy']:<24} "
                   f"{action_label(r):<8} {r['price']:.2f}")

@@ -148,7 +148,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/signals","历史信号",SignalHistory],
     ["/research/forward","信号有效性",ForwardReturns],
     ["/research/analog","历史相似行情",Analog],
-    ["/research/cards","持仓决策卡",DecisionCards],
+    ["/research/cards","真实持仓复盘卡",DecisionCards],
     ["/research/brinson","Brinson 归因",Brinson],
     ["/research/factors","因子归因",Factors],
     ["/research/monte-carlo","蒙特卡洛",MonteCarlo],

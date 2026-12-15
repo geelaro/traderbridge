@@ -49,9 +49,9 @@ def test_config_cards_and_strategy_comparison_are_bounded(monkeypatch):
     })
     with _client(provider) as client:
         config = client.get("/api/v1/config")
-        cards = client.get("/api/v1/decision-cards")
-        html = client.get("/api/v1/decision-cards/html")
-        invalid_file = client.get("/api/v1/decision-cards/../../watchlist.toml")
+        cards = client.get("/api/v1/examples/decision-cards")
+        html = client.get("/api/v1/examples/decision-cards/html")
+        invalid_file = client.get("/api/v1/examples/decision-cards/../../watchlist.toml")
         comparison = client.get(
             "/api/v1/research/strategy-comparison?symbol=AAPL&years=2"
             "&strategy=turtle_trading&strategy=weekly_macd_kdj&date=2024-02-23"

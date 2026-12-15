@@ -55,14 +55,17 @@ function CurrencyGroup({ balances, signals, loading, quotes, pricing, edit }: {
     }}/>
     {!!missing && <p className="ledger-note">{pricing ? "正在获取收盘价…" :
       missing + " 项缺少最近一笔记录当日或之后的收盘价，暂不汇总市值和浮动盈亏。"}</p>}
-    {!!positions.length && <Records headers={["标的", "数量 / 均价", "收盘价", "市值 / 币种内占比", "浮动盈亏", "策略参考", "操作"]}
+    {!!positions.length && <Records headers={["标的", "数量 / 均价", "收盘价", "市值 / 币种内占比", "浮动盈亏", "策略持仓", "操作"]}
       rows={positions.map(p => [
         <>{p.symbol}<small>{p.name}</small></>,
         <>{decimal(p.quantity)}<small>{decimal(p.basis / p.quantity, 2)}</small></>,
         <>{p.price == null ? "—" : decimal(p.price, 2)}<small>{p.quote?.day}</small></>,
         <>{money(p.value, currency)}<small>{total && p.value != null ? percent(p.value / total * 100) : "—"}</small></>,
         <>{gain(p.pnl, currency)}<small>{p.pnl == null ? "—" : percent(p.pnl / p.basis * 100, 2, true)}</small></>,
-        loading ? "计算中…" : reference(p.signal), edit(p.symbol),
+        loading ? "计算中…" : reference(p.signal),
+        <div className="holding-actions">{edit(p.symbol)}
+          <a href={"/research/cards?symbol="+encodeURIComponent(p.symbol)} aria-label={"复盘 "+p.symbol}>复盘</a>
+        </div>,
       ])}/>}
   </section>;
 }
@@ -103,7 +106,7 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
       <button className="primary-button" disabled={!choices.length} onClick={() => setSelected(choices[0].symbol)}>
         <Plus size={16}/>录入持仓</button>
     </div>
-    <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看今日策略回放</a></p>
+    <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
     {ledger.loading ? <LoadingBlock/> : !book ? <ErrorBlock message={ledger.error ?? "无法读取持仓"} onRetry={onRetry}/> : <>
       {quotes.error && <ErrorBlock message={"行情暂不可用 · " + quotes.error} onRetry={onRetry}/>}
       {strategy.error && <ErrorBlock message={"策略暂不可用 · " + strategy.error} onRetry={onRetry}/>}
@@ -116,7 +119,7 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
         <SectionHeader title="从观察列表录入" subtitle="当前没有未平仓记录">
           <a href="/settings">管理观察列表</a>
         </SectionHeader>
-        <Records headers={["标的", "名称", "币种", "策略参考", "操作"]} empty="请先在设置中添加观察标的"
+        <Records headers={["标的", "名称", "币种", "策略持仓", "操作"]} empty="请先在设置中添加观察标的"
           rows={choices.map(a => [a.symbol, a.name, a.currency, strategy.loading ? "计算中…" : reference(signals.get(a.symbol)), edit(a.symbol)])}/>
       </section>}
       {!!book.history.length && <section className="workspace-section">

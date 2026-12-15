@@ -328,7 +328,7 @@ def build_positions(config: dict, target_date: date, provider) -> dict:
         )
     except Exception as exc:
         logger.warning("Today position watch failed: %s", exc)
-        errors.append("假设持仓计算不可用")
+        errors.append("策略持仓计算不可用")
         rows = []
 
     contexts = {}

@@ -15,7 +15,7 @@ import SummaryBand from "./today/SummaryBand";
 
 const pages = [
   { path: "/", title: "今日", icon: LayoutDashboard, component: null, dated: true },
-  { path: "/holdings", title: "持仓", icon: Wallet, component: HoldingsPage, dated: false },
+  { path: "/holdings", title: "真实持仓", icon: Wallet, component: HoldingsPage, dated: false },
   { path: "/research", title: "研究", icon: Search, component: ResearchPage, dated: true },
   { path: "/performance", title: "绩效", icon: ChartNoAxesCombined, component: PerformancePage, dated: true },
   { path: "/risk", title: "风控", icon: ShieldCheck, component: RiskPage, dated: true },

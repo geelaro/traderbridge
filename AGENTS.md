@@ -254,8 +254,8 @@ the trading-state tables above. The dashboard may persist derived portfolio
 risk snapshots in `portfolio_risk_snapshots` through the dedicated cache API;
 this table is analytical history and is not read by the trading daemon.
 
-The local dashboard may record manual positions in `manual_entries` through
-`data/holdings.py`. This bookkeeping table must remain independent of broker,
+The local dashboard may record manual positions in `manual_entries` and their reviews in `manual_reviews` through
+`data/holdings.py`. These bookkeeping tables must remain independent of broker,
 strategy and live trading state.
 
 Do not generalise analytical snapshot persistence to trading-state writes.

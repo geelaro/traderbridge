@@ -13,7 +13,7 @@ export function shortDate(value: string | null | undefined): string {
 
 export function money(value: number | null | undefined, symbol = ""): string {
   if (value == null || !Number.isFinite(value)) return "—";
-  const currency = /^\d{6}$/.test(symbol) ? "¥" : "$";
+  const currency = /^(?:(?:sh|sz)?\d{6}|CNY)$/i.test(symbol) ? "¥" : "$";
   return `${currency}${value.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
 }
 

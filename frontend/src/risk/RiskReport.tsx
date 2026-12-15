@@ -32,7 +32,7 @@ export default function RiskReport({refreshKey,onRetry}:ViewProps) {
       <button className="secondary-button" onClick={()=>window.print()}><Printer size={15}/>打印</button>
       {data.send_token && <ConfirmAction key={data.send_token} send token={data.send_token} day={data.as_of}/>}
     </SectionHeader>
-    <p className="inline-warning">风险分析采用等权组合，未实现盈亏基于假设持仓，非账户报表。</p>
+    <p className="inline-warning">风险分析采用等权组合，未实现盈亏基于策略持仓，非账户报表。</p>
     <nav className="report-index" aria-label="报告目录">
       {data.sections.map((s,i)=><a key={i} href={"#section-"+i}>{i+1}. {title(s.title).split(" (")[0]}</a>)}
     </nav>

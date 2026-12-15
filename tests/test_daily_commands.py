@@ -39,9 +39,11 @@ def test_brief_no_actions_keeps_positions_and_flags_missing_data(monkeypatch):
         "items": [{"symbol": "TEST", "status": "持有", "pnl_pct": -5, "distance_pct": -1,
                    "near_stop": True}], "errors": [],
     }))
-    sections = dict(daily_report.build_brief({}, date(2025, 11, 28), None, None))
+    sections = dict(daily_report.build_brief({}, date(2026, 12, 14), None, None))
     assert "未检测到动作" in sections["策略动作"]
     assert "KO" in sections["数据提示"]
+    assert "TEST" in sections["策略持仓 · 非实盘"]
+    assert not any("决策卡" in title or "复盘卡" in title for title in sections)
     assert "越过" in sections["下一交易日关注"]
 
 

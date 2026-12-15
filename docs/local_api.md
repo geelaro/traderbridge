@@ -4,7 +4,7 @@
 工作台，以及研究页的单标回测、组合回测和策略对照。
 研究页还包括 `/research/signals`（历史信号）、`/research/brinson`（行业归因）、
 `/research/factors`（因子回归及滚动 Alpha）、`/research/monte-carlo`（交易顺序重排的最大回撤分布）。
-`/research/cards` 展示五只模拟持仓的建卡快照和按分析日期更新的收盘估值。选择“带入测算”可更新卡内测算股价，持仓和财务快照保持原样。
+`/research/cards` 仅复盘手工账本中的真实持仓。分析日期决定有效流水与复盘版本范围。持有中和已清仓分开查看，空账本不会使用策略持仓或观察列表填充。
 绩效页包括 `/performance`（盈亏分析）、`/performance/decisions`（决策复盘）和
 `/performance/operations`（运行记录）。在绩效页，分析日期仅影响盈亏和行情质量，决策、
 运行日志、近期成交与数据源统计均为当前滚动窗口。
@@ -51,13 +51,13 @@ npm run dev
 | `GET /api/v1/market-state?date=YYYY-MM-DD` | SPY/QQQ/中国大盘压力与情绪、VIX、近 90 根相对走势 |
 | `GET /api/v1/decision-summary?date=YYYY-MM-DD` | 今日风险、信号门禁、暂停状态和与上次持久化快照的风险差异；不保存新快照 |
 | `GET /api/v1/signals?date=YYYY-MM-DD` | 当日研究信号、实际 K 线日期、个股情绪、策略观察、接近触发提示和参考止损/止盈 |
-| `GET /api/v1/position-watch?date=YYYY-MM-DD` | 收盘价假设持仓、止损距离和个股情绪 |
+| `GET /api/v1/position-watch?date=YYYY-MM-DD` | 收盘价策略持仓、止损距离和个股情绪 |
 | `GET /api/v1/holdings` | 观察列表可选标的、持仓余额、流水和版本号 |
 | `GET /api/v1/holdings/quotes` | 当前持仓最近 30 天内的有效收盘价及日期 |
 | `GET /api/v1/backtest/single?symbol=AAPL&strategy=turtle_trading&years=4&date=YYYY-MM-DD` | 单标的回测、买入持有对照、交易与回撤 |
 | `GET /api/v1/research/strategy-comparison?symbol=AAPL&strategy=turtle_trading&strategy=weekly_macd_kdj&years=4` | 多策略 Sharpe、收益、回撤、胜率对照 |
 | `GET /api/v1/backtest/portfolio?strategy=turtle_trading&allocation=dynamic_equal&years=4&date=YYYY-MM-DD` | Watchlist 组合回测、风险、盈亏与回撤归因 |
-| `GET /api/v1/pnl?period=30d&date=YYYY-MM-DD` | 已实现交易盈亏和每股假设持仓浮盈亏 |
+| `GET /api/v1/pnl?period=30d&date=YYYY-MM-DD` | 已实现交易盈亏和每股策略持仓浮盈亏 |
 | `GET /api/v1/risk-report` | 当前日期的结构化风险报告（不推送） |
 | `GET /api/v1/research/forward-returns?symbol=AAPL&strategy=turtle_trading&direction=1&horizon=30&horizon=90&years=4&date=YYYY-MM-DD` | 信号前瞻收益分布、各窗口统计和原始样本 |
 | `GET /api/v1/research/brinson?source=hypothetical&period=180d&date=YYYY-MM-DD` | 行业配置、选股和交互效应的 Brinson 分解 |
@@ -71,20 +71,20 @@ npm run dev
 | `GET /api/v1/history/alerts?days=30&alert_type=risk_light` | 告警时间线、类型及每日计数 |
 | `GET /api/v1/operations?date=YYYY-MM-DD&source_health_days=7` | Watchlist 行业、交易记录、运行事件、数据源健康和近 90 天数据质量 |
 | `GET /api/v1/kill-switch/status` | 当前停机状态及触发/重置历史，不连接券商 |
-| `GET /api/v1/decision-cards` | 静态决策卡文件列表及可用性 |
-| `GET /api/v1/decision-cards/valuations?date=YYYY-MM-DD` | 五只标的的实际行情日期、收盘价、调整后市盈率与默认假设下的隐含利润年增速 |
-| `GET /api/v1/decision-cards/{html,pdf,zip}` | 固定白名单内的决策卡文件 |
+| `GET /api/v1/decision-cards?date=YYYY-MM-DD` | 截至分析日期的真实持仓、清仓记录、有效流水及复盘版本 |
+| `GET /api/v1/decision-cards/valuations?date=YYYY-MM-DD` | 仅查询当日仍持有的标的。收盘价不早于最近有效流水，财务快照缺失时估值指标为空 |
+| `GET /api/v1/examples/decision-cards`、`GET /api/v1/examples/decision-cards/{html,pdf,zip}` | 旧的策略持仓示例文件，已移出线上复盘接口 |
 
 `date` 可省略，默认为运行机器的当前日期。历史日期只使用当时的日线 VIX，
 不会混入今天的实时 VIX。市场和个股情绪分数为 0–100，响应只返回数字，
-显示层不需附加 `/100`。市场基准、信号和假设持仓价格附有实际数据日期，
+显示层不需附加 `/100`。市场基准、信号和策略持仓价格附有实际数据日期，
 VIX 另给出日线日期及当前值来源。接口不会把
 “无信号”与“某标的数据缺失”混为一谈。
 
 这些 GET 接口不会提交订单、修改 watchlist、推送飞书、写入信号历史或持久化
 新的组合风险快照。`config` 仅返回 `watchlist.toml` 中的界面配置，
 不读取 `.env` 或代理/券商凭据。`kill-switch/status` 不读取真实券商持仓。
-`position-watch` 仅表示策略回放后的假设持仓，不是券商实盘持仓。
+`position-watch` 仅表示策略回放后的策略持仓，不是券商实盘持仓。
 行情源如需更新，`DataProvider` 仍可能写入原有 OHLCV 缓存和数据源健康记录。
 
 回测年数范围为 1–10 年；策略名必须存在于 `STRATEGY_MAP`；组合分配模式
@@ -95,7 +95,7 @@ VIX 另给出日线日期及当前值来源。接口不会把
 日期不会晚于请求日期。
 
 `pnl` 的已实现部分来自 `trade_pnl`，历史查询不会包含目标日期之后的成交；
-未实现部分来自策略假设持仓，统一按 **1 股**计算，不代表真实账户规模。
+未实现部分来自策略持仓，统一按 **1 股**计算，不代表真实账户规模。
 响应中的 `mixed_total` 仅为两部分的机械相加，不能当作真实组合总盈亏。
 风险报告返回结构化章节，不生成飞书消息或交易操作；目前只支持当前日期。
 
@@ -105,7 +105,7 @@ VIX 另给出日线日期及当前值来源。接口不会把
 样本收益和统计收益均是小数（`0.05` 表示 5%），未到期的样本值为
 `null`，不会用于对应窗口的统计。`data_as_of` 是实际最新 K 线日期。
 
-`brinson` 的 `source` 可为 `hypothetical` 或 `watchlist`；假设持仓为空时
+`brinson` 的 `source` 可为 `hypothetical` 或 `watchlist`；策略持仓为空时
 回退到等权 watchlist，假设空头则排除在这项仅支持多头的归因之外。
 `period` 支持 `30d`、`90d`、`180d`、`1y`、`ytd`。响应包含参与计算的
 标的、行情日期和缺失的 ETF；基准为有数据的 SPDR 行业 ETF 等权组合，
@@ -119,7 +119,7 @@ SHV 作为无风险利率代理。`rolling_window` 为 60–750 个交易日（�
 因子数据的截止日。组合收益字段以百分数表示，alpha、年度贡献和回归载荷
 以小数表示（`0.05` 表示 5%）；非有限数值为 `null`。
 
-`risk/analytics` 与 `risk/what-if` 目前只分析多头；假设持仓为空时回退到
+`risk/analytics` 与 `risk/what-if` 目前只分析多头；策略持仓为空时回退到
 等权 watchlist，空头和缺少行情的标的会在响应中单独列出。风险分析的
 `errors` 列出无法计算的局部模块，其他模块仍会返回。压力场景额外读取
 最长 18 年行情。`history/signals` 的重复周线确认按标的、策略、K 线日期、
@@ -176,3 +176,11 @@ pipenv run pytest tests/web -q
 - 撤销提交 `kind=undo`、`symbol`、`entry_id` 与 `revision`，只允许撤销该标的最后一笔有效记录，原流水标记为已撤销。
 - 美元、人民币分别估值。收盘价早于最近一笔记录或缺失时，该标的及对应币种合计市值和浮动盈亏留空。策略参考来自当天的 `position-watch`，止损价只对应策略回放。
 - 账本保存在本地数据库的 `manual_entries` 表中。不会同步券商、提交订单或改变既有策略回放、绩效、风险报告与飞书日报。请勿公开数据库或对外暴露无鉴权服务。
+
+## 真实持仓复盘卡
+
+在“真实持仓”点击“复盘”，或进入“研究 → 真实持仓复盘卡”。每个标的按截至所选日期的有效流水重算，清仓后仍可复盘，重新买入后按同一标的累计。撤销后不再有效的流水不参与计算。复盘日可补录，保存时间另按 UTC 记录。这里按业务日期查询，不能据此证明当时已掌握补录内容。
+
+`POST /api/v1/decision-cards` 遵循本地写操作要求。提交 `symbol`、复盘日 `day`、账本版本 `revision`、截至该日上一版编号 `previous_id`（首次为 0）和 `fields`，其中 `reason` 必填。服务端验证真实流水并保存数量、成本、累计已实现盈亏及判断到 `manual_reviews`。每次新增一版，冲突返回 409。复盘不修改交易流水，不进入飞书日报或策略计算。
+
+收盘估值取分析日及此前 14 天内最近有效日线。仅对有对应财务资料且收盘日不早于 2026-12-11 的真实标的，用 2026 年第三季度财务快照计算调整后市盈率和隐含利润增速。旧示例的仓位、策略成本和投资判断不会带入复盘卡。

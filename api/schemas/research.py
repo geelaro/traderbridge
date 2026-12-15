@@ -317,6 +317,7 @@ class CardValuation(BaseModel):
 
 
 class CardValuationsResponse(BaseModel):
+    revision: int
     target_date: str
     snapshot_date: str
     items: list[CardValuation]

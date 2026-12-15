@@ -407,7 +407,7 @@ class LiveTrader:
                 self.config, pd.Timestamp(target_date or date.today()), self.provider,
             )
         except Exception:
-            logger.exception("假设持仓计算失败, 跳过持仓告警")
+            logger.exception("策略持仓计算失败, 跳过持仓告警")
             positions = []
 
         try:

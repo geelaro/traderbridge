@@ -73,14 +73,16 @@
 
 | 页面 | 功能 |
 |-----|------|
-| 今日 | 决策摘要、风险快照、市场状态、策略信号、触发预警和假设持仓 |
-| 持仓 | 从观察列表手工录入真实持仓，按币种查看成本、市值、盈亏、策略参考与流水 |
-| 研究 | 回测、归因、信号有效性、历史信号、相似行情、模拟持仓决策卡 |
+| 今日 | 决策摘要、风险快照、市场状态、策略信号、触发预警和策略持仓 |
+| 真实持仓 | 从观察列表手工录入真实持仓，按币种查看成本、市值、盈亏、策略参考与流水 |
+| 研究 | 回测、归因、信号有效性、历史信号、相似行情、真实持仓复盘卡 |
 | 绩效 | 盈亏分析、决策复盘和运行记录 |
 | 风控 | 风险量化、What-If、告警历史、Kill Switch 状态、报告下载与推送 |
 | 设置 | 观察列表编辑、策略参数与运行配置查看 |
 
-在「设置」将标的加入观察列表，在「持仓」录入期初数量与含费均价，后续按成交顺序记买卖。账本保存在本地 SQLite，备份时请包含该数据库。此页仅记账，不向券商下单，今日策略、绩效、风控与日报仍沿用各自的数据源。详见[持仓接口](docs/local_api.md#手工持仓)。
+在「设置」将标的加入观察列表，在「真实持仓」录入期初数量与含费均价，后续按成交顺序记买卖。账本保存在本地 SQLite，备份时请包含该数据库。此页仅记账，不向券商下单，今日策略、绩效、风控与日报仍沿用各自的数据源。详见[持仓接口](docs/local_api.md#手工持仓)。
+
+在「真实持仓」或「研究 → 真实持仓复盘卡」按日期查看持有和已清仓标的。每次复盘单独保存判断和持仓快照。空账本不生成示例卡。今日、绩效及风控中的策略持仓来自策略回放，飞书日报不读取真实持仓或复盘笔记。详见[复盘说明](docs/local_api.md#真实持仓复盘卡)。
 
 ## 策略
 
@@ -129,7 +131,7 @@
 | 功能 | 前端（frontend/src） | 接口（api/routes） | 响应模型（api/schemas） |
 |---|---|---|---|
 | 今日 | [today/](frontend/src/today/) | [today.py](api/routes/today.py) | [today.py](api/schemas/today.py) |
-| 持仓 | [holdings/](frontend/src/holdings/) | [holdings.py](api/routes/holdings.py) | [holdings.py](api/schemas/holdings.py) |
+| 真实持仓 | [holdings/](frontend/src/holdings/) | [holdings.py](api/routes/holdings.py) | [holdings.py](api/schemas/holdings.py) |
 | 研究 | [research/](frontend/src/research/) | [research.py](api/routes/research.py) | [research.py](api/schemas/research.py) |
 | 绩效 | [performance/](frontend/src/performance/) | [performance.py](api/routes/performance.py) | [performance.py](api/schemas/performance.py) |
 | 风控 | [risk/](frontend/src/risk/) | [risk.py](api/routes/risk.py) | [risk.py](api/schemas/risk.py) |
@@ -214,7 +216,7 @@ pipenv run python scripts/optimize.py --apply        # 写回符合条件且无�
 
 原根目录的 `daily.py` 已拆分。旧定时任务请改用上述入口，原来的 `--optimize` 流程需要分别运行扫描和优化。
 三个命令都支持 `--config` 和 `--date YYYY-MM-DD`。扫描默认使用系统日期，历史查询包含截止日在内的七个自然日。
-日报基于纽约证券交易所日历，支持节假日和提前收盘，只读取模拟持仓和分析结果，不归档信号，不连接实盘账户。重复使用 `--notify` 会重复发送。
+日报基于纽约证券交易所日历，支持节假日和提前收盘，只读取策略持仓和分析结果，不归档信号，不连接实盘账户。重复使用 `--notify` 会重复发送。
 飞书发送需配置 `FEISHU_WEBHOOK`，或同时设置 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_CHAT_ID`。
 优化默认在最近一期样本外 Sharpe 较正均值下降超过 30% 时提出更新，阈值可用 `--opt-threshold` 调整。
 
