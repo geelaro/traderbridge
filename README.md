@@ -257,6 +257,8 @@ pipenv run python scripts/kill_switch.py preview --reason "本地演练"
 
 策略计算时才加载 SPY 行情。若对应日期缺少 SPY 收盘价或均线样本不足，当日禁止新开仓，持仓仍按原止盈止损规则检查。今日页的“部分数据不可用”会列出受影响的标的。
 
+默认观察列表中的 510300、510500 用于观察 A 股大盘。两者保留周线主策略，未启用 `spy_ma_breakout` 监控，避免 A 股收盘时依赖尚未产生的同日美股收盘价。
+
 ```python
 from engine.trader import run_backtest
 from strategy.spy_ma_breakout import SPYMABreakout

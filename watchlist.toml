@@ -82,17 +82,18 @@ name = "DRAM"
 active = "daily_macd_kdj"
 monitor = []
 
+# A 股大盘指标先于美股收盘，保留周线主策略，不监控依赖同日 SPY 收盘价的突破策略。
 [[watchlist]]
 symbol = "510300"
 name = "沪深300ETF"
 active = "weekly_macd_kdj"
-monitor = ["spy_ma_breakout"]
+monitor = []
 
 [[watchlist]]
 symbol = "510500"
 name = "中证500ETF"
 active = "weekly_macd_kdj"
-monitor = ["spy_ma_breakout"]
+monitor = []
 
 [[watchlist]]
 symbol = "GOOGL"
