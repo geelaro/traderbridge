@@ -1,7 +1,6 @@
 # Traderbridge 架构
 
-> 截至 2026-11-07 的项目架构与设计决策记录。代码持续演进,如本文与
-> 代码不一致请以代码为准并同步更新本文档。
+> [目录索引](../README.md#项目结构) · [启动及接口](local_api.md) · [多空信号](directional_signals.md)
 
 ## 项目定位
 
@@ -11,66 +10,36 @@
 
 ---
 
-## 一、规模数字
+## 一、应用入口
 
-| 维度 | 数据 |
-|------|------|
-| 总 commit | 170+(从 2023 mytrader 时代起算) |
-| 业务代码 | **~19,000 行** Python(不含测试) |
-| 测试代码 | **68 个测试文件 / 1411 passed / 2 skipped**(2026-11-07) |
-| 覆盖率 | **79.6%**(2026-11-07;排除 tests/dashboard/scripts) |
-| Dashboard | 5 个主页面 |
-| 数据源 | 6 个(sina_us / tencent / cboe / yahoo_chart / yahoo_realtime / futu) |
-| 策略库 | 13 个(9 个 active + 3 个弃用 + 1 个 ensemble) |
-| 分析模块 | 22 个独立 analysis/*.py |
-
----
+| 入口 | 职责 |
+|---|---|
+| `api.main:app` | 注册 HTTP 接口；如果已有前端构建，提供静态资源和页面深链接 |
+| `frontend/src/main.tsx` | 挂载 React；开发时 Vite 代理 API |
+| `daily.py` | 日常行情与信号扫描 |
+| `live_trader.py` | 交易桥梁，独立运行 |
+| `scripts/` | 周报、诊断、研究及本地手动控制 |
 
 ## 二、分层架构
 
-严格单向依赖,无循环引用:
+以下箭头表示调用或依赖，不代表启动顺序。
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  frontend/ React 工作台 → api/ FastAPI 分析及本机操作接口         │
-│                11 个 tab,纯渲染逻辑,不持有业务状态              │
-├─────────────────────────────────────────────────────────────────┤
-│  scripts/      4 文件 · 364 行     Cron / 命令入口              │
-│                daily.py / weekly_risk_report.py                 │
-├─────────────────────────────────────────────────────────────────┤
-│  analysis/     22 文件 · 5299 行   ★ 风险/业绩分析核心          │
-│                纯计算,无 I/O 副作用                              │
-│                VaR / Brinson / EVT / Drawdown 等                │
-├─────────────────────────────────────────────────────────────────┤
-│  strategy/     16 文件 · 2051 行   13 个量化策略                │
-│                BaseStrategy + ChandelierTrailingExit Mixin +    │
-│                StrategyEnsemble                                  │
-├─────────────────────────────────────────────────────────────────┤
-│  engine/       5 文件 · 2525 行    回测引擎(单标 + 组合)         │
-│                BacktestEngine / PortfolioBacktest / Optimize    │
-├─────────────────────────────────────────────────────────────────┤
-│  live/         6 文件 · 1146 行    实盘桥梁                     │
-│                LiveTrader / RiskController / OrderManager /     │
-│                Kill Switch / RiskAlerter / position_stops       │
-├─────────────────────────────────────────────────────────────────┤
-│  broker/       4 文件 · 960 行     券商抽象                     │
-│                Broker(ABC) / MockBroker / FutuBroker            │
-├─────────────────────────────────────────────────────────────────┤
-│  data/         7 文件 · 2081 行    数据管线                     │
-│                CacheManager(SQLite) / DataProvider /            │
-│                6 数据源 / 实时 VIX                              │
-├─────────────────────────────────────────────────────────────────┤
-│  utils/        12 文件 · 1787 行   横切关注点                   │
-│                notify / sizing / risk / market_state / env /    │
-│                logging / signal_gate / metrics                  │
-└─────────────────────────────────────────────────────────────────┘
+```text
+frontend/src/{today,research,performance,risk,settings}
+  -> HTTP /api/v1
+     -> api/routes/ -> api/schemas/ + api/dependencies/
+                    -> api/services/ -> analysis/ -> engine/ -> strategy/
+                                      -> data/ -> utils/
 
-依赖方向: dashboard → analysis ← engine → live → broker
-                                          ↓
-                                       data ← utils
+daily.py       -> data/ + strategy/ + utils/
+live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 ```
 
----
+- 页面负责交互与展示。跨页面组件在 `frontend/src/components/`，请求、格式和共享类型在 `api.ts`、`format.ts`、`types.ts`。
+- HTTP 层负责参数验证、错误映射和响应模型。新增功能时，优先在同名页面、路由、模型中扩展，在 `tests/web/` 验证契约。
+- 网页不能依赖交易执行层或券商实现。仅允许显式保存观察列表、推送预览报告、保存分析快照；Kill Switch 网页只读。
+- `analysis/` 不依赖 `live/` 或 `broker/`。交易状态由交易层写入，分析快照单独存放。
+- 边界测试见 [核心分层](../tests/test_layer_boundaries.py) 和 [网页接口](../tests/web/test_boundaries.py)。
 
 ## 三、数据流(从市场到决策)
 

@@ -9,16 +9,7 @@
 
 📐 **[完整架构与设计决策 → `docs/architecture.md`](docs/architecture.md)**
 
-## 规模
-
-| 维度 | 数据 |
-|------|------|
-| 业务代码 | ~19,000 行 Python |
-| 测试 | **1411 passed / 2 skipped / 68 文件 / 79.6% 覆盖率** |
-| Dashboard | 5 个主页面 |
-| 数据源 | 6 个(sina_us / tencent / cboe / yahoo_chart / yahoo_realtime / futu) |
-| 策略库 | 13 个(9 active + 3 弃用 + 1 ensemble) |
-| 分析模块 | **22 个**(VaR / EVT / Brinson / Drawdown / Marginal VaR ...) |
+[本地启动与接口](docs/local_api.md) · [项目结构](#项目结构) · [多空信号](docs/directional_signals.md)
 
 ## 核心功能
 
@@ -118,99 +109,28 @@
 
 ## 项目结构
 
-严格分层,单向依赖,无循环引用。完整架构图见 [`docs/architecture.md`](docs/architecture.md)。
+从仓库根目录运行命令。Python 业务包保持平级，网页通过 API 调用业务模块。
 
-```
-traderbridge/
-  data/              # 数据管线 (7 文件 / 2081 行)
-  ├─ sources.py             #   6 数据源 + apply_us_splits 共享拆股调整
-  ├─ provider.py            #   DataProvider 失败链 sina→tencent→yahoo
-  ├─ cache.py               #   CacheManager (SQLite) + StateStore + OpsLogger
-  ├─ realtime.py            #   实时 VIX 旁路 (Yahoo spark/chart,独立 session)
-  ├─ quality.py             #   数据质量校验
-  ├─ protocol.py            #   SOURCE_PRIORITY 路由
-  └─ splits.json            #   美股拆股调整因子
+| 任务 | 从哪里开始 |
+|---|---|
+| 修改页面 | `frontend/src/App.tsx` 管理导航和日期；业务页面按下表分目录，通用组件在 `components/` |
+| 新增或修改接口 | `api/main.py` 注册路由和前端资源，`api/dependencies.py` 提供行情、缓存和配置 |
+| 调整数据处理 | `api/services/` 组合数据，`analysis/` 做纯计算，`data/` 负责行情与 SQLite |
+| 开发策略与回测 | `strategy/` 策略，`engine/` 回测与优化，`utils/` 共享工具 |
+| 日常扫描和交易 | `daily.py` 扫描；`live_trader.py`、`live/`、`broker/` 独立于网页运行 |
+| 本地工具 | `scripts/` 周报、手动暂停、诊断和研究脚本 |
+| 回归检查 | `pipenv run pytest tests/web -q` 检查看板，`pipenv run pytest -q` 跑全量 |
 
-  strategy/          # 策略库 (16 文件 / 2051 行)
-  ├─ base.py                #   BaseStrategy + ChandelierTrailingExit Mixin
-  ├─ 9 个 active 策略       #   spy_ma_breakout / weekly_macd_kdj / ...
-  ├─ ensemble.py            #   StrategyEnsemble 加权投票
-  └─ STRATEGY_GUIDE.md      #   策略使用指南
+| 功能 | 前端（frontend/src） | 接口（api/routes） | 响应模型（api/schemas） |
+|---|---|---|---|
+| 今日 | [today/](frontend/src/today/) | [today.py](api/routes/today.py) | [today.py](api/schemas/today.py) |
+| 研究 | [research/](frontend/src/research/) | [research.py](api/routes/research.py) | [research.py](api/schemas/research.py) |
+| 绩效 | [performance/](frontend/src/performance/) | [performance.py](api/routes/performance.py) | [performance.py](api/schemas/performance.py) |
+| 风控 | [risk/](frontend/src/risk/) | [risk.py](api/routes/risk.py) | [risk.py](api/schemas/risk.py) |
+| 设置 | [settings/](frontend/src/settings/) | [settings.py](api/routes/settings.py) | [settings.py](api/schemas/settings.py) |
 
-  broker/            # 券商抽象 (4 文件 / 960 行)
-  ├─ base.py                #   Broker ABC + Order/Position/Account dataclass
-  ├─ mock.py                #   MockBroker dry-run
-  └─ futu.py                #   FutuBroker (富途 OpenD)
-
-  engine/            # 回测引擎 (5 文件 / 2525 行)
-  ├─ trader.py              #   BacktestEngine 单标回测,有符号持仓
-  ├─ portfolio.py           #   PortfolioBacktest 组合回测
-  ├─ execution.py           #   ExecutionModel 订单执行语义
-  └─ optimize.py             #   grid_search + walk_forward
-
-  analysis/          # 风险/业绩分析核心 ★ (22 文件 / 5299 行)
-  ├─ risk_monitor.py        #   Risk Light (SPY MA200 + ADX + VIX)
-  ├─ var.py                 #   Historical / Parametric VaR + ES
-  ├─ evt.py                 #   GPD POT 尾部估计
-  ├─ stress.py              #   5 历史场景压力测试
-  ├─ concentration.py       #   HHI / Sector / Effective N
-  ├─ correlation_analysis.py #  层次聚类 + PCA Effective Bets
-  ├─ risk_decomposition.py  #   Marginal/Component VaR + Risk Parity
-  ├─ what_if.py             #   假设调仓预览
-  ├─ risk_metrics.py        #   Sortino/Calmar/Omega/Pain Index
-  ├─ drawdown.py            #   Underwater + Episodes + Time-to-Recover
-  ├─ brinson.py             #   Brinson 业绩归因(配置/选股/交互)
-  ├─ factor_attribution.py  #   6 因子 OLS + Newey-West HAC
-  ├─ pnl_breakdown.py       #   Realized + Unrealized 拆分
-  ├─ risk_report.py         #   9 section 综合周报
-  ├─ rolling_alpha.py       #   滚动 α 衰减
-  ├─ forward_return.py      #   信号 forward return 分布
-  ├─ cost_sensitivity.py    #   成本敏感性扫描
-  ├─ param_robustness.py    #   参数鲁棒性
-  ├─ monte_carlo.py         #   Monte Carlo 模拟
-  └─ stress_test.py         #   (历史遗留,被 stress.py 取代中)
-
-  live/              # 实盘桥梁 (6 文件 / 1146 行)
-  ├─ risk_controller.py     #   风控检查 + 仓位 + 熔断持久化
-  ├─ order_manager.py       #   信号→订单 4 路矩阵 + 批量等风险
-  ├─ risk_alerts.py         #   三类告警状态机 + 飞书推送
-  ├─ kill_switch.py         #   紧急平仓(纯手动 + 双确认)
-  └─ position_stops.py      #   Chandelier 止损 + 假设持仓计算
-
-  utils/             # 横切关注点 (12 文件 / 1787 行)
-  ├─ notify.py              #   飞书通知 (Webhook/App 双模式 + 5 种卡片)
-  ├─ signal_gate.py         #   策略门控(市场状态+风控+敞口)
-  ├─ market_state.py        #   四象限市场状态分类
-  ├─ signal_scanner.py      #   MTF 跨频率信号扫描
-  ├─ logging.py             #   结构化 JSON 日志
-  ├─ sizing.py              #   统一仓位计算(回测实盘共用)
-  ├─ sectors.py             #   行业分类映射(DEFAULT_SECTORS)
-  ├─ risk.py                #   RiskLimits 数据类
-  ├─ metrics.py             #   回撤统计、敞口重构
-  ├─ env.py                 #   TOML 读写 (load_toml/save_toml)
-  ├─ bootstrap.py           #   显式运行时初始化 (.env / Matplotlib / Windows UTF-8)
-  └─ font.py                #   中文字体兼容
-
-  api/               # FastAPI 接口与分析服务
-  frontend/          # React 工作台
-
-  scripts/           # 命令入口 (4 文件 / 364 行)
-  └─ weekly_risk_report.py  #   cron 入口,周报推飞书
-
-  tests/             # 1411 passed, 2 skipped (68 文件 / 12953 行)
-  docs/              # 架构文档
-  └─ architecture.md
-  reports/           # 自动生成的 CSV + PNG
-  logs/              # JSON 结构化日志 + 周报 markdown
-
-  live_trader.py     # 实盘信号执行 + 风控 + HTTP /health
-  daily.py           # 每日回溯 + --optimize 滚动优化
-  scripts/kill_switch.py  # 本机手动暂停与解除（模拟券商）
-  watchlist.toml     # 标的 + 策略 + 风控 + 告警阈值
-  docker-compose.yml # 一键部署 (traderbridge + futu-opend)
-  .coveragerc        # 覆盖率配置
-  .codecov.yml       # codecov 阈值
-```
+根目录的 `watchlist.toml` 和 `.env` 是运行配置。`trading_data.db` 与同名 WAL/SHM 文件是本机数据库，不属于构建产物。
+`frontend/dist/`、`charts/`、`reports/`、`logs/` 分别存放前端构建、图表、报告和日志。
 
 ## 快速开始
 

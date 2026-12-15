@@ -29,19 +29,12 @@ No lint, formatter, or typechecker is configured. Tests + coverage are the verif
 Flat single-package layout — everything is at the top level. No `src/` layout, no namespace packages.
 **Strict single-direction dependencies, no cycles.** See `docs/architecture.md` for the full layer diagram.
 
-| Directory | LOC | Role |
-|-----------|----:|------|
-| `data/` | 2081 | Market data pipeline — 6 sources + SQLite cache + cross-source drift check + `apply_us_splits` shared helper + realtime VIX bypass |
-| `strategy/` | 2051 | Strategy library — `BaseStrategy` + `ChandelierTrailingExit` mixin + 9 active strategies + `StrategyEnsemble` |
-| `broker/` | 960 | Broker abstraction — `Broker` ABC + `MockBroker` (dry-run) + `FutuBroker` (real) |
-| `engine/` | 2525 | Backtest engines — single-symbol + portfolio + walk-forward optimize |
-| `analysis/` | **5299** | ★ **22 risk/performance analysis modules** — VaR / EVT / Stress / Concentration / Correlation / Brinson / Drawdown / Marginal VaR / What-If / Risk Report aggregator / …  Pure compute, no I/O side effects |
-| `live/` | 1146 | Live trading bridge — `RiskController` / `OrderManager` / `RiskAlerter` / **`KillSwitch`** / `position_stops` |
-| `api/`, `frontend/` | | FastAPI services and React dashboard |
-| `utils/` | 1787 | Cross-cutting — notify (Feishu) / sizing / risk / market_state / signal_gate / logging / sectors |
-| `scripts/` | 364 | Cron entry — `weekly_risk_report.py` etc. |
-| `tests/` | **68 files** | **1411 passed, 2 skipped**; **79.6%** runtime coverage on 2026-11-07 |
-| `docs/` | — | `architecture.md` (full design doc) |
+See [project map](README.md#项目结构). Keep dashboard features aligned across
+`frontend/src/<section>/`, `api/routes/<section>.py` and `api/schemas/<section>.py`
+(today, research, performance, risk, settings). Shared React components live in
+`frontend/src/components/`. Keep request handlers thin, orchestration in
+`api/services/`, and dependency providers in `api/dependencies.py`.
+Run `pipenv run pytest tests/web -q` and `npm --prefix frontend run build` for dashboard changes.
 
 Entry points: `live_trader.py`, `daily.py`, `api/main.py`, `scripts/weekly_risk_report.py`. The API is imported as `api.main:app`.
 
