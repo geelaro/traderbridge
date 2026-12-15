@@ -187,8 +187,11 @@ def test_context_and_date_validation():
 
 
 def test_only_explicit_non_trading_writes():
-    assert {(route.path, method) for route in app.routes if route.path.startswith("/api/v1/")
-            for method in route.methods - {"GET", "HEAD"}} == {
+    from fastapi.routing import iter_route_contexts
+
+    assert {(route.path, method) for route in iter_route_contexts(app.routes)
+            if (route.path or "").startswith("/api/v1/")
+            for method in route.original_route.methods - {"GET", "HEAD"}} == {
         ("/api/v1/config/watchlist", "POST"),
         ("/api/v1/risk-report/send", "POST"),
         ("/api/v1/decision-summary/snapshot", "POST"),
