@@ -156,7 +156,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
   const [active,,View] = views.find(([href])=>href===path) ?? views[0];
   return <main className="main-content research-content">
     <ViewNav title="研究" tabs={Object.fromEntries(views.map(([href,title])=>[href,title]))} active={active} date={props.targetDate}
-      note={path === "/research/cards" ? "历史快照 · 2026.12.11" : history ? "截至当前" : undefined}/>
+      note={history ? "截至当前" : undefined}/>
     <View {...props}/>
   </main>;
 }

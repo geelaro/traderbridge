@@ -237,6 +237,8 @@ pipenv run python scripts/kill_switch.py preview --reason "本地演练"
 
 ### 主力：spy_ma_breakout（长线）
 
+策略计算时才加载 SPY 行情。若对应日期缺少 SPY 收盘价或均线样本不足，当日禁止新开仓，持仓仍按原止盈止损规则检查。今日页的“部分数据不可用”会列出受影响的标的。
+
 ```python
 from engine.trader import run_backtest
 from strategy.spy_ma_breakout import SPYMABreakout

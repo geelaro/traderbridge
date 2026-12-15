@@ -227,6 +227,10 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
         results = []
 
     observed = {item["symbol"] for item in results}
+    blocked = sorted({item["symbol"] for item in results
+                      if item.get("indicators", {}).get("SPY_available") == 0})
+    if blocked:
+        errors.append("SPY 行情或均线样本不足，突破策略暂停开仓（仍检查退出）：" + "、".join(blocked))
     all_by_symbol = {}
     for result in results:
         all_by_symbol.setdefault(result["symbol"], []).append(result)

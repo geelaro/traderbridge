@@ -104,7 +104,12 @@ function addRecord(){
 root.querySelectorAll('.inputs input').forEach(field=>field.addEventListener('input',()=>{valuation();risk();}));
 byId('add').addEventListener('click',()=>addRecord().querySelector('input').focus());
 
+function clearQuoteDate(){
+ byId('price').parentElement.firstChild.textContent='测算股价（美元）';
+}
+byId('price').addEventListener('input',clearQuoteDate);
 byId('reset').addEventListener('click',()=>{
+ clearQuoteDate();
  for(const [name,value] of Object.entries(defaults))byId(name).value=value;
  valuation();risk();
 });
@@ -123,6 +128,22 @@ function selectView(name){
  document.title=panel.querySelector('h1').textContent+' · TraderBridge';
  window.scrollTo(0,0);
 }
+// Only the same-site dashboard may supply a quote to this sandboxed report.
+window.addEventListener('message',event=>{
+ if(window.parent===window || event.source!==window.parent || event.origin!==location.origin || !/^https?:$/.test(location.protocol))return;
+ const quote=event.data;
+ if(quote?.type!=='card-close' || !Number.isFinite(quote.price) || !/^\d{4}-\d{2}-\d{2}$/.test(quote.day))return;
+ const key=String(quote.symbol).replaceAll('.','-');
+ const input=document.getElementById(key+'-price');
+ if(!input || quote.price<Number(input.min) || quote.price>Number(input.max))return;
+ selectView(key);
+ input.value=quote.price;
+ input.dispatchEvent(new Event('input'));
+ const label=input.parentElement.firstChild;
+ label.textContent=quote.day+' 收盘价（美元）';
+ input.focus({preventScroll:true});
+ input.scrollIntoView({block:'center'});
+});
 document.querySelectorAll('button[data-open]').forEach(button=>button.addEventListener('click',()=>selectView(button.dataset.open)));
 document.getElementById('print').addEventListener('click',()=>window.print());
 document.getElementById('save').addEventListener('click',saveCopy);

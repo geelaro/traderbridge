@@ -121,3 +121,39 @@ def test_entry_checklist_names_the_missing_gate(strategy, columns, expected):
     alert, = strategy_alerts(strategy, df, {"action": "hold", "position_after": 0})
     assert alert["action"] == "open_long"
     assert expected in alert["paths"][0]["missing"][0]
+
+
+def test_spy_load_is_lazy_and_retries_after_failure(monkeypatch):
+    fetch = Mock(side_effect=[RuntimeError("offline"), bars(101.)])
+    monkeypatch.setattr("data.DataProvider.get_daily", fetch)
+    strategy = SPYMABreakout(ma_period=20, high_period=5)
+    fetch.assert_not_called()
+    frame = strategy.calculate_indicators(bars(101.))
+    assert not frame.Signal.any()
+    alert, = strategy_alerts(strategy, frame, replay_actions(strategy, frame).iloc[-1])
+    assert "暂停开仓" in alert["paths"][0]["missing"][0]
+    assert strategy.calculate_indicators(bars(101.)).Signal.iloc[-1] == 1
+
+
+@pytest.mark.parametrize("spy", [pd.DataFrame(), bars(101.), bars(101., 102.).tail(3)])
+def test_spy_no_stale_or_insufficient_approval(spy):
+    strategy = SPYMABreakout(spy_df=spy, ma_period=20, high_period=5)
+    frame = strategy.calculate_indicators(bars(101., 102.))
+    assert not frame.SPY_available.iloc[-1]
+    assert frame.Signal.iloc[-1] == 0
+    assert strategy.check_exit(frame, -1, 10., 102.)[0]
+
+
+def test_spy_outage_is_shared_and_visible_during_scan():
+    provider = Mock()
+    def fetch(symbol, **kwargs):
+        if symbol == "SPY":
+            raise RuntimeError("offline")
+        return bars(101.)
+    provider.get_daily.side_effect = fetch
+    config = {"watchlist": [{"symbol": s, "active": "spy_ma_breakout"} for s in ("KO", "QQQ")],
+              "strategy": {"spy_ma_breakout": {"ma_period": 20, "high_period": 5}}}
+    result = build_signals(config, bars(101.).index[-1].date(), provider)
+    assert not result["items"]
+    assert any("暂停开仓" in msg and "KO、QQQ" in msg for msg in result["errors"])
+    assert sum(c.args[0] == "SPY" for c in provider.get_daily.call_args_list) == 1

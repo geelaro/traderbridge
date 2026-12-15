@@ -306,3 +306,17 @@ class StrategyComparisonResponse(BaseModel):
     target_date: str
     rows: list[dict[str, Any]]
     errors: list[str]
+
+
+class CardValuation(BaseModel):
+    symbol: str
+    price_date: str | None
+    close: float | None
+    adjusted_pe: float | None
+    implied_growth_pct: float | None
+
+
+class CardValuationsResponse(BaseModel):
+    target_date: str
+    snapshot_date: str
+    items: list[CardValuation]

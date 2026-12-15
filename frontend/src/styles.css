@@ -1031,3 +1031,17 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .card-files a { padding-inline: 6px; font-size: 13px; }
   .attribution-range { flex-wrap: wrap; }
 }
+
+.card-quotes { margin: 0 0 22px; font-variant-numeric: tabular-nums; }
+.card-quotes p { margin: 12px 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.decision-frame { scroll-margin-top: 108px; }
+@media (min-width: 761px) {
+  .card-quotes .records :is(th, td):nth-child(n+3) { text-align: right; }
+  .card-quotes .records td { padding-block: 6px; }
+}
+@media (max-width: 760px) {
+  .card-quotes .records tr:has(> td) { grid-template-columns: 1fr 1fr; }
+  .card-quotes .records td:last-child { grid-row: 1; grid-column: 2 !important; justify-self: end; }
+  .card-quotes .records td:last-child::before { display: none; }
+  .card-quotes .records tr:has(> td) td:first-child { grid-column: 1; }
+}

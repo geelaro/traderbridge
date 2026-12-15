@@ -2,7 +2,7 @@
 
 Long-only by design.
 
-- Macro gate:  SPY > SPY_MA (block all trades when SPY is below MA)
+- Macro gate:  SPY > SPY_MA (block entries when unavailable or at/below MA)
 - Entry:       Close > MA  AND  Close == N-day high
 - Exit:
     Take-profit:  Close >= entry + ATR × N
@@ -18,10 +18,6 @@ from .base import BaseStrategy, StrategyParams, compute_atr, register
 from utils import get_logger as _get_logger
 
 _spy_logger = _get_logger("strategy.spy_ma_breakout")
-
-# Module-level SPY filter cache
-_spy_filter_cache: Optional[pd.Series] = None
-_spy_filter_ma_period: int = 200
 
 
 @dataclass(frozen=True)
@@ -69,25 +65,32 @@ class SPYMABreakout(BaseStrategy):
     params: SPYMABreakoutParams
 
     def __init__(self, spy_df: pd.DataFrame = None, **kwargs):
-        global _spy_filter_cache, _spy_filter_ma_period
         super().__init__(SPYMABreakoutParams(**kwargs))
-        self._spy_filter = None
-        if spy_df is not None and not spy_df.empty:
-            spy_ma = spy_df["Close"].rolling(self.params.ma_period).mean()
-            self._spy_filter = spy_df["Close"] > spy_ma
-        elif _spy_filter_cache is not None and _spy_filter_ma_period == self.params.ma_period:
-            self._spy_filter = _spy_filter_cache
-        else:
+        self._spy_df = spy_df
+
+    def _macro_gate(self, index: pd.DatetimeIndex) -> pd.Series:
+        """Missing SPY sessions cannot authorize new entries, even after a bullish day."""
+        unknown = pd.Series(pd.NA, index=index, dtype="boolean")
+        if index.empty:
+            return unknown
+        spy = self._spy_df
+        if spy is None:
+            from data import DataProvider
+            start = index.min() - pd.Timedelta(days=self.params.ma_period * 2)
             try:
-                from data import DataProvider
-                spy = DataProvider().get_daily("SPY", start="2015-01-01")
-                if spy is not None and not spy.empty:
-                    spy_ma = spy["Close"].rolling(self.params.ma_period).mean()
-                    self._spy_filter = spy["Close"] > spy_ma
-                    _spy_filter_cache = self._spy_filter
-                    _spy_filter_ma_period = self.params.ma_period
-            except Exception:
-                _spy_logger.warning("SPY 数据获取失败，宏观过滤器不可用 — 策略将无过滤运行")
+                spy = DataProvider().get_daily(
+                    "SPY", start=str(start.date()), end=str(index.max().date())
+                )
+            except Exception as exc:
+                _spy_logger.warning("SPY 获取失败，暂停开仓：%s", exc)
+                return unknown
+        if spy is None or spy.empty or "Close" not in spy:
+            return unknown
+        close = pd.to_numeric(spy["Close"], errors="coerce").sort_index()
+        close = close[~close.index.duplicated(keep="last")]
+        close = close.where((close > 0) & (close < float("inf")))
+        average = close.rolling(self.params.ma_period).mean()
+        return close.gt(average).astype("boolean").where(average.notna()).reindex(index)
 
     @property
     def min_bars(self) -> int:
@@ -105,14 +108,13 @@ class SPYMABreakout(BaseStrategy):
         df["N_day_high"] = df["Close"].rolling(p.high_period).max()
         df["ATR"] = compute_atr(df, p.atr_period)
 
-        df["Signal"] = 0
+        gate = self._macro_gate(df.index)
+        df["SPY_available"] = gate.notna()
+        df["SPY_pass"] = gate.fillna(False).astype(bool)
+        if len(df) and not df["SPY_available"].iloc[-1]:
+            _spy_logger.warning("SPY 当日行情或均线样本不足，暂停开仓，保留退出判断")
         buy = (df["Close"] > df["MA"]) & (df["Close"] == df["N_day_high"])
-        df.loc[buy, "Signal"] = 1
-
-        # SPY macro filter — suppress all when SPY is below MA
-        if self._spy_filter is not None:
-            aligned = self._spy_filter.reindex(df.index, method="ffill").fillna(False)
-            df.loc[~aligned, "Signal"] = 0
+        df["Signal"] = (buy & df["SPY_pass"]).astype(int)
 
         return df
 

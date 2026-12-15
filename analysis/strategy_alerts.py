@@ -45,6 +45,10 @@ def _cross(row, *, kdj, opening):
 
 def _spy_gate(strategy, df):
     # Match each strategy's own alignment and missing-history policy.
+    if isinstance(strategy, SPYMABreakout):
+        if not df["SPY_available"].iloc[-1]:
+            return [(False, "SPY 当日行情或均线样本不足，暂停开仓")]
+        return [(bool(df["SPY_pass"].iloc[-1]), f"SPY 收盘价高于 MA{strategy.params.ma_period}")]
     if strategy._spy_filter is None:
         return []
     aligned = strategy._spy_filter.reindex(df.index, method="ffill")

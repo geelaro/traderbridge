@@ -4,7 +4,7 @@
 工作台，以及研究页的单标回测、组合回测和策略对照。
 研究页还包括 `/research/signals`（历史信号）、`/research/brinson`（行业归因）、
 `/research/factors`（因子回归及滚动 Alpha）、`/research/monte-carlo`（交易顺序重排的最大回撤分布）。
-`/research/cards` 为静态模拟持仓快照，不是实盘账户，不随分析日期更新。
+`/research/cards` 展示五只模拟持仓的建卡快照和按分析日期更新的收盘估值。选择“带入测算”可更新卡内测算股价，持仓和财务快照保持原样。
 绩效页包括 `/performance`（盈亏分析）、`/performance/decisions`（决策复盘）和
 `/performance/operations`（运行记录）。在绩效页，分析日期仅影响盈亏和行情质量，决策、
 运行日志、近期成交与数据源统计均为当前滚动窗口。
@@ -70,6 +70,7 @@ npm run dev
 | `GET /api/v1/operations?date=YYYY-MM-DD&source_health_days=7` | Watchlist 行业、交易记录、运行事件、数据源健康和近 90 天数据质量 |
 | `GET /api/v1/kill-switch/status` | 当前停机状态及触发/重置历史，不连接券商 |
 | `GET /api/v1/decision-cards` | 静态决策卡文件列表及可用性 |
+| `GET /api/v1/decision-cards/valuations?date=YYYY-MM-DD` | 五只标的的实际行情日期、收盘价、调整后市盈率与默认假设下的隐含利润年增速 |
 | `GET /api/v1/decision-cards/{html,pdf,zip}` | 固定白名单内的决策卡文件 |
 
 `date` 可省略，默认为运行机器的当前日期。历史日期只使用当时的日线 VIX，

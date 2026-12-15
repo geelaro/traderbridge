@@ -18,8 +18,10 @@ from api.schemas.research import (
     MonteCarloResponse,
     SignalHistoryResponse,
     DecisionCardsResponse,
+    CardValuationsResponse,
     StrategyComparisonResponse,
 )
+from api.services.card_valuations import SNAPSHOT, card_valuations
 from api.services.audit import build_signal_history
 from api.services.research import (
     BacktestUnavailable,
@@ -233,6 +235,23 @@ def decision_cards() -> dict:
             "url": f"/api/v1/decision-cards/{suffix}" if available else None,
         })
     return {"files": files}
+
+
+def _today() -> date:
+    return date.today()
+
+
+@router.get("/decision-cards/valuations", response_model=CardValuationsResponse)
+def valuations(
+    target_date: date | None = Query(default=None, alias="date"),
+    provider: DataProvider = Depends(get_provider),
+) -> dict:
+    day = target_date or _today()
+    if day < SNAPSHOT:
+        raise HTTPException(422, f"所选日期早于行情快照日，请选择 {SNAPSHOT} 或之后的日期")
+    if day > _today():
+        raise HTTPException(422, "请选择今天或之前的日期")
+    return card_valuations(day, provider)
 
 
 @router.get("/decision-cards/{format}")

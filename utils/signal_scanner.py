@@ -50,6 +50,7 @@ class SignalScanner:
         self.preview = preview
         self._data_cache: Dict[str, pd.DataFrame] = {}  # symbol → daily df
         self._weekly_cache: Dict[str, pd.DataFrame] = {}  # symbol → weekly df
+        self._spy_history: Dict[str, pd.DataFrame] = {}
         self._proxy_cache: Optional[pd.DataFrame] = None  # shared proxy for ensemble
 
     # ------------------------------------------------------------------
@@ -81,6 +82,7 @@ class SignalScanner:
         results: List[dict] = []
         self._data_cache.clear()
         self._weekly_cache.clear()
+        self._spy_history.clear()
 
         # --- watchlist symbols -------------------------------------------------
         for item in config.get("watchlist", []):
@@ -108,6 +110,7 @@ class SignalScanner:
 
         self._data_cache.clear()
         self._weekly_cache.clear()
+        self._spy_history.clear()
         self._proxy_cache = None
         return results
 
@@ -170,6 +173,18 @@ class SignalScanner:
             strat_params = item.get("_strategy_params", {}).get(strat_name, {})
             if strat_name == active_strat:
                 strat_params = {**strat_params, **item.get("params", {})}
+            if strat_name == "spy_ma_breakout" and "spy_df" not in strat_params:
+                # Share one SPY history per scan, including a failed lookup. Retry next scan.
+                period = int(strat_params.get("ma_period", 200))
+                since = (pd.Timestamp(start) - pd.Timedelta(days=2 * period)).date().isoformat()
+                if since not in self._spy_history:
+                    try:
+                        history = self.provider.get_daily("SPY", start=since, end=target_date)
+                    except Exception as exc:
+                        logger.warning("SPY 行情不可用，暂停突破开仓：%s", exc)
+                        history = None
+                    self._spy_history[since] = history if history is not None else pd.DataFrame()
+                strat_params = {**strat_params, "spy_df": self._spy_history[since]}
             strategy = STRATEGY_MAP[strat_name](**strat_params)
             try:
                 df_sig = strategy.calculate_indicators(df, df_weekly=df_weekly)
@@ -192,6 +207,10 @@ class SignalScanner:
                     val = df_sig[col].iloc[last_idx]
                     if isinstance(val, (float, int)) and not pd.isna(val):
                         indicators[col] = round(float(val), 4)
+
+            if "SPY_available" in df_sig:
+                indicators["SPY_available"] = float(df_sig["SPY_available"].iloc[-1])
+                indicators["SPY_pass"] = float(df_sig["SPY_pass"].iloc[-1])
 
             # Persist to cache if available
             if self.cache is not None:

@@ -43,7 +43,7 @@ from utils.bootstrap import setup_runtime
 setup_runtime()
 import numpy as np
 import pandas as pd
-import toml
+from utils.env import load_toml
 
 from data import DataProvider
 from engine.trader import BacktestEngine
@@ -158,7 +158,7 @@ def load_watchlist_active(config_path: str = "watchlist.toml") -> dict[str, str]
     path = Path(config_path)
     if not path.is_file():
         return {}
-    cfg = toml.load(path)
+    cfg = load_toml(path)
     result = {}
     for w in cfg.get("watchlist", []):
         sym = w.get("symbol", "").upper()

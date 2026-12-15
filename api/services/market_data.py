@@ -10,7 +10,7 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
-def fetch_closes(symbols, start: str, end: str, provider) -> tuple[pd.DataFrame, dict[str, str]]:
+def fetch_closes(symbols, start: str, end: str, provider, *, min_samples: int = 2) -> tuple[pd.DataFrame, dict[str, str]]:
     closes = {}
     dates = {}
     for symbol in dict.fromkeys(symbols):
@@ -27,7 +27,7 @@ def fetch_closes(symbols, start: str, end: str, provider) -> tuple[pd.DataFrame,
         series = pd.to_numeric(frame["Close"], errors="coerce")
         series = series.replace([np.inf, -np.inf], np.nan).dropna()
         series = series[series > 0]
-        if len(series) < 2:
+        if len(series) < min_samples:
             continue
         closes[symbol] = series
         dates[symbol] = pd.Timestamp(series.index[-1]).date().isoformat()
