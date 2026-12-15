@@ -18,13 +18,8 @@ from api.services.today import build_market_state, build_positions, build_signal
 from data import DataProvider
 from data.cache import CacheManager
 from utils import load_toml
+from utils.market_calendar import latest_close
 from utils.notify import Notifier
-
-
-def latest_close(now: datetime) -> date:
-    """The NYSE calendar includes holidays, early closes and DST changes."""
-    closes = xcals.get_calendar("XNYS").schedule["close"]
-    return closes.loc[closes <= now].index[-1].date()
 
 
 def fmt(value, suffix=""):

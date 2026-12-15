@@ -17,6 +17,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+# API test clients must not start live market scans.
+os.environ["TRADERBRIDGE_DAILY_ARCHIVE"] = "0"
+
 # Isolate test database from production (per-session temp file)
 import tempfile as _tempfile
 _test_db_dir = _tempfile.mkdtemp(prefix="traderbridge_test_")

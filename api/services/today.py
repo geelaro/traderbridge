@@ -109,7 +109,7 @@ def cnn_fear_greed(target_date: date) -> dict | None:
     return {"score": score, "rating": rating}
 
 
-def build_market_state(config: dict, target_date: date, provider) -> dict:
+def build_market_state(config: dict, target_date: date, provider, *, include_realtime=True) -> dict:
     """Compute market risk for the Today view."""
     end = target_date.isoformat()
     start = _start_date(config, target_date)
@@ -120,7 +120,7 @@ def build_market_state(config: dict, target_date: date, provider) -> dict:
     }
 
     realtime_vix = None
-    if target_date == date.today() and not frames["SPY"].empty and not frames["^VIX"].empty:
+    if include_realtime and target_date == date.today() and not frames["SPY"].empty and not frames["^VIX"].empty:
         try:
             realtime_vix = get_realtime_vix()
         except Exception as exc:

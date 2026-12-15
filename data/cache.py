@@ -33,7 +33,12 @@ OPS_SRC_BROKER = "broker"
 # Schema DDL — individual statements for safe execution
 # ======================================================================
 
+_ARCHIVE_TABLES = ("strategy_position_history", "portfolio_daily_snapshot", "market_state_history")
+
 _SCHEMA_DDL = [
+    *[f"""CREATE TABLE IF NOT EXISTS {table} (
+        scan_date TEXT PRIMARY KEY, recorded_at TEXT NOT NULL, payload TEXT NOT NULL
+    )""" for table in _ARCHIVE_TABLES],
     """CREATE TABLE IF NOT EXISTS ohlcv_daily (
         symbol   TEXT    NOT NULL,
         date     TEXT    NOT NULL,
@@ -992,6 +997,10 @@ class CacheManager(
 
     def _save_signal(self, scan_date, symbol, strategy, bar_date, signal, price, atr, indicators=""):
         self.init_schema()
+        self._write_signal(scan_date, symbol, strategy, bar_date, signal, price, atr, indicators)
+        self._commit()
+
+    def _write_signal(self, scan_date, symbol, strategy, bar_date, signal, price, atr, indicators=""):
         self.conn.execute(
             "DELETE FROM signal_history WHERE scan_date = ? AND symbol = ? AND strategy = ?",
             [scan_date, symbol.upper(), strategy],
@@ -1001,7 +1010,38 @@ class CacheManager(
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [scan_date, symbol.upper(), strategy, bar_date, signal, price, atr, indicators],
         )
-        self._commit()
+
+    def has_archive(self, day):
+        with self._lock:
+            self.init_schema()
+            return self.conn.execute(
+                "SELECT 1 FROM market_state_history WHERE scan_date=?", (day,)
+            ).fetchone() is not None
+
+    def save_archive(self, day, signals, positions, portfolio, market, *, replace=False):
+        """Publish all four datasets together, including explicit empty portfolios."""
+        with self._lock:
+            if self._batch_mode:
+                raise RuntimeError("Cannot archive inside a cache batch")
+            self.init_schema()
+            with self.conn:
+                self.conn.execute("BEGIN IMMEDIATE")
+                if not replace and self.conn.execute(
+                    "SELECT 1 FROM market_state_history WHERE scan_date=?", (day,)
+                ).fetchone():
+                    return False
+                if replace:
+                    self.conn.execute("DELETE FROM signal_history WHERE scan_date=?", (day,))
+                for row in signals:
+                    self._write_signal(**row)
+                stamp = self.conn.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
+                for table, payload in zip(_ARCHIVE_TABLES, (positions, portfolio, market)):
+                    self.conn.execute(
+                        f"INSERT OR REPLACE INTO {table} (scan_date, recorded_at, payload) VALUES (?,?,?)",
+                        (day, stamp, json.dumps(payload, ensure_ascii=False, allow_nan=False)),
+                    )
+            return True
+
 
     def query_signals(self, scan_date: str | None = None, symbol: str | None = None) -> list[dict]:
         query = "SELECT * FROM signal_history WHERE 1=1"

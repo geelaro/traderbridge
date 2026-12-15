@@ -15,12 +15,13 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from api.archive_scheduler import lifespan
 from api.dependencies import get_cache, get_config, get_provider
 from api.routes import holdings, performance, research, risk, settings, today
 
 __all__ = ["app", "get_cache", "get_config", "get_provider", "mount_dashboard"]
 
-app = FastAPI(title="TraderBridge Local API", version="1.0.0")
+app = FastAPI(title="TraderBridge Local API", version="1.0.0", lifespan=lifespan)
 
 
 @app.get("/api/v1/health")

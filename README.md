@@ -220,6 +220,21 @@ pipenv run python scripts/optimize.py --apply        # 写回符合条件且无�
 飞书发送需配置 `FEISHU_WEBHOOK`，或同时设置 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_CHAT_ID`。
 优化默认在最近一期样本外 Sharpe 较正均值下降超过 30% 时提出更新，阈值可用 `--opt-threshold` 调整。
 
+#### 每日收盘归档
+
+启动 Dashboard API 时自动开启每日归档，无需另起脚本。关闭 API 时停止计时，若正在扫描则等待本次归档结束。多个 API worker 共用同一数据库时，只有一个负责调度，其余可在它退出后接管。数据库旁的 `*.archive.db` 仅用于进程互斥。需要关闭自动归档时，在启动 API 前设置 `TRADERBRIDGE_DAILY_ARCHIVE=0`。
+
+每天北京时间 06:30 按纽约证券交易所日历选取最近已收盘的交易日，扫描观察列表的主策略和监控策略。周末、休市或重启遇到已归档的日期会跳过。启动时只检查最近一次到期的任务，API 停止期间无法定时运行。任务不发送飞书消息，也不下单。
+
+信号保存在 `signal_history`。策略持仓、截至该交易日的手工持仓和收盘市场环境分别保存在 `strategy_position_history`、`portfolio_daily_snapshot` 和 `market_state_history`，三张表按 `scan_date` 保存 JSON 格式的 `payload` 和 UTC 写入时间 `recorded_at`。可在市场环境的 `archive_gaps` 查看缺口。完全没有信号时不写入归档。
+
+```bash
+pipenv run python scripts/daily_archive.py                    # 单次检查最近到期的交易日
+pipenv run python scripts/daily_archive.py --date 2026-06-01  # 补录指定交易日
+```
+
+补录使用当前观察列表、策略配置和手工账本。只有明确要覆盖当天全部历史信号和快照时，才在指定日期后加 `--replace`。
+
 ### 6. 周报推送
 
 ```bash
