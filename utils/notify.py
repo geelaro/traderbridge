@@ -285,6 +285,14 @@ class Notifier:
         )
         return self._send({"msg_type": "interactive", "card": card})
 
+    def closing_brief(self, day: str, sections: list[tuple[str, str]]) -> bool:
+        """Deliver exactly the sections shown in the closing brief preview."""
+        card = self._mk_card(
+            title=f"美股收盘简报 · {day}", color=COLOR["info"],
+            elements=[self._mk_field(label, text) for label, text in sections],
+        )
+        return self._send({"msg_type": "interactive", "card": card})
+
     def daily_card(
         self,
         pnl_by_strategy: dict = None,

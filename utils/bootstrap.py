@@ -16,7 +16,7 @@ would use the wrong backend and headless deployments would crash.
 
 New flow
 --------
-Each ENTRY POINT (live_trader.py, daily.py, api/main.py, scripts/*.py,
+Each ENTRY POINT (live_trader.py, scripts/daily_scan.py, api/main.py, scripts/*.py,
 tests/conftest.py) calls :func:`setup_runtime` exactly once at top, BEFORE
 any business import.  Library modules no longer need the ``import utils``
 ceremony — they can just ``import matplotlib`` directly.

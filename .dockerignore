@@ -17,3 +17,7 @@ htmlcov/
 .coverage
 .idea/
 .vscode/
+
+# Local development tools and generated frontend files
+.agents/
+frontend/node_modules/

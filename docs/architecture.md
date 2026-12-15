@@ -16,7 +16,9 @@
 |---|---|
 | `api.main:app` | 注册 HTTP 接口；如果已有前端构建，提供静态资源和页面深链接 |
 | `frontend/src/main.tsx` | 挂载 React；开发时 Vite 代理 API |
-| `daily.py` | 日常行情与信号扫描 |
+| `scripts/daily_scan.py` | 扫描、归档、历史查询及动作通知 |
+| `scripts/daily_report.py` | 收盘简报预览及可选飞书发送 |
+| `scripts/optimize.py` | 滚动优化预览及显式更新配置 |
 | `live_trader.py` | 交易桥梁，独立运行 |
 | `scripts/` | 周报、诊断、研究及本地手动控制 |
 
@@ -31,7 +33,9 @@ frontend/src/{today,research,performance,risk,settings}
                     -> api/services/ -> analysis/ -> engine/ -> strategy/
                                       -> data/ -> utils/
 
-daily.py       -> data/ + strategy/ + utils/
+scripts/daily_report.py -> api/services/ + utils/notify.py
+scripts/optimize.py -> engine/optimize.py
+scripts/daily_scan.py -> data/ + strategy/ + utils/
 live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 ```
 
@@ -317,6 +321,6 @@ Python 默认会用 ERROR 级别 log,推送大量噪音卡片。
 ## 十、相关文档
 
 - [README.md](../README.md) — 项目介绍 + 快速开始
-- [ROADMAP.md](../ROADMAP.md) — 开发进度跟踪
+- [ROADMAP.md](ROADMAP.md) — 开发进度跟踪
 - [AGENTS.md](../AGENTS.md) — 模块速查 + 设计原则
 - [strategy/STRATEGY_GUIDE.md](../strategy/STRATEGY_GUIDE.md) — 策略库使用指南

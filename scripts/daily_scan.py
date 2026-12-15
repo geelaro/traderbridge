@@ -1,17 +1,18 @@
 """Daily scanner — fetch latest data, run strategies, output today's signals.
 
-Usage:  pipenv run python daily.py          # scan today
-        pipenv run python daily.py --date 2026-05-10  # scan specific day
-        pipenv run python daily.py --history          # show recent signals
+Usage:  pipenv run python scripts/daily_scan.py          # scan today
+        pipenv run python scripts/daily_scan.py --date 2026-05-10  # scan specific day
+        pipenv run python scripts/daily_scan.py --history          # show recent signals
 """
 
 import argparse
 import os
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
-# Runtime bootstrap — MUST run before matplotlib / dotenv-aware imports.
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 from utils.bootstrap import setup_runtime
 setup_runtime()
 
@@ -205,12 +206,13 @@ def print_summary(results: list[dict]):
 # History viewer
 # ---------------------------------------------------------------------------
 
-def show_history(cache: CacheManager = None, days: int = 7):
+def show_history(cache: CacheManager = None, days: int = 7, *, end: date | None = None):
     """Display recent signal history from the cache."""
     if cache is None:
         cache = CacheManager()
-    since = (date.today() - timedelta(days=days)).isoformat()
-    rows = cache.query_signals(scan_date=since)
+    end = end or date.today()
+    since = (end - timedelta(days=days - 1)).isoformat()
+    rows = [r for r in cache.query_signals(scan_date=since) if r["scan_date"] <= end.isoformat()]
     if not rows:
         print(f"近 {days} 天无扫描记录")
         return
@@ -230,102 +232,25 @@ def show_history(cache: CacheManager = None, days: int = 7):
 # CLI entry point
 # ---------------------------------------------------------------------------
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="traderbridge daily signal scanner")
-    parser.add_argument("--date", type=str, help="Target date (YYYY-MM-DD), default today")
+    parser.add_argument("--date", type=date.fromisoformat, help="Target date (YYYY-MM-DD), default today")
     parser.add_argument("--history", action="store_true", help="Show recent signal history")
     parser.add_argument("--config", type=str, default="watchlist.toml", help="Config file path")
     parser.add_argument("--notify", action="store_true", help="Send signal card via Feishu")
-    parser.add_argument("--optimize", action="store_true", help="Walk-forward re-optimize and update params if OOS degraded")
-    parser.add_argument("--opt-threshold", type=float, default=0.3,
-                        help="Sharpe degradation threshold for auto-update (default 30%%)")
-    args = parser.parse_args()
-
-    # Ensure we run from the project root
-    os.chdir(Path(__file__).parent)
-
-    config = load_config(args.config)
-    target_date = args.date or date.today().isoformat()
-
+    args = parser.parse_args(argv)
+    os.chdir(ROOT)
     if args.history:
-        cache = CacheManager()
-        show_history(cache, target_date)
+        show_history(end=args.date)
         return
 
-    provider = DataProvider()
-    cache = CacheManager()
-    results = scan_day(config, target_date=target_date, provider=provider, cache=cache)
-
+    target_date = (args.date or date.today()).isoformat()
+    results = scan_day(load_config(args.config), target_date=target_date)
     print_summary(results)
-
-    if args.notify and results:
-        notifier = Notifier()
-        signals_with_signal = [r for r in results if has_action(r)]
-        if signals_with_signal:
-            notifier.signal_card(signals_with_signal)
-
-    # --- optional: walk-forward re-optimization -------------------------------
-    if args.optimize:
-        _run_optimize_and_update(config, args, target_date)
-
-
-def _run_optimize_and_update(config: dict, args, target_date: str):
-    """Run walk-forward optimization on active strategies and auto-update
-    watchlist.toml if OOS Sharpe has degraded beyond *opt_threshold*."""
-    from engine.optimize import walk_forward
-    from utils import save_toml
-
-    watchlist = config.get("watchlist", [])
-    strategy_params = config.get("strategy", {})
-    updated = False
-
-    for item in watchlist:
-        active = item.get("active", "")
-        if not active or active == "enhanced_macd":
-            continue
-        if isinstance(active, list):  # ensemble — optimise members individually
-            continue
-        sym = item["symbol"]
-        current_params = strategy_params.get(active, {})
-
-        print(f"\n  滚动优化: {active} @ {sym}")
-        try:
-            result = walk_forward(active, sym, metric="sharpe")
-        except Exception as e:
-            logger.warning("优化失败 %s/%s: %s", active, sym, e)
-            continue
-
-        if not result.get("windows"):
-            continue
-
-        # Aggregate OOS performance
-        oos_sharpe = result.get("sharpe", 0)
-        # Best params from last window
-        last_window = result["windows"][-1]
-        new_params = last_window.get("best_params", {})
-
-        if not new_params or new_params == current_params:
-            continue
-
-        # Compare: if last window's OOS sharpe < threshold relative to
-        # historic average, the params have degraded.
-        window_sharpes = [w.get("test_sharpe", 0) for w in result["windows"]]
-        avg_sharpe = sum(window_sharpes) / len(window_sharpes) if window_sharpes else 0
-        last_sharpe = window_sharpes[-1] if window_sharpes else 0
-
-        if avg_sharpe > 0 and last_sharpe < avg_sharpe * (1 - args.opt_threshold):
-            logger.info("参数退化: %s Sharpe %.2f → %.2f (最新), 自动更新", active, avg_sharpe, last_sharpe)
-            print(f"  ! {active} 参数退化 (Sharpe {avg_sharpe:.2f} → {last_sharpe:.2f}), 更新为: {new_params}")
-            strategy_params[active] = new_params
-            updated = True
-        else:
-            print(f"  {active} OOS Sharpe {oos_sharpe:.2f}, 参数稳定, 无需更新")
-
-    if updated:
-        config["strategy"] = strategy_params
-        save_toml(args.config, config)
-        print(f"\n  已更新 {args.config}")
-        logger.info("watchlist.toml 参数已自动更新")
+    if args.notify:
+        actions = [r for r in results if has_action(r)]
+        if actions and not Notifier(async_mode=False).signal_card(actions, scan_date=target_date):
+            raise SystemExit("飞书信号发送失败，请检查配置和日志")
 
 
 if __name__ == "__main__":

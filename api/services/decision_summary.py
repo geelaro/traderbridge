@@ -107,6 +107,11 @@ def _verdict(market: dict, paused: bool, pause_reason: str,
 def build_decision_summary(config: dict, target_date: date, provider, cache) -> dict:
     market = build_market_state(config, target_date, provider)
     scan = build_signals(config, target_date, provider)
+    return summarize_scan(config, target_date, provider, cache, market, scan)
+
+
+def summarize_scan(config, target_date: date, provider, cache, market: dict, scan: dict) -> dict:
+    """Share the same market and scan observations across all sections of a brief."""
     signals = scan["items"]
     errors = [*market["errors"], *scan["errors"]]
     try:

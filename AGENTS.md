@@ -36,7 +36,7 @@ See [project map](README.md#项目结构). Keep dashboard features aligned acros
 `api/services/`, and dependency providers in `api/dependencies.py`.
 Run `pipenv run pytest tests/web -q` and `npm --prefix frontend run build` for dashboard changes.
 
-Entry points: `live_trader.py`, `daily.py`, `api/main.py`, `scripts/weekly_risk_report.py`. The API is imported as `api.main:app`.
+Entry points: `live_trader.py`, `scripts/daily_scan.py`, `scripts/daily_report.py`, `scripts/optimize.py`, `api/main.py`, `scripts/weekly_risk_report.py`. The API is imported as `api.main:app`.
 
 ## Runtime bootstrap
 
@@ -240,7 +240,7 @@ compatibility with the 7 other call sites that hadn't been migrated.
 
 | Table | Writers | Readers |
 |-------|---------|---------|
-| `ohlcv_daily`, `signal_history` | `data/` providers, `daily.py` | everywhere |
+| `ohlcv_daily`, `signal_history` | `data/` providers, `scripts/daily_scan.py` | everywhere |
 | `trade_pnl`, `order_log`, `slippage_log` | `live/order_manager` (via `live_trader.py`) | dashboard, analysis, reports |
 | `decision_history` | `live/decision_logger` (via `live_trader.py` + KillSwitch) | dashboard `decision_review` |
 | `alert_history` | `live/risk_alerts`, `live/kill_switch` | dashboard `alert_history` |
@@ -290,7 +290,7 @@ grep -rn "Broker\b" engine/ \
 # Who may IMPORT broker — broader (need types/factory)
 # Who may CALL broker.submit_order — narrower (only live_trader daemon + KillSwitch)
 grep -rn "from broker\|^import broker\b" \
-  | grep -v "^live/\|^scripts/\|^broker/\|^tests/\|^engine/\|^live_trader.py\|^daily.py\|^analysis/"
+  | grep -v "^live/\|^scripts/\|^broker/\|^tests/\|^engine/\|^live_trader.py\|^analysis/"
 # should be empty
 
 # Critical: broker.submit_order calls — should only appear in:
@@ -318,7 +318,7 @@ CI.  Don't suppress.
 1. Run all tests first: `pipenv run pytest tests/ -v`
 2. Check golden tests pass (CI gate)
 3. Dry-run with mock broker: `pipenv run python live_trader.py --broker mock`
-4. Verify signals with daily scan: `pipenv run python daily.py`
+4. Verify signals with daily scan: `pipenv run python scripts/daily_scan.py`
 5. Only then run with futu: `pipenv run python live_trader.py --broker futu --daemon`
 
 ## UI/UX Design Rules

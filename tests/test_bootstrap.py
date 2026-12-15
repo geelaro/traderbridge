@@ -11,7 +11,9 @@ from utils import bootstrap
 
 _RUNTIME_ENTRYPOINTS = (
     "api/main.py",
-    "daily.py",
+    "scripts/daily_scan.py",
+    "scripts/daily_report.py",
+    "scripts/optimize.py",
     "live_trader.py",
     "scripts/check_golden_drift.py",
     "scripts/compare_factor_attribution.py",

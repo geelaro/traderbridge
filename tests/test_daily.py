@@ -1,4 +1,4 @@
-"""Tests for daily.py — config loading, scan_day, signal history."""
+"""Tests for scripts/daily_scan.py — config loading, scan_day, signal history."""
 
 import json
 import os
@@ -9,7 +9,7 @@ from unittest.mock import patch, MagicMock
 import pandas as pd
 import pytest
 
-from daily import load_config, scan_day, show_history, print_summary
+from scripts.daily_scan import load_config, scan_day, show_history, print_summary
 from data.cache import CacheManager
 from data.protocol import DataSource, OHLCV_COLUMNS
 
@@ -158,10 +158,9 @@ class TestShowHistory:
     def test_with_data(self, temp_cache, capsys):
         temp_cache.save_signal("2025-01-15", "AAPL", "weekly_macd",
                                "2025-01-15", 1, 195.0, 5.0, "")
-        show_history(cache=temp_cache, days=30)
+        show_history(cache=temp_cache, days=30, end=date(2025, 1, 15))
         captured = capsys.readouterr()
-        # Assert UTF-8 content without relying on Chinese encoding
-        assert "AAPL" in captured.out or "30" in captured.out
+        assert "AAPL" in captured.out
 
 
 # ===================================================================

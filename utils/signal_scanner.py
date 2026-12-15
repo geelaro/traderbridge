@@ -1,4 +1,4 @@
-"""Shared signal-scanning engine — used by daily.py and live_trader.py.
+"""Shared signal-scanning engine — used by scripts/daily_scan.py and live_trader.py.
 
 Extracted from the ~70% duplicated logic that both entry points previously
 reimplemented: fetch bar data per symbol, run each strategy on it, and

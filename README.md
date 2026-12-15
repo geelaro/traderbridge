@@ -109,6 +109,8 @@
 
 ## 项目结构
 
+[架构说明](docs/architecture.md) · [开发计划](docs/ROADMAP.md)
+
 从仓库根目录运行命令。Python 业务包保持平级，网页通过 API 调用业务模块。
 
 | 任务 | 从哪里开始 |
@@ -117,8 +119,8 @@
 | 新增或修改接口 | `api/main.py` 注册路由和前端资源，`api/dependencies.py` 提供行情、缓存和配置 |
 | 调整数据处理 | `api/services/` 组合数据，`analysis/` 做纯计算，`data/` 负责行情与 SQLite |
 | 开发策略与回测 | `strategy/` 策略，`engine/` 回测与优化，`utils/` 共享工具 |
-| 日常扫描和交易 | `daily.py` 扫描；`live_trader.py`、`live/`、`broker/` 独立于网页运行 |
-| 本地工具 | `scripts/` 周报、手动暂停、诊断和研究脚本 |
+| 日常扫描和交易 | `scripts/daily_scan.py` 扫描；`live_trader.py`、`live/`、`broker/` 独立于网页运行 |
+| 本地工具 | `scripts/` 日报、周报、优化、手动暂停、诊断和研究脚本 |
 | 回归检查 | `pipenv run pytest tests/web -q` 检查看板，`pipenv run pytest -q` 跑全量 |
 
 | 功能 | 前端（frontend/src） | 接口（api/routes） | 响应模型（api/schemas） |
@@ -194,13 +196,23 @@ pipenv run python analysis/param_robustness.py -s weekly_macd_kdj --symbol AAPL
 pipenv run python analysis/param_robustness.py -s weekly_macd_kdj --symbol AAPL --sizing-mode risk_budget
 ```
 
-### 5. 每日扫描（5 min）
+### 5. 日常扫描、简报与参数优化
 
 ```bash
-pipenv run python daily.py              # 今日信号
-pipenv run python daily.py --history    # 近 7 天历史
-pipenv run python daily.py --optimize   # 扫描 + 滚动优化
+pipenv run python scripts/daily_scan.py              # 今日信号
+pipenv run python scripts/daily_scan.py --history    # 近 7 天历史
+pipenv run python scripts/daily_scan.py --notify     # 归档，仅有动作时通知飞书
+pipenv run python scripts/daily_report.py            # 预览最近已收盘美股交易日的简报
+pipenv run python scripts/daily_report.py --notify   # 即使没有动作也发送简报
+pipenv run python scripts/optimize.py                # 预览滚动优化结果
+pipenv run python scripts/optimize.py --apply        # 写回符合条件且无冲突的参数
 ```
+
+原根目录的 `daily.py` 已拆分。旧定时任务请改用上述入口，原来的 `--optimize` 流程需要分别运行扫描和优化。
+三个命令都支持 `--config` 和 `--date YYYY-MM-DD`。扫描默认使用系统日期，历史查询包含截止日在内的七个自然日。
+日报基于纽约证券交易所日历，支持节假日和提前收盘，只读取模拟持仓和分析结果，不归档信号，不连接实盘账户。重复使用 `--notify` 会重复发送。
+飞书发送需配置 `FEISHU_WEBHOOK`，或同时设置 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_CHAT_ID`。
+优化默认在最近一期样本外 Sharpe 较正均值下降超过 30% 时提出更新，阈值可用 `--opt-threshold` 调整。
 
 ### 6. 周报推送
 
@@ -358,7 +370,7 @@ result.summary()
 - [ ] `param_robustness` 评级 ROBUST 或 STABLE，非 OVERFIT
 - [ ] `cost_sensitivity` 评级 A 或 B（10bp/3bp 佣金下仍盈利）
 - [ ] `risk_budget` 模式 MaxDD < 15%（扛得住）
-- [ ] `daily.py` 能正常输出今日信号，无数据缺失告警
+- [ ] `scripts/daily_scan.py` 能正常输出今日信号，无数据缺失告警
 - [ ] FutuOpenD 已启动（如用富途）— `ps aux | grep FutuOpenD`
 - [ ] 飞书 Webhook 已配置（如用通知）— `echo $FEISHU_WEBHOOK`
 - [ ] MockBroker dry-run 先跑一周，确认无异常
@@ -511,7 +523,7 @@ horizon    n   median    win%   sharpe
 | 日志文件 | 写入者 | 格式 |
 |---------|--------|------|
 | `logs/live.log` | live_trader.py | JSON 行（Loki/ELK 可解析） |
-| `logs/daily.log` | daily.py | JSON 行 |
+| `logs/daily.log` | scripts/daily_scan.py | JSON 行 |
 | `logs/traderbridge.log` | 全部模块 | JSON 行 |
 
 ### Docker 部署
