@@ -112,7 +112,7 @@
 
 ## 项目结构
 
-[架构说明](docs/architecture.md) · [开发计划](docs/ROADMAP.md)
+[架构说明](docs/architecture.md) · [PIOS 长期开发计划](docs/pios/pios-v1.md) · [开发计划进度书](docs/pios/pios-progress.md) · [项目路线图](docs/ROADMAP.md)
 
 从仓库根目录运行命令。Python 业务包保持平级，网页通过 API 调用业务模块。
 
