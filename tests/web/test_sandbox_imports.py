@@ -8,6 +8,7 @@ from api.services import local_actions
 from data.ledger_backup import backup, restore
 
 BASE = "/api/v1/sandbox/accounts/"
+RECONCILE = "/api/v1/sandbox/reconciliation"
 HEADER = "external_id,symbol,day,kind,quantity,price,fee\n"
 ROW = "x1,GOOGL,2025-02-03,opening,10,50,0\n"
 
@@ -38,6 +39,7 @@ def confirm(client, token, account="A"):
 def test_sandbox_only_and_local(client):
     with TestClient(app) as normal:
         assert normal.get(BASE + "A").status_code == 404
+        assert normal.get(RECONCILE).status_code == 404
     assert client.get(BASE + "C").status_code == 422
     url = BASE + "A/preview"
     assert client.post(url, json={"text": HEADER + ROW}, headers={"Origin": "https://bad.invalid"}).status_code == 403
@@ -71,6 +73,44 @@ def test_two_accounts_and_conflicts(client):
     token = preview(client, rows="x2,GOOGL,2025-02-04,buy,1,50,2")["token"]
     local_actions.WATCHLIST.write_text('[[watchlist]]\nsymbol="KO"\n')
     assert confirm(client, token).status_code == 409
+
+
+def test_reconciliation_is_read_only_and_keeps_costs_separate(client, tmp_path):
+    response = client.get(RECONCILE)
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    assert [a["status"] for a in response.json()["accounts"]] == ["missing", "missing"]
+    assert not list(tmp_path.glob("*.db"))
+    assert confirm(client, preview(client)["token"]).is_success
+    partial = client.get(RECONCILE).json()
+    assert partial["sandbox"] and not partial["all_accounts_populated"]
+    # The same source ID in the second account must not be deduplicated.
+    other = preview(client, "B", ROW.replace(",50,", ",75,"))
+    assert confirm(client, other["token"], "B").is_success
+    sale = preview(client, rows="x2,GOOGL,2025-02-04,sell,2,60,1")
+    batch = confirm(client, sale["token"]).json()["batch"]
+    summary = client.get(RECONCILE).json()
+    assert summary["all_accounts_populated"]
+    assert summary["balances"] == [dict(symbol="GOOGL", quantity="18", basis="1150", realized="19")]
+    a, b = summary["accounts"]
+    assert "entries" not in a
+    assert [acc["balances"][0]["basis"] for acc in (a, b)] == ["400", "750"]
+    detail = client.get(RECONCILE, params={"symbol": "googl"}).json()
+    row = detail["accounts"][0]["entries"][1]
+    assert (row["external_id"], row["batch"], row["source_line"], row["realized"]) == ("x2", batch, 2, "19")
+    assert client.post(BASE + "A/undo", json=dict(batch=batch, revision=a["revision"])).is_success
+    result = client.get(RECONCILE, params={"symbol": "GOOGL"}).json()
+    assert result["balances"] == [dict(symbol="GOOGL", quantity="20", basis="1250", realized="0")]
+    assert result["accounts"][0]["entries"][1]["undone_at"]
+    assert result["accounts"][1] == detail["accounts"][1]
+
+
+def test_reconciliation_rejects_broken_source_links(client, tmp_path):
+    from data import holdings
+
+    assert confirm(client, preview(client)["token"]).is_success
+    with holdings.ledger(tmp_path / "sample-A.db", writing=True) as db:
+        db.execute("UPDATE manual_imports SET undone_at=CURRENT_TIMESTAMP")
+    assert client.get(RECONCILE).status_code == 409
 
 
 def test_restore_preserves_batch_history_and_undo(client, tmp_path):

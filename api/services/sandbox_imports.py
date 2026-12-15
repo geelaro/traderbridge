@@ -3,6 +3,7 @@
 import csv
 import io
 import re
+import sqlite3
 from datetime import date
 
 from fastapi import HTTPException
@@ -29,6 +30,32 @@ def account_book(path):
         rows = holdings.entries(db)
         return dict(revision=holdings.revision(rows), balances=totals(holdings.balances(rows)),
                     batches=ledger_imports.batches(db))
+
+
+def reconcile(paths, symbol=None):
+    """Replay each ledger separately so a sale only consumes that account's basis."""
+    accounts, combined = [], {}
+    for account, path in paths.items():
+        try:
+            rows = ledger_imports.read_imports(path)
+            positions = holdings.balances(rows or [])
+        except (sqlite3.Error, holdings.LedgerConflict) as exc:
+            raise HTTPException(409, f"账户 {account} 账本或导入记录异常，无法对账") from exc
+        item = dict(account=account, revision=holdings.revision(rows or []),
+                    status="ready" if positions else "empty" if rows is not None else "missing",
+                    balances=totals(positions))
+        if symbol:
+            item["entries"] = [
+                {**row, "realized": str(row["realized"]) if "realized" in row else None}
+                for row in rows or [] if row["symbol"] == symbol
+            ]
+        accounts.append(item)
+        for code, position in positions.items():
+            amounts = combined.setdefault(code, {})
+            for key in ("quantity", "basis", "realized"):
+                amounts[key] = amounts.get(key, 0) + position[key]
+    return dict(sandbox=True, accounts=accounts, balances=totals(combined),
+                all_accounts_populated=all(a["status"] == "ready" for a in accounts))
 
 
 def _parse(text, db, config, positions):

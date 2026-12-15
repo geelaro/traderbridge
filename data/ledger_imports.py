@@ -1,8 +1,27 @@
 """Batch metadata in a single isolated account ledger."""
 
+import sqlite3
+from contextlib import closing
 from uuid import uuid4
 
 from data import holdings
+
+
+def read_imports(path):
+    """Read one account's entries and source references in the same snapshot."""
+    if not path.exists():
+        return None
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        rows = [dict(row) for row in db.execute("""
+            SELECT e.*, i.batch, i.external_id, i.source_line, i.undone_at
+            FROM manual_entries e LEFT JOIN manual_imports i ON e.id = i.id
+            ORDER BY e.id
+        """)]
+    for row in rows:
+        if not row["batch"] or bool(row["cancelled"]) != (row["undone_at"] is not None):
+            raise holdings.LedgerConflict("导入来源缺失或撤销状态不一致")
+    return rows
 
 
 def init_imports(db):
