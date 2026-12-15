@@ -91,6 +91,22 @@ demo-2,GOOGL,2025-02-04,sell,2,60,1
 - `?symbol=GOOGL` 保留完整汇总，另在每户的 `entries` 列出该标的流水、批次、外部编号和 CSV 行号。已撤销行保留供核对，不参与余额计算。来源缺失或撤销状态冲突时返回 409。
 - 两个样本库分别读取，非跨库原子快照。核对期间如发生并发导入或撤销，请重新查询并核对各户版本。
 
+### 持久化分户账本
+
+R02A 本机试验接口默认关闭。仅用合成样本验证。先按上文设置 `TRADERBRIDGE_OWNER_PASSWORD`，再将 `TRADERBRIDGE_ACCOUNTS_DB` 设为当前用户私有目录下独立的绝对路径，例如 PowerShell 中执行 `$env:TRADERBRIDGE_ACCOUNTS_DB = Join-Path $env:LOCALAPPDATA 'sample.pios.db'`。启动单进程工作台，绑定 127.0.0.1。演练服务不挂载此接口。首次登记创建文件，查询不会建库。
+
+所有接口限已登录的 owner。POST 使用 JSON，并设置 `Origin: http://127.0.0.1:8000` 和 `X-TraderBridge-Action: confirm`。以下路径相对 `/api/v1/accounts`。
+
+| 请求 | 用法 |
+| --- | --- |
+| POST 根路径 | 传 `{"broker":"IBKR","alias":"样本甲"}`，返回随机编号 `id` 供后续路径使用。别名唯一，请勿填写账号或凭据 |
+| POST /{id}/preview | 手工示例 `{"external_id":"demo-1","symbol":"GOOGL","day":"2025-02-03","kind":"opening","quantity":"10","price":"50","fee":"0"}`。文件导入传 `{"text":"完整 CSV 文本"}`，沿用上文表头和编号规则，最多 128000 字符、500 条。任一行出错时返回行号和原因，整批不发令牌 |
+| POST /{id}/confirm | 核对预览后提交 `{"token":"预览令牌"}`。令牌绑定文件路径、账户、原文、该户版本与观察列表，单次有效，最长 15 分钟，服务重启后失效。写入失败整批回滚 |
+| GET 根路径 | 返回各户余额、版本 `revision`、最近有效批次 `last_batch` 与汇总。加 `?symbol=GOOGL` 追溯来源行和已撤销记录。各户在同一读取事务中独立计算成本，再按标的汇总 |
+| POST /{id}/undo | 提交该户的 `batch` 和当前 `revision`，只能撤销最近有效批次。保留原始流水与撤销时间，允许更正后复用编号 |
+
+候选来源为盈透（IBKR）、长桥（LONGPORT）、富途（FUTU）、嘉信（SCHWAB）和其他（OTHER）。均仅支持本地手工或通用 CSV 记账，未授权同步任何账户。启用时设置页会检查分户未清仓标的，阻止删除或换码。旧持仓页仍使用原手工账本。新库为明文 SQLite，现有手工账本加密备份工具不覆盖它，未迁移任何实账。
+
 ## 查询接口
 
 | 路径 | 内容 |

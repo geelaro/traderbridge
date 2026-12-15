@@ -69,7 +69,9 @@ class AccessLogFilter(logging.Filter):
     def filter(self, record):
         if isinstance(record.args, tuple) and len(record.args) == 5:
             client, method, target, protocol, status = record.args
-            record.args = (client, method, str(target).partition("?")[0], protocol, status)
+            path = str(target).partition("?")[0]
+            path = re.sub(r"^/api/v1/accounts/[^/]+", "/api/v1/accounts/[redacted]", path)
+            record.args = (client, method, path, protocol, status)
         return True
 
 

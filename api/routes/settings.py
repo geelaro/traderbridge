@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from api.dependencies import get_cache, get_config
 from api.schemas.settings import ConfigurationResponse
@@ -24,6 +24,6 @@ def configuration(config: dict = Depends(get_config)) -> dict:
 
 
 @router.post("/config/watchlist", dependencies=[Depends(actions.require_local)])
-def update_watchlist(change: actions.WatchlistChange, cache=Depends(get_cache)):
-    actions.change_watchlist(change, cache)
+def update_watchlist(request: Request, change: actions.WatchlistChange, cache=Depends(get_cache)):
+    actions.change_watchlist(change, cache, getattr(request.app.state, "accounts_db", None))
     return {"message": "观察列表已保存"}

@@ -85,3 +85,7 @@ def test_query_not_logged():
     assert AccessLogFilter().filter(record)
     assert "private-id" not in record.getMessage()
     assert "/api/v1/config" in record.getMessage()
+    record.args = ("localhost", "POST", "/api/v1/accounts/private-id/confirm", "1.1", 200)
+    assert AccessLogFilter().filter(record)
+    assert "private-id" not in record.getMessage()
+    assert "/accounts/[redacted]/confirm" in record.getMessage()

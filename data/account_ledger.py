@@ -1,0 +1,83 @@
+"""Opt-in local account books. No implicit migration from the manual ledger."""
+
+import sqlite3
+from contextlib import closing, contextmanager
+from uuid import uuid4
+
+from data.holdings import LedgerConflict
+
+
+def _initialize(db):
+    db.execute("""CREATE TABLE pios_accounts (
+        id TEXT PRIMARY KEY, broker TEXT NOT NULL, alias TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    db.execute("""CREATE TABLE pios_entries (
+        id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES pios_accounts(id),
+        external_id TEXT NOT NULL, batch TEXT NOT NULL, source_line INTEGER NOT NULL,
+        symbol TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
+        quantity TEXT NOT NULL, price TEXT NOT NULL, fee TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, undone_at TEXT
+    )""")
+    db.execute("""CREATE UNIQUE INDEX pios_active_ref ON pios_entries(account_id, external_id)
+                  WHERE undone_at IS NULL""")
+    db.execute("CREATE INDEX pios_history ON pios_entries(account_id, id)")
+    db.execute("PRAGMA user_version=1")
+
+
+@contextmanager
+def transaction(path, *, write=False, create=False):
+    """Use a single snapshot for all accounts. Only registration may create a file."""
+    mode = "rwc" if create else "rw" if write else "ro"
+    with closing(sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("BEGIN IMMEDIATE" if write or create else "BEGIN")
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if create and not tables and not version:
+            _initialize(db)
+        elif tables != {"pios_accounts", "pios_entries"} or version != 1:
+            raise LedgerConflict("文件不是兼容的独立分户账本")
+        yield db
+
+
+def register(db, broker, alias):
+    account = uuid4().hex
+    try:
+        db.execute("INSERT INTO pios_accounts(id, broker, alias) VALUES (?,?,?)",
+                   (account, broker, alias))
+    except sqlite3.IntegrityError as exc:
+        raise LedgerConflict("账户别名已存在") from exc
+    return account
+
+
+def accounts(db):
+    return [dict(row) for row in db.execute("SELECT * FROM pios_accounts ORDER BY rowid")]
+
+
+def history(db, account):
+    if not db.execute("SELECT 1 FROM pios_accounts WHERE id=?", (account,)).fetchone():
+        raise LedgerConflict("未知账户")
+    return [dict(row) for row in db.execute("""
+        SELECT *, undone_at IS NOT NULL AS cancelled
+        FROM pios_entries WHERE account_id=? ORDER BY id
+    """, (account,))]
+
+
+def insert(db, account, rows):
+    batch = uuid4().hex
+    db.executemany("""INSERT INTO pios_entries
+        (account_id, batch, external_id, source_line, symbol, day, kind, quantity, price, fee)
+        VALUES (:account, :batch, :external_id, :line, :symbol, :day, :kind, :quantity, :price, :fee)
+    """, (dict(row, account=account, batch=batch) for row in rows))
+    return batch
+
+
+def undo(db, account, batch):
+    latest = db.execute("""SELECT batch FROM pios_entries
+        WHERE account_id=? AND undone_at IS NULL ORDER BY id DESC LIMIT 1""", (account,)).fetchone()
+    if not latest or latest[0] != batch:
+        raise LedgerConflict("只能撤销本账户最近一批有效导入")
+    db.execute("""UPDATE pios_entries SET undone_at=CURRENT_TIMESTAMP
+        WHERE account_id=? AND batch=? AND undone_at IS NULL""", (account, batch))

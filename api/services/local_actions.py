@@ -4,6 +4,7 @@ from collections import OrderedDict
 from hashlib import sha256
 import json
 import os
+import sqlite3
 from pathlib import Path
 from secrets import token_urlsafe
 from threading import Lock
@@ -15,7 +16,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from analysis.risk_report import RiskReport, Section
-from data import holdings
+from data import account_ledger, holdings
 from data.asset_catalog import WATCHLIST_SYMBOL
 from strategy import STRATEGY_MAP
 from utils.env import atomic_write_toml
@@ -96,7 +97,21 @@ def revision(config):
     return sha256(encoded).hexdigest()
 
 
-def change_watchlist(change: WatchlistChange, cache):
+def _check_account_positions(path, symbol):
+    if path is None or not path.exists():
+        return
+    try:
+        with account_ledger.transaction(path) as db:
+            for account in account_ledger.accounts(db):
+                rows = account_ledger.history(db, account["id"])
+                position = holdings.balances(rows).get(symbol)
+                if position and position["quantity"] > 0:
+                    raise HTTPException(409, "分户账本仍有持仓，不能删除或更改代码")
+    except (sqlite3.Error, holdings.LedgerConflict) as exc:
+        raise HTTPException(409, "无法核对分户账本，未修改观察列表") from exc
+
+
+def change_watchlist(change: WatchlistChange, cache, accounts_db=None):
     import tomlkit
 
     with config_lock:
@@ -115,6 +130,7 @@ def change_watchlist(change: WatchlistChange, cache):
                 raise HTTPException(409, "原始标的不存在或重复")
             index = symbols.index(key)
             if change.operation == "delete" or change.symbol.strip().upper() != key:
+                _check_account_positions(accounts_db, key)
                 with holdings.ledger(cache.db_path) as db:
                     position = holdings.balances(holdings.entries(db)).get(key)
                 if position and position["quantity"] > 0:

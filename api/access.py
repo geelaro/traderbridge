@@ -38,5 +38,6 @@ class DashboardAccess:
         elif role == "reader" and scope["method"] not in {"GET", "HEAD", "OPTIONS"}:
             response = JSONResponse({"detail": "只读账户不能保存或发送"}, status_code=403)
         else:
+            scope.setdefault("state", {})["dashboard_role"] = role
             return await self.app(scope, receive, send)
         await response(scope, receive, send)

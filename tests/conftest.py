@@ -21,6 +21,7 @@ import pytest
 os.environ["TRADERBRIDGE_DAILY_ARCHIVE"] = "0"
 os.environ.pop("TRADERBRIDGE_OWNER_PASSWORD", None)
 os.environ.pop("TRADERBRIDGE_READER_PASSWORD", None)
+os.environ.pop("TRADERBRIDGE_ACCOUNTS_DB", None)
 
 # Isolate test database from production (per-session temp file)
 import tempfile as _tempfile

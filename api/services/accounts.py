@@ -1,0 +1,76 @@
+"""Persistent local books with per-account revisions and one-use confirmations."""
+
+from fastapi import HTTPException
+
+from api.services import local_actions
+from api.services.ledger_csv import HEADER, parse_rows, reconcile_rows, totals
+from api.schemas.accounts import ManualRow
+from data import account_ledger as ledger
+from data import holdings
+from utils.env import load_toml
+
+
+def register(path, body):
+    with ledger.transaction(path, create=True) as db:
+        account = ledger.register(db, body.broker, body.alias)
+    return dict(id=account, broker=body.broker, alias=body.alias)
+
+
+def overview(path, symbol):
+    if not path.exists():
+        return reconcile_rows({}, symbol, sandbox=False)
+    with ledger.transaction(path) as db:
+        accounts = ledger.accounts(db)
+        histories = {a["id"]: ledger.history(db, a["id"]) for a in accounts}
+    result = reconcile_rows(histories, symbol, sandbox=False)
+    for item, account in zip(result["accounts"], accounts, strict=True):
+        item.update(alias=account["alias"], broker=account["broker"])
+        item["last_batch"] = next((r["batch"] for r in reversed(histories[account["id"]])
+                                   if not r["cancelled"]), None)
+    return result
+
+
+def _check(text, config, history):
+    seen = {row["external_id"] for row in history if not row["cancelled"]}
+    positions = holdings.balances(history)
+    rows, errors = parse_rows(text, config, positions, seen)
+    return rows, errors, positions
+
+
+def preview(path, account, body):
+    text = body.as_csv(HEADER) if isinstance(body, ManualRow) else body.text
+    config = load_toml(local_actions.WATCHLIST)
+    with ledger.transaction(path) as db:
+        history = ledger.history(db, account)
+    rows, errors, positions = _check(text, config, history)
+    token = None
+    if not errors:
+        token = local_actions.remember(("account-import", path, account), (
+            text, holdings.revision(history), local_actions.revision(config),
+        ))
+    return dict(account=account, token=token, rows=rows, errors=errors,
+                balances=[] if errors else totals(positions))
+
+
+def confirm(path, account, token):
+    text, revision, config_revision = local_actions.consume(("account-import", path, account), token)
+    with local_actions.config_lock, ledger.transaction(path, write=True) as db:
+        config = load_toml(local_actions.WATCHLIST)
+        history = ledger.history(db, account)
+        if revision != holdings.revision(history) or config_revision != local_actions.revision(config):
+            raise HTTPException(409, "账户或观察列表已变化，请重新预览")
+        rows, errors, positions = _check(text, config, history)
+        if errors:
+            raise HTTPException(409, "流水校验失败，请重新预览")
+        batch = ledger.insert(db, account, rows)
+    return dict(account=account, batch=batch, revision=revision + len(rows), balances=totals(positions))
+
+
+def undo(path, account, body):
+    with local_actions.config_lock, ledger.transaction(path, write=True) as db:
+        if holdings.revision(ledger.history(db, account)) != body.revision:
+            raise HTTPException(409, "账户已变化，请刷新后重试")
+        ledger.undo(db, account, body.batch)
+        rows = ledger.history(db, account)
+        balances = totals(holdings.balances(rows))
+    return dict(account=account, revision=holdings.revision(rows), balances=balances)
