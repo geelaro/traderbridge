@@ -12,7 +12,7 @@ monitor = ["spy_ma_breakout"]
 
 [[watchlist]]
 symbol = "NVDA"
-name = "NVIDIA"
+name = "Nvidia"
 active = "weekly_macd_kdj"
 monitor = ["spy_ma_breakout"]
 
@@ -74,7 +74,7 @@ monitor = ["spy_ma_breakout"]
 symbol = "MSFT"
 name = "MSFT"
 active = "weekly_macd_kdj"
-monitor = []
+monitor = ["spy_ma_breakout"]
 
 [[watchlist]]
 symbol = "DRAM"
@@ -113,6 +113,11 @@ name = "Berkshire Hathaway B"
 active = "weekly_macd_kdj"
 monitor = ["spy_ma_breakout"]
 
+[[watchlist]]
+symbol = "SPCX"
+name = "SpaceX"
+active = "daily_macd_kdj"
+monitor = ["spy_ma_breakout", "turtle_trading"]
 [strategy.weekly_macd]
 macd_fast = 12
 macd_slow = 26
