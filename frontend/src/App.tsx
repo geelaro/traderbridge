@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Activity, ChartNoAxesCombined, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck } from "lucide-react";
+import { Activity, ChartNoAxesCombined, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck, Wallet } from "lucide-react";
 import { useApiResource } from "./api";
 import { localToday } from "./format";
 import type { DecisionSummary, MarketState, PositionsResponse, SignalsResponse } from "./types";
 import MarketSection from "./today/MarketSection";
 import PositionsSection from "./today/PositionsSection";
+import HoldingsPage from "./holdings/HoldingsPage";
 import SettingsPage from "./settings/SettingsPage";
 import RiskPage from "./risk/RiskPage";
 import PerformancePage from "./performance/PerformancePage";
@@ -14,6 +15,7 @@ import SummaryBand from "./today/SummaryBand";
 
 const pages = [
   { path: "/", title: "今日", icon: LayoutDashboard, component: null, dated: true },
+  { path: "/holdings", title: "持仓", icon: Wallet, component: HoldingsPage, dated: false },
   { path: "/research", title: "研究", icon: Search, component: ResearchPage, dated: true },
   { path: "/performance", title: "绩效", icon: ChartNoAxesCombined, component: PerformancePage, dated: true },
   { path: "/risk", title: "风控", icon: ShieldCheck, component: RiskPage, dated: true },

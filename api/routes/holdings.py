@@ -1,0 +1,28 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, Response
+
+from api.dependencies import get_cache, get_config, get_provider
+from api.schemas.holdings import Entry, Holdings, Quote, Undo
+from api.services import holdings, local_actions
+
+router = APIRouter()
+
+
+@router.get("/holdings", response_model=Holdings)
+def portfolio(response: Response, config=Depends(get_config), cache=Depends(get_cache)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return holdings.overview(config, cache)
+
+
+@router.post("/holdings", dependencies=[Depends(local_actions.require_local)])
+def record(change: Annotated[Entry | Undo, Body(discriminator="kind")], cache=Depends(get_cache)):
+    holdings.save(change, cache)
+    return {"message": "已撤销记录" if change.kind == "undo" else "已保存持仓记录"}
+
+
+@router.get("/holdings/quotes", response_model=dict[str, Quote])
+def quotes(response: Response, config=Depends(get_config), cache=Depends(get_cache),
+           provider=Depends(get_provider)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return holdings.quotes(config, cache, provider)

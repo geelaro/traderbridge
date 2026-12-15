@@ -16,7 +16,7 @@ def test_dashboard_serves_compiled_assets_and_deep_links_only(tmp_path):
     (dist / "private.txt").write_text("not public")
     mount_dashboard(app, dist)
     with TestClient(app) as client:
-        for path in ("/", "/settings", "/research/cards", "/performance/decisions", "/risk/report"):
+        for path in ("/", "/holdings", "/settings", "/research/cards", "/performance/decisions", "/risk/report"):
             assert client.get(path).text == "<main>Dashboard</main>"
         assert client.get("/assets/app.js").text == "void 0"
         for path in ("/private.txt", "/api/v1/missing", "/watchlist.toml", "/assets/missing"):

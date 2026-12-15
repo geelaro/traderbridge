@@ -52,6 +52,8 @@ npm run dev
 | `GET /api/v1/decision-summary?date=YYYY-MM-DD` | 今日风险、信号门禁、暂停状态和与上次持久化快照的风险差异；不保存新快照 |
 | `GET /api/v1/signals?date=YYYY-MM-DD` | 当日研究信号、实际 K 线日期、个股情绪、策略观察、接近触发提示和参考止损/止盈 |
 | `GET /api/v1/position-watch?date=YYYY-MM-DD` | 收盘价假设持仓、止损距离和个股情绪 |
+| `GET /api/v1/holdings` | 观察列表可选标的、持仓余额、流水和版本号 |
+| `GET /api/v1/holdings/quotes` | 当前持仓最近 30 天内的有效收盘价及日期 |
 | `GET /api/v1/backtest/single?symbol=AAPL&strategy=turtle_trading&years=4&date=YYYY-MM-DD` | 单标的回测、买入持有对照、交易与回撤 |
 | `GET /api/v1/research/strategy-comparison?symbol=AAPL&strategy=turtle_trading&strategy=weekly_macd_kdj&years=4` | 多策略 Sharpe、收益、回撤、胜率对照 |
 | `GET /api/v1/backtest/portfolio?strategy=turtle_trading&allocation=dynamic_equal&years=4&date=YYYY-MM-DD` | Watchlist 组合回测、风险、盈亏与回撤归因 |
@@ -158,3 +160,19 @@ pipenv run python scripts/kill_switch.py preview --reason "本地演练"
 ```bash
 pipenv run pytest tests/web -q
 ```
+
+## 手工持仓
+
+`/holdings` 展示单账户多头账本。先在设置中添加美股或 A 股标的，再从观察列表选择。持仓数量大于零时，设置页禁止删除或改代码。若直接修改 TOML 移除了持仓标的，请先重新添加该代码。
+
+`POST /api/v1/holdings` 遵循本地写操作要求。用最新 GET 返回的 `revision` 提交，每次成功保存或撤销后都须重新读取。示例仅在 KO 已加入观察列表且账本为空时适用。
+
+```json
+{"revision":0,"kind":"opening","symbol":"KO","day":"2025-02-03","quantity":"10","price":"50"}
+```
+
+- `opening` 记录已有数量及含费成本均价。后续 `buy`、`sell` 记录成交数量、单价及可选总费用 `fee`。数量、单价和费用至多六位小数。每个标的按日期顺序录入，同日按提交顺序记账。
+- 买入含费计入移动平均成本。卖出按比例转出成本并扣除费用，清仓保留已实现盈亏。未计入现金、分红、拆股或汇兑损益。
+- 撤销提交 `kind=undo`、`symbol`、`entry_id` 与 `revision`，只允许撤销该标的最后一笔有效记录，原流水标记为已撤销。
+- 美元、人民币分别估值。收盘价早于最近一笔记录或缺失时，该标的及对应币种合计市值和浮动盈亏留空。策略参考来自当天的 `position-watch`，止损价只对应策略回放。
+- 账本保存在本地数据库的 `manual_entries` 表中。不会同步券商、提交订单或改变既有策略回放、绩效、风险报告与飞书日报。请勿公开数据库或对外暴露无鉴权服务。

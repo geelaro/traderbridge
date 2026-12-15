@@ -1,0 +1,138 @@
+import { useState } from "react";
+import { Plus } from "lucide-react";
+import { submitLocal, useApiResource } from "../api";
+import type { ViewProps } from "../components/AnalysisView";
+import { Metrics, Records } from "../components/Records";
+import { ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
+import { percent, positionActionText, signedTone } from "../format";
+import type { PositionItem, PositionsResponse } from "../types";
+import { decimal, kinds, type Balance, type Book, type Entry } from "./book";
+import { EntryDialog } from "./EntryDialog";
+
+type Quotes = Record<string, { day: string; close: number }>;
+
+function reference(item?: PositionItem) {
+  if (!item || item.direction === "UNKNOWN" || item.status === "数据不可用") return "数据不足";
+  const direction = item.direction === "LONG" ? "多头" : item.direction === "SHORT" ? "空头" : "空仓";
+  const action = item.action === "hold" ? (item.direction === "FLAT" ? "观望" : "持有") : positionActionText(item.action);
+  return <>{direction} · {action}
+    <small>{item.strategy}</small>
+    {item.direction === "LONG" && item.stop_price != null &&
+      <small className={item.near_stop ? "near" : ""}>{item.near_stop && ((item.distance_pct ?? 0) < 0 ? "低于" : "临近")}参考止损 {item.stop_price.toFixed(2)}</small>}
+  </>;
+}
+
+function money(value: number | null, currency: string) {
+  if (value == null) return "—";
+  return value.toLocaleString("en-US", { style: "currency", currency, currencyDisplay: "narrowSymbol" });
+}
+
+function gain(value: number | null, currency: string) {
+  return <ToneValue tone={signedTone(value)}>{money(value, currency)}</ToneValue>;
+}
+
+function CurrencyGroup({ balances, signals, loading, quotes, pricing, edit }: {
+  quotes: Quotes | null; pricing: boolean;
+  balances: Balance[]; signals: Map<string, PositionItem>; loading: boolean; edit: (symbol: string) => React.ReactNode;
+}) {
+  const currency = balances[0].currency;
+  const positions = balances.filter(p => p.quantity > 0).map(p => {
+    const signal = signals.get(p.symbol);
+    const quote = quotes?.[p.symbol];
+    const price = quote && quote.day >= p.last_day ? quote.close : null;
+    const value = price == null ? null : price * p.quantity;
+    return { ...p, signal, quote, price, value, pnl: value == null ? null : value - p.basis };
+  });
+  const basis = positions.reduce((n, p) => n + p.basis, 0);
+  const realized = balances.reduce((n, p) => n + p.realized, 0);
+  const missing = positions.filter(p => p.value == null).length;
+  const total = missing ? null : positions.reduce((n, p) => n + (p.value ?? 0), 0);
+  return <section className="workspace-section">
+    <SectionHeader title={currency === "CNY" ? "人民币 · CNY" : "美元 · USD"} subtitle={positions.length + " 项持仓"} />
+    <Metrics items={{
+      持仓市值: money(total, currency), 持仓成本: money(basis, currency),
+      浮动盈亏: gain(total == null ? null : total - basis, currency), 累计已实现盈亏: gain(realized, currency),
+    }}/>
+    {!!missing && <p className="ledger-note">{pricing ? "正在获取收盘价…" :
+      missing + " 项缺少最近一笔记录当日或之后的收盘价，暂不汇总市值和浮动盈亏。"}</p>}
+    {!!positions.length && <Records headers={["标的", "数量 / 均价", "收盘价", "市值 / 币种内占比", "浮动盈亏", "策略参考", "操作"]}
+      rows={positions.map(p => [
+        <>{p.symbol}<small>{p.name}</small></>,
+        <>{decimal(p.quantity)}<small>{decimal(p.basis / p.quantity, 2)}</small></>,
+        <>{p.price == null ? "—" : decimal(p.price, 2)}<small>{p.quote?.day}</small></>,
+        <>{money(p.value, currency)}<small>{total && p.value != null ? percent(p.value / total * 100) : "—"}</small></>,
+        <>{gain(p.pnl, currency)}<small>{p.pnl == null ? "—" : percent(p.pnl / p.basis * 100, 2, true)}</small></>,
+        loading ? "计算中…" : reference(p.signal), edit(p.symbol),
+      ])}/>}
+  </section>;
+}
+
+export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
+  const [version, setVersion] = useState(0);
+  const ledger = useApiResource<Book>("/api/v1/holdings", refreshKey + version);
+  const quotes = useApiResource<Quotes>("/api/v1/holdings/quotes", refreshKey + version);
+  const strategy = useApiResource<PositionsResponse>("/api/v1/position-watch", refreshKey);
+  const [selected, setSelected] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const book = ledger.data;
+  const signals = new Map(strategy.data?.items.map(item => [item.symbol, item]));
+  function saved() {
+    setSelected(""); setError(""); setVersion(n => n + 1);
+  }
+  async function undo(row: Entry, revision: number) {
+    if (!window.confirm("撤销 " + row.symbol + " 在 " + row.day + " 的" + kinds[row.kind] + "记录？持仓和盈亏将重新计算。")) return;
+    setBusy(true);
+    try {
+      await submitLocal("holdings", { kind: "undo", symbol: row.symbol, entry_id: row.id, revision });
+      saved();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally { setBusy(false); }
+  }
+  const choices = book?.choices ?? [];
+  const available = new Set(choices.map(a => a.symbol));
+  const held = book?.balances.some(p => p.quantity > 0);
+  function edit(symbol: string) {
+    return available.has(symbol) ? <button className="text-command" onClick={() => setSelected(symbol)}>
+      {held ? "记交易" : "录入"}</button> : <a href="/settings">重新添加</a>;
+  }
+  return <main className="main-content ledger">
+    <div className="page-title-row">
+      <h1>真实持仓</h1>
+      <button className="primary-button" disabled={!choices.length} onClick={() => setSelected(choices[0].symbol)}>
+        <Plus size={16}/>录入持仓</button>
+    </div>
+    <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看今日策略回放</a></p>
+    {ledger.loading ? <LoadingBlock/> : !book ? <ErrorBlock message={ledger.error ?? "无法读取持仓"} onRetry={onRetry}/> : <>
+      {quotes.error && <ErrorBlock message={"行情暂不可用 · " + quotes.error} onRetry={onRetry}/>}
+      {strategy.error && <ErrorBlock message={"策略暂不可用 · " + strategy.error} onRetry={onRetry}/>}
+      {["USD", "CNY"].map(currency => {
+        const balances = book.balances.filter(p => p.currency === currency);
+        return balances.length ? <CurrencyGroup key={currency} balances={balances} signals={signals}
+          quotes={quotes.data} pricing={quotes.loading} loading={strategy.loading} edit={edit}/> : null;
+      })}
+      {!held && <section className="workspace-section">
+        <SectionHeader title="从观察列表录入" subtitle="当前没有未平仓记录">
+          <a href="/settings">管理观察列表</a>
+        </SectionHeader>
+        <Records headers={["标的", "名称", "币种", "策略参考", "操作"]} empty="请先在设置中添加观察标的"
+          rows={choices.map(a => [a.symbol, a.name, a.currency, strategy.loading ? "计算中…" : reference(signals.get(a.symbol)), edit(a.symbol)])}/>
+      </section>}
+      {!!book.history.length && <section className="workspace-section">
+        <SectionHeader title="持仓流水" subtitle="按录入顺序倒排 · 可撤销每个标的的最后一笔"/>
+        {error && <ErrorBlock message={error} onRetry={onRetry}/>}
+        <Records headers={["标的", "日期", "类型", "数量", "单价", "费用", "已实现盈亏", "状态"]}
+          rows={book.history.map(row => {
+            const balance = book.balances.find(p => p.symbol === row.symbol);
+            return [<>{row.symbol}<small>{balance?.currency ?? choices.find(a => a.symbol === row.symbol)?.currency}</small></>,
+              row.day, kinds[row.kind], decimal(row.quantity), decimal(row.price, 2),
+              row.kind === "opening" ? "已含" : decimal(row.fee, 2), row.realized == null || !balance ? "—" : gain(row.realized, balance.currency),
+              row.cancelled ? "已撤销" : balance?.last_id === row.id && available.has(row.symbol)
+                ? <button className="text-command" disabled={busy} onClick={() => undo(row, book.revision)}>撤销</button> : "已记录"];
+          })}/>
+      </section>}
+      {available.has(selected) && <EntryDialog book={book} initial={selected} close={() => setSelected("")} saved={saved}/>}
+    </>}
+  </main>;
+}

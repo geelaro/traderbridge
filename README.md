@@ -74,10 +74,13 @@
 | 页面 | 功能 |
 |-----|------|
 | 今日 | 决策摘要、风险快照、市场状态、策略信号、触发预警和假设持仓 |
+| 持仓 | 从观察列表手工录入真实持仓，按币种查看成本、市值、盈亏、策略参考与流水 |
 | 研究 | 回测、归因、信号有效性、历史信号、相似行情、模拟持仓决策卡 |
 | 绩效 | 盈亏分析、决策复盘和运行记录 |
 | 风控 | 风险量化、What-If、告警历史、Kill Switch 状态、报告下载与推送 |
 | 设置 | 观察列表编辑、策略参数与运行配置查看 |
+
+在「设置」将标的加入观察列表，在「持仓」录入期初数量与含费均价，后续按成交顺序记买卖。账本保存在本地 SQLite，备份时请包含该数据库。此页仅记账，不向券商下单，今日策略、绩效、风控与日报仍沿用各自的数据源。详见[持仓接口](docs/local_api.md#手工持仓)。
 
 ## 策略
 
@@ -126,6 +129,7 @@
 | 功能 | 前端（frontend/src） | 接口（api/routes） | 响应模型（api/schemas） |
 |---|---|---|---|
 | 今日 | [today/](frontend/src/today/) | [today.py](api/routes/today.py) | [today.py](api/schemas/today.py) |
+| 持仓 | [holdings/](frontend/src/holdings/) | [holdings.py](api/routes/holdings.py) | [holdings.py](api/schemas/holdings.py) |
 | 研究 | [research/](frontend/src/research/) | [research.py](api/routes/research.py) | [research.py](api/schemas/research.py) |
 | 绩效 | [performance/](frontend/src/performance/) | [performance.py](api/routes/performance.py) | [performance.py](api/schemas/performance.py) |
 | 风控 | [risk/](frontend/src/risk/) | [risk.py](api/routes/risk.py) | [risk.py](api/schemas/risk.py) |

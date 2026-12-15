@@ -15,13 +15,14 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from analysis.risk_report import RiskReport, Section
+from data import holdings
 from strategy import STRATEGY_MAP
 from utils.env import atomic_write_toml
 from utils.notify import Notifier
 
 
 WATCHLIST = Path("watchlist.toml")
-_config_lock = Lock()
+config_lock = Lock()
 _preview_lock = Lock()
 _previews = OrderedDict()
 
@@ -92,10 +93,10 @@ def revision(config):
     return sha256(encoded).hexdigest()
 
 
-def change_watchlist(change: WatchlistChange):
+def change_watchlist(change: WatchlistChange, cache):
     import tomlkit
 
-    with _config_lock:
+    with config_lock:
         original = WATCHLIST.read_bytes()
         doc = tomlkit.parse(original.decode("utf-8"))
         if revision(doc.unwrap()) != change.revision:
@@ -110,6 +111,11 @@ def change_watchlist(change: WatchlistChange):
             if symbols.count(key) != 1:
                 raise HTTPException(409, "原始标的不存在或重复")
             index = symbols.index(key)
+            if change.operation == "delete" or change.symbol.strip().upper() != key:
+                with holdings.ledger(cache.db_path) as db:
+                    position = holdings.balances(holdings.entries(db)).get(key)
+                if position and position["quantity"] > 0:
+                    raise HTTPException(409, f"{key} 仍有真实持仓，清仓前不能删除或更改代码")
         if change.operation == "delete":
             del rows[index]
         else:

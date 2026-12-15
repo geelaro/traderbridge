@@ -254,6 +254,10 @@ the trading-state tables above. The dashboard may persist derived portfolio
 risk snapshots in `portfolio_risk_snapshots` through the dedicated cache API;
 this table is analytical history and is not read by the trading daemon.
 
+The local dashboard may record manual positions in `manual_entries` through
+`data/holdings.py`. This bookkeeping table must remain independent of broker,
+strategy and live trading state.
+
 Do not generalise analytical snapshot persistence to trading-state writes.
 The web layer never writes request flags or submits orders. `scripts/kill_switch.py`
 uses `live/kill_switch.py` locally with a mock broker. It can change shared pause

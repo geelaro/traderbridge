@@ -1045,3 +1045,30 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .card-quotes .records td:last-child::before { display: none; }
   .card-quotes .records tr:has(> td) td:first-child { grid-column: 1; }
 }
+
+/* Manual positions and the local entry form */
+.ledger-note, .ledger td small { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.ledger td small { display: block; font-weight: 400; margin-top: 2px; }
+.ledger td small.near, .ledger-editor [role="alert"] { color: var(--red); }
+.ledger a { color: var(--accent); text-underline-offset: 3px; font-size: 13px; }
+.ledger .text-command { font-size: 14px; min-height: 36px; }
+.ledger .records { font-variant-numeric: tabular-nums; }
+.ledger .records td { vertical-align: middle; }
+.ledger-editor .segmented-control { justify-self: start; }
+.ledger-editor form > *, .ledger-editor label { min-width: 0; }
+.entry-fields { display: grid; grid-template-columns: 2fr 3fr; gap: 12px; }
+.entry-fields label { display: grid; gap: 5px; font-weight: 600; }
+.ledger-editor .ledger-note button { margin-left: 10px; }
+@media (min-width: 761px) and (max-width: 940px) {
+  .main-nav svg { display: none; }
+  .ledger .records :is(td, th) { padding-inline: 6px; }
+}
+@media (max-width: 760px) {
+  .ledger .records tr:has(> td) td:first-child { grid-column: 1; flex-wrap: wrap; }
+  .ledger .records tr:has(> td) td:first-child::before { display: none; }
+  .ledger .records tr:has(> td) td:last-child:nth-child(n) { grid-column: 2; grid-row: 1; justify-self: end; }
+  .ledger .records td:last-child::before { display: none; }
+  .ledger .metric-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ledger-editor { padding: 16px; }
+  .entry-fields { grid-template-columns: 1fr; }
+}

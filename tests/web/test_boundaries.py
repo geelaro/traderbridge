@@ -11,6 +11,7 @@ def test_only_explicit_non_trading_writes():
             if (route.path or "").startswith("/api/v1/")
             for method in route.original_route.methods - {"GET", "HEAD"}} == {
         ("/api/v1/config/watchlist", "POST"),
+        ("/api/v1/holdings", "POST"),
         ("/api/v1/risk-report/send", "POST"),
         ("/api/v1/decision-summary/snapshot", "POST"),
     }

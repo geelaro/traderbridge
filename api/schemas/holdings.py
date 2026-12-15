@@ -1,0 +1,62 @@
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Change(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    symbol: str = Field(min_length=1, max_length=32)
+    revision: int = Field(ge=0)
+
+
+class Entry(Change):
+    kind: Literal["opening", "buy", "sell"]
+    day: date
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
+    price: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
+    fee: Decimal = Field(default=Decimal(0), ge=0, max_digits=15, decimal_places=6)
+
+
+class Undo(Change):
+    kind: Literal["undo"]
+    entry_id: int = Field(gt=0)
+
+
+class Instrument(BaseModel):
+    symbol: str
+    name: str
+    currency: str
+
+
+class Balance(Instrument):
+    quantity: float
+    basis: float
+    realized: float
+    last_day: str
+    last_id: int
+
+
+class History(BaseModel):
+    id: int
+    symbol: str
+    day: str
+    kind: str
+    quantity: float
+    price: float
+    fee: float
+    cancelled: bool
+    realized: float | None = None
+
+
+class Holdings(BaseModel):
+    revision: int
+    choices: list[Instrument]
+    balances: list[Balance]
+    history: list[History]
+
+
+class Quote(BaseModel):
+    day: date
+    close: float = Field(gt=0)

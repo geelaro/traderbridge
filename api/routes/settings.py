@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from api.dependencies import get_config
+from api.dependencies import get_cache, get_config
 from api.schemas.settings import ConfigurationResponse
 from api.services import local_actions as actions
 from strategy import STRATEGY_MAP
@@ -24,6 +24,6 @@ def configuration(config: dict = Depends(get_config)) -> dict:
 
 
 @router.post("/config/watchlist", dependencies=[Depends(actions.require_local)])
-def update_watchlist(change: actions.WatchlistChange):
-    actions.change_watchlist(change)
+def update_watchlist(change: actions.WatchlistChange, cache=Depends(get_cache)):
+    actions.change_watchlist(change, cache)
     return {"message": "观察列表已保存"}

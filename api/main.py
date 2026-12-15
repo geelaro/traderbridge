@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.dependencies import get_cache, get_config, get_provider
-from api.routes import performance, research, risk, settings, today
+from api.routes import holdings, performance, research, risk, settings, today
 
 __all__ = ["app", "get_cache", "get_config", "get_provider", "mount_dashboard"]
 
@@ -28,7 +28,7 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-for section in (today, research, performance, risk, settings):
+for section in (today, holdings, research, performance, risk, settings):
     app.include_router(section.router, prefix="/api/v1")
 
 
@@ -42,7 +42,7 @@ def mount_dashboard(application: FastAPI, dist: Path) -> None:
     def frontend():
         return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
-    for route in ("/", "/settings", "/research", "/performance", "/risk",
+    for route in ("/", "/holdings", "/settings", "/research", "/performance", "/risk",
                   "/research/{view}", "/performance/{view}", "/risk/{view}"):
         application.add_api_route(route, frontend, methods=["GET"], include_in_schema=False)
 

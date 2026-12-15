@@ -1,0 +1,100 @@
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.main import app, get_cache, get_config
+from api.services import local_actions
+from data.cache import CacheManager
+from utils.env import load_toml
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    path = tmp_path / "watchlist.toml"
+    path.write_text('[[watchlist]]\nsymbol="KO"\nactive="weekly_macd"\n'
+                    '[[watchlist]]\nsymbol="510300"\nactive="weekly_macd"\n')
+    monkeypatch.setattr(local_actions, "WATCHLIST", path)
+    cache = CacheManager(str(tmp_path / "test.db"))
+    app.dependency_overrides[get_config] = lambda: load_toml(path)
+    app.dependency_overrides[get_cache] = lambda: cache
+    with TestClient(app, base_url="http://127.0.0.1:8000", headers={
+        "Origin": "http://127.0.0.1:8000", "X-TraderBridge-Action": "confirm",
+    }) as http:
+        yield http
+    cache.close()
+
+
+URL = "/api/v1/holdings"
+OPEN = dict(symbol="KO", revision=0, day="2025-02-03", kind="opening", quantity="10", price="50")
+
+
+def test_watchlist_membership_and_local_only(client):
+    book = client.get(URL).json()
+    assert book["balances"] == []
+    assert [c["currency"] for c in book["choices"]] == ["USD", "CNY"]
+    assert client.post(URL, json=OPEN, headers={"Origin": "https://other.invalid"}).status_code == 403
+    assert client.post(URL, json=dict(OPEN, symbol="IBM")).status_code == 409
+    for kwargs in (dict(quantity=0), dict(price=-1), dict(fee=-2), dict(quantity="NaN"),
+                   dict(day=str(date.today() + timedelta(days=1))), dict(kind="execute")):
+        assert client.post(URL, json=dict(OPEN, **kwargs)).status_code == 422
+    assert client.get(URL).json() == book
+
+
+def test_moving_cost_close_undo_and_stale_revision(client):
+    assert client.post(URL, json=OPEN).is_success
+    assert client.post(URL, json=OPEN).status_code == 409
+    buy = dict(OPEN, kind="buy", revision=1, price=60, fee=2)
+    assert client.post(URL, json=dict(buy, day="2024-01-01")).status_code == 409
+    assert client.post(URL, json=buy).is_success
+    sell = dict(buy, kind="sell", revision=2, quantity=5, fee=1)
+    assert client.post(URL, json=dict(sell, quantity=21)).status_code == 409
+    assert client.post(URL, json=sell).is_success
+    book = client.get(URL).json()
+    pos, = book["balances"]
+    assert (pos["quantity"], pos["basis"], pos["realized"]) == (15, 826.5, 23.5)
+    undo = dict(symbol="KO", kind="undo", entry_id=pos["last_id"], revision=3)
+    assert client.post(URL, json=dict(undo, entry_id=1)).status_code == 409
+    assert client.post(URL, json=undo).is_success
+    assert client.get(URL).json()["history"][0]["cancelled"]
+    assert client.post(URL, json=dict(sell, revision=4, quantity=20)).is_success
+    pos, = client.get(URL).json()["balances"]
+    assert pos["quantity"] == pos["basis"] == 0
+    assert pos["realized"] == 97
+
+
+def test_open_balance_blocks_watchlist_rename_and_delete(client):
+    assert client.post(URL, json=OPEN).is_success
+    change = dict(revision=client.get("/api/v1/config").json()["revision"],
+                  original="KO", symbol="IBM", active="weekly_macd")
+    for operation in ("delete", "edit"):
+        assert client.post("/api/v1/config/watchlist", json=dict(change, operation=operation)).status_code == 409
+    assert client.post(URL, json=dict(OPEN, kind="sell", revision=1)).is_success
+    assert client.post("/api/v1/config/watchlist", json=dict(change, operation="delete")).is_success
+    assert len(client.get(URL).json()["history"]) == 2
+    assert client.post(URL, json=dict(OPEN, revision=2)).status_code == 409
+
+
+def test_quotes_ignore_closed_positions_and_prices_before_entry(client):
+    import pandas as pd
+    from api.main import get_provider
+
+    calls = []
+    today = date.today()
+
+    class Provider:
+        def get_daily(self, symbol, start, end):
+            calls.append(symbol)
+            day = today if symbol == "KO" else today - timedelta(days=1)
+            return pd.DataFrame({"Close": [57.23]}, index=pd.to_datetime([day]))
+
+    app.dependency_overrides[get_provider] = Provider
+    assert client.get(URL + "/quotes").json() == {}
+    entry = dict(OPEN, day=str(today))
+    assert client.post(URL, json=entry).is_success
+    assert client.post(URL, json=dict(entry, symbol="510300", revision=1)).is_success
+    assert client.get(URL + "/quotes").json() == {"KO": {"close": 57.23, "day": str(today)}}
+    assert calls == ["KO", "510300"]
+    assert client.post(URL, json=dict(entry, kind="sell", revision=2)).is_success
+    assert client.get(URL + "/quotes").json() == {}
+    assert calls[-1] == "510300" and len(calls) == 3
