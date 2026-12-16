@@ -1,39 +1,70 @@
-"""Authenticated exports of manual entries and reviews only. Never restore in place."""
+"""Authenticated logical backups of manual or multi-account books. Never restore in place."""
 
 import json
 import os
 import sqlite3
 import subprocess
 from contextlib import closing
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
 
-from data import holdings, ledger_imports
+from data import account_ledger, holdings, ledger_imports
 
 MAGIC = b"TBLEDGER\x01"
+ACCOUNT_MAGIC = b"TBACCOUNTS\x01"
+ACCOUNT_COLUMNS = {
+    "pios_accounts": ("id", "broker", "alias", "created_at"),
+    "pios_entries": ("id", "account_id", "external_id", "batch", "source_line", "symbol",
+                     "day", "kind", "quantity", "price", "fee", "created_at", "undone_at"),
+}
+ACCOUNT_TABLES = tuple(ACCOUNT_COLUMNS)
 TABLES = ("manual_entries", "manual_reviews")
 
 
-def _cipher(password, salt, nonce):
+def _cipher(password, salt, nonce, magic):
     key = scrypt(password.encode("utf-8"), salt, 32, N=2**17, r=8, p=1)
     cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
-    cipher.update(MAGIC)
+    cipher.update(magic)
     return cipher
 
 
-def _snapshot(db):
+def _snapshot(db, tables):
     result = {}
-    tables = TABLES
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_imports'").fetchone():
-        tables += ("manual_imports",)
     for table in tables:
-        cursor = db.execute(f"SELECT * FROM {table} ORDER BY id")
+        # Registration order is part of the account overview. UUIDs are not chronological.
+        order = "rowid" if table == "pios_accounts" else "id"
+        cursor = db.execute(f"SELECT * FROM {table} ORDER BY {order}")
         result[table] = dict(columns=[col[0] for col in cursor.description],
                              rows=[list(row) for row in cursor])
     return result
+
+
+def _check_accounts(db):
+    for table, expected in ACCOUNT_COLUMNS.items():
+        columns = db.execute(f"SELECT * FROM {table} LIMIT 0").description
+        if tuple(col[0] for col in columns) != expected:
+            raise ValueError("分户账本结构不兼容")
+    if db.execute("PRAGMA foreign_key_check").fetchone():
+        raise ValueError("分户流水缺少所属账户")
+    if db.execute("""SELECT 1 FROM pios_entries GROUP BY batch
+                     HAVING count(DISTINCT account_id) != 1
+                     OR count(DISTINCT source_line) != count(*)
+                     OR count(undone_at) NOT IN (0, count(*))
+                     OR count(DISTINCT undone_at) > 1 LIMIT 1""").fetchone():
+        raise ValueError("分户批次归属、行号或撤销状态不一致")
+    for account in account_ledger.accounts(db):
+        rows = account_ledger.history(db, account["id"])
+        for row in rows:
+            qty, price, fee = (Decimal(row[k]) for k in ("quantity", "price", "fee"))
+            if (row["kind"] not in ("opening", "buy", "sell")
+                    or not all(v.is_finite() for v in (qty, price, fee))
+                    or qty <= 0 or price <= 0 or fee < 0 or (row["kind"] == "opening" and fee)):
+                raise ValueError("分户流水无效")
+        holdings.balances(rows)
 
 
 def _private_folder(folder):
@@ -66,36 +97,50 @@ def _publish(tmp, target):
         os.link(tmp, target)
 
 
-def backup(source: Path, target: Path, password: str):
+def backup(source: Path, target: Path, password: str, *, accounts=False):
     if len(password) < 12 or not password.strip():
         raise ValueError("备份口令至少需要 12 个字符")
-    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        db.execute("BEGIN")
-        payload = json.dumps(_snapshot(db), ensure_ascii=False).encode()
+    if accounts:
+        with account_ledger.transaction(source.resolve()) as db:
+            _check_accounts(db)
+            snapshot = _snapshot(db, ACCOUNT_TABLES)
+    else:
+        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            tables = TABLES
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_imports'").fetchone():
+                tables += ("manual_imports",)
+            snapshot = _snapshot(db, tables)
+    payload = json.dumps(snapshot, ensure_ascii=False).encode()
+    magic = ACCOUNT_MAGIC if accounts else MAGIC
     salt, nonce = os.urandom(16), os.urandom(12)
-    ciphertext, tag = _cipher(password, salt, nonce).encrypt_and_digest(payload)
+    ciphertext, tag = _cipher(password, salt, nonce, magic).encrypt_and_digest(payload)
     with TemporaryDirectory(dir=target.parent) as folder:
         _private_folder(folder)
         tmp = Path(folder) / "encrypted"
-        tmp.write_bytes(MAGIC + salt + nonce + tag + ciphertext)
+        tmp.write_bytes(magic + salt + nonce + tag + ciphertext)
         _publish(tmp, target)
 
 
-def restore(source: Path, target: Path, password: str):
+def restore(source: Path, target: Path, password: str, *, accounts=False):
+    if target.name.endswith(".pios.db") != accounts:
+        raise ValueError("分户恢复目标必须使用独立的 .pios.db 后缀")
+    magic = ACCOUNT_MAGIC if accounts else MAGIC
     blob = source.read_bytes()
-    if not blob.startswith(MAGIC) or len(blob) <= len(MAGIC) + 44:
+    if not blob.startswith(magic) or len(blob) <= len(magic) + 44:
         raise ValueError("备份格式或版本无效")
-    body = blob[len(MAGIC):]
-    cipher = _cipher(password, body[:16], body[16:28])
+    body = blob[len(magic):]
+    cipher = _cipher(password, body[:16], body[16:28], magic)
     snapshot = json.loads(cipher.decrypt_and_verify(body[44:], body[28:44]))
     if any(Path(str(target) + suffix).exists() for suffix in ("", "-wal", "-shm", "-journal")):
         raise FileExistsError("恢复目标或关联文件已存在")
     with TemporaryDirectory(dir=target.parent) as folder:
         _private_folder(folder)
-        tmp = Path(folder) / "restored.db"
-        with holdings.ledger(tmp, writing=True) as db:
-            tables = TABLES
-            if "manual_imports" in snapshot:
+        tmp = Path(folder).resolve() / "restored.db"
+        book = account_ledger.transaction(tmp, create=True) if accounts else holdings.ledger(tmp, writing=True)
+        with book as db:
+            tables = ACCOUNT_TABLES if accounts else TABLES
+            if not accounts and "manual_imports" in snapshot:
                 ledger_imports.init_imports(db)
                 tables += ("manual_imports",)
             for table in tables:
@@ -104,9 +149,12 @@ def restore(source: Path, target: Path, password: str):
                     raise ValueError("账本结构不兼容")
                 params = ",".join("?" for _ in columns)
                 db.executemany(f"INSERT INTO {table} VALUES ({params})", snapshot[table]["rows"])
-            if _snapshot(db) != snapshot or db.execute("PRAGMA foreign_key_check").fetchone():
+            if _snapshot(db, tables) != snapshot or db.execute("PRAGMA foreign_key_check").fetchone():
                 raise ValueError("恢复数据不一致")
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("恢复文件损坏")
-            holdings.balances(holdings.entries(db))
+            if accounts:
+                _check_accounts(db)
+            else:
+                holdings.balances(holdings.entries(db))
         _publish(tmp, target)

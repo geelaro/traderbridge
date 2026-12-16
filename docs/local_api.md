@@ -105,7 +105,7 @@ R02A 本机试验接口默认关闭。仅用合成样本验证。先按上文设
 | GET 根路径 | 返回各户余额、版本 `revision`、最近有效批次 `last_batch` 与汇总。加 `?symbol=GOOGL` 追溯来源行和已撤销记录。各户在同一读取事务中独立计算成本，再按标的汇总 |
 | POST /{id}/undo | 提交该户的 `batch` 和当前 `revision`，只能撤销最近有效批次。保留原始流水与撤销时间，允许更正后复用编号 |
 
-候选来源为盈透（IBKR）、长桥（LONGPORT）、富途（FUTU）、嘉信（SCHWAB）和其他（OTHER）。均仅支持本地手工或通用 CSV 记账，未授权同步任何账户。启用时设置页会检查分户未清仓标的，阻止删除或换码。旧持仓页仍使用原手工账本。新库为明文 SQLite，现有手工账本加密备份工具不覆盖它，未迁移任何实账。
+候选来源为盈透（IBKR）、长桥（LONGPORT）、富途（FUTU）、嘉信（SCHWAB）和其他（OTHER）。均仅支持本地手工或通用 CSV 记账，未授权同步任何账户。启用时设置页会检查分户未清仓标的，阻止删除或换码。旧持仓页仍使用原手工账本。新库为明文 SQLite，可[单独加密备份](#分户账本加密备份与恢复)，未迁移任何实账。
 
 ## 查询接口
 
@@ -259,6 +259,24 @@ pipenv run python scripts/ledger_backup.py restore ../ledger-2026-12-15.tbvault 
 - 同一只读事务导出 `manual_entries` 与 `manual_reviews`，保留原流水、撤销状态、关联编号与复盘版本。需源库已创建这两张表。观察列表、每日快照、行情、交易状态及环境配置均不包含在内。
 - 恢复前验证口令和文件完整性，再校验表结构、原始行、外键及余额重放。恢复结果是独立的**明文 SQLite** 文件，请保存在受保护的磁盘上。核对完成前保持原库和 API 配置不变。工具不会切换 API 的数据库。
 - 不会自动备份或启动额外定时任务。生产切换前还需独立核对观察列表、配置及未包含的数据。
+
+## 分户账本加密备份与恢复
+
+单人使用只需一个 owner。只使用原手工持仓页时，沿用上节命令即可。已启用独立分户库时，用一次命令备份该库中全部券商账户，包括空账户。若两种账本都在使用，请分别备份。
+
+下例使用 PowerShell 和已登记样本账户的 `sample.pios.db`。文件名可自行替换，输出目录须已存在且受保护。交互输入独立口令，沿用上节的口令、文件权限与禁止覆盖规则。
+
+```powershell
+$book = Join-Path $env:LOCALAPPDATA 'sample.pios.db'
+$vault = Join-Path $env:LOCALAPPDATA 'sample-20261216.tbvault'
+$check = Join-Path $env:LOCALAPPDATA 'sample-check.pios.db'
+pipenv run python scripts/ledger_backup.py backup --accounts $book $vault
+pipenv run python scripts/ledger_backup.py restore --accounts $vault $check
+```
+
+- 分户模式在同一个只读事务中导出账户、别名、券商、流水、来源编号、原始行号、批次和撤销时间。不含登录口令、旧手工账本、观察列表或交易状态。工具使用 scrypt 派生密钥和 AES-256-GCM 加密，分户格式与旧账本格式分开验证。
+- 恢复时先验证口令与密文完整性，再建临时库，核对原始行、外键、批次完整性并逐户重算。已有目标或同名 SQLite 辅助文件会阻止恢复。使用新文件名重试，保留原文件。
+- **恢复结果是明文 SQLite**。工具不会改动原库或切换工作台。用独立测试实例打开恢复副本，按备份时点核对账户顺序、余额、版本和最近批次，再用 `GET /api/v1/accounts?symbol=GOOGL` 等查询抽查来源和撤销记录。演练仅使用合成样本。
 
 ## 真实持仓复盘卡
 
