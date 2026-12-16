@@ -42,7 +42,7 @@ def mount_dashboard(application: FastAPI, dist: Path) -> None:
     def frontend():
         return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
-    for route in ("/", "/holdings", "/settings", "/research", "/performance", "/risk",
+    for route in ("/", "/wealth", "/holdings", "/settings", "/research", "/performance", "/risk",
                   "/research/{view}", "/performance/{view}", "/risk/{view}"):
         application.add_api_route(route, frontend, methods=["GET"], include_in_schema=False)
 

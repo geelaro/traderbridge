@@ -321,3 +321,64 @@ def test_same_day_trade_cash_and_reverse_split(book):
         state = add_fund(c, a, "withdrawal", 119, "out")
         assert state["totals"][0]["cash"] == "0"
         assert state["totals"][0]["external"] == "-119"
+
+
+WEALTH = BASE + "/wealth"
+
+
+def test_wealth_consolidation_versions_and_restore(book, tmp_path):
+    from api.services.wealth import overview
+    from data.ledger_backup import backup, restore
+
+    with connect() as c:
+        assert c.get(WEALTH, auth=READER).status_code == 403
+        assert c.get(WEALTH).json()["result"]["net"] is None and not book.exists()
+        a, b = register(c), register(c, "样本乙")
+        add_fund(c, a, "opening", 100, "init", debt="10")
+        add_fund(c, b, "opening", 1000, "init", debt="0", currency="CNY")
+        assert c.post(a + "/confirm", json=preview(c, a)).status_code == 200
+        day = OPEN["day"]
+        plan = dict(base="CNY", day=day, complete=True, reserve="200",
+                    scope={p.split("/")[-1]: "invest" for p in (a, b)},
+                    prices={"GOOGL": dict(value="60", source="sample", day=day)},
+                    rates={"USD": dict(value="7", source="sample", day=day)},
+                    other=[dict(name="锁定", kind="locked", amount="500"),
+                           dict(name="贷款", kind="debt", amount="30")],
+                    goals=dict(safety=dict(target="6000", deadline="2030-01-01",
+                                           contribution="600", liquidity="1600")))
+        body = dict(revision=c.get(WEALTH).json()["revision"], plan=plan)
+        for change in [dict(complete=False), dict(scope={}), dict(prices={}), dict(rates={}),
+                       dict(day="2025-02-04"), dict(reserve="2000")]:
+            r = c.post(WEALTH + "/preview", json=dict(body, plan={**plan, **change})).json()["result"]
+            assert r["issues"] and r["net"] is None and r["goals"]["safety"]["gap"] is None
+            assert not r["allocation"] and all(row["weight"] is None for row in r["lines"])
+        token = preview(c, WEALTH, body)
+        with closing(sqlite3.connect(book)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert c.post(WEALTH + "/confirm", json=token).json()["version"] == 1
+        assert c.post(WEALTH + "/confirm", json=token).status_code >= 400
+        first = c.get(WEALTH + "?version=1").json()
+        result = first["result"]
+        assert result["issues"] == []
+        assert [result[k] for k in ("gross", "net", "investable", "liquidity")] == [
+            "6400", "6300", "5600", "1500"]
+        assert float(result["lines"][0]["weight"]) == pytest.approx(4200 / 6400)
+        assert result["goals"]["safety"]["gap"] == "400"
+        assert result["goals"]["safety"]["liquid_gap"] == "100"
+        body.update(revision=c.get(WEALTH).json()["revision"])
+        token = preview(c, WEALTH, body)
+        add_fund(c, a, "deposit", 10, "later")
+        assert c.post(WEALTH + "/confirm", json=token).status_code == 409
+        assert c.post(WEALTH + "/preview", json=body).status_code == 409
+        body.update(revision=c.get(WEALTH).json()["revision"])
+        plan["scope"][b.split("/")[-1]] = "personal"
+        token = preview(c, WEALTH, body)
+        assert c.post(WEALTH + "/confirm", json=token).json()["version"] == 2
+        assert c.get(WEALTH).json()["result"]["investable"] == "4670"
+        register(c, "待补期初")
+        assert c.get(WEALTH).json()["result"]["net"] is None
+        vault, copy = tmp_path / "wealth.tbvault", tmp_path / "copy.pios.db"
+        backup(book, vault, "synthetic-fixture-pass", accounts=True)
+        restore(vault, copy, "synthetic-fixture-pass", accounts=True)
+        assert overview(copy, 1) == first
+        assert overview(copy) == overview(book)

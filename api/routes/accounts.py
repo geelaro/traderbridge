@@ -5,7 +5,8 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
-from api.services import accounts, funds, holdings, local_actions
+from api.schemas.wealth import Proposal
+from api.services import accounts, funds, holdings, local_actions, wealth
 from data.holdings import LedgerConflict
 from utils.env import load_toml
 
@@ -57,6 +58,21 @@ def fund_confirm(body: local_actions.Confirmation, path=Depends(owner_book)):
 @router.post("/funds/undo", dependencies=local)
 def fund_undo(body: UndoFund, path=Depends(owner_book)):
     return funds.undo(path, body)
+
+
+@router.get("/wealth")
+def wealth_overview(version: int | None = Query(None, ge=1), path=Depends(owner_book)):
+    return wealth.overview(path, version)
+
+
+@router.post("/wealth/preview", dependencies=local)
+def wealth_preview(body: Proposal, path=Depends(owner_book)):
+    return wealth.preview(path, body)
+
+
+@router.post("/wealth/confirm", dependencies=local)
+def wealth_confirm(body: local_actions.Confirmation, path=Depends(owner_book)):
+    return wealth.confirm(path, body.token)
 
 
 @router.post("/{account}/preview", dependencies=local)

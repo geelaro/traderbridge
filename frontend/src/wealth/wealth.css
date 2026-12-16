@@ -1,0 +1,70 @@
+.pios {
+  color-scheme: dark;
+  background: #101923;
+  color: #edf4fa;
+  min-height: 100vh;
+  display: grid;
+  grid-template: 40px 1fr / 208px minmax(0,1fr);
+  font: 14px/1.6 system-ui, "Microsoft YaHei", sans-serif;
+  overflow-wrap: anywhere;
+}
+.pios header { grid-column:1/-1; position:relative; text-align:center; font:600 11px/40px system-ui; color:#a6bdcc; letter-spacing:.19em; border-bottom:1px solid #324657 }
+.pios header:before {content:"● ● ●"; position:absolute; left:24px; color:#557185}
+.pios aside { background:#172330; padding:24px 16px; border-right:1px solid #293b4c }
+.pios aside b {display:block; font:700 26px/1.4 system-ui; letter-spacing:.09em}
+.pios aside :is(b,small,a) {padding-left:14px}
+.pios nav {display:grid; gap:5px; margin:28px 0}
+.pios :is(nav a,nav button) {background:transparent; color:#c6d6e3; border:none; text-align:left; font:inherit; padding:11px 14px; border-radius:6px}
+.pios nav [aria-current] {background:#294a61; box-shadow:inset 3px 0 #78becc; color:white}
+.pios main {min-width:0; width:100%; max-width:1480px; margin:0 auto; padding:26px clamp(16px,3vw,44px) 48px; display:block}
+.pios :is(h1,h2,p,fieldset) {margin:0; padding:0; border:0; color:inherit}
+.pios h1 {font-size:25px; letter-spacing:.01em; line-height:1.5; outline:none}
+.pios h2 {font-size:15px; font-weight:600; line-height:1.5}
+.pios small,.pios p {font-size:13px; color:#b3c6d4}
+.pios p {margin:9px 0}
+.pios a {color:#8ed9e4; text-decoration:none}
+.pios a:hover {text-decoration:underline}
+.pios strong {display:block; font-size:clamp(21px,2vw,30px); font-weight:600; margin:8px 0 4px; font-variant-numeric:tabular-nums}
+.pios section {min-width:0; padding:18px 20px; background:#1c2d3c; border:1px solid #324657; border-radius:9px; margin-top:16px}
+.pios :is(.w-grid,.w-pair,.w-charts) {display:grid; gap:16px; grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:16px}
+.pios .w-pair {grid-template-columns:repeat(2,minmax(0,1fr))}
+.pios .w-charts {grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.pios :is(.w-grid,.w-pair,.w-charts)>section {margin:0}
+.pios .w-empty,.pios .w-donut {display:flex; flex-wrap:wrap; align-items:center; justify-content:center; min-height:184px; color:#aec2d1; gap:16px}
+.pios .w-donut>div:first-child {width:112px; aspect-ratio:1; border-radius:50%; mask:radial-gradient(circle,transparent 47%,black 48%)}
+.pios .w-row,.pios .w-actions {display:flex; align-items:center; flex-wrap:wrap; gap:12px; justify-content:space-between}
+.pios .w-actions {margin-top:16px; justify-content:flex-start}
+.pios :is(button,input,select) {background:#122333; color:#edf4fa; border:1px solid #486477; padding:8px 12px; font:inherit; border-radius:6px; max-width:100%; min-width:0; min-height:42px}
+.pios button,.pios summary {cursor:pointer}
+.pios button:hover:not(:disabled),.pios nav a:hover {background:#34566c; text-decoration:none}
+.pios button:disabled {color:#93a7b7; cursor:default}
+.pios button.w-primary {background:#90d2de; color:#10212e; border-color:transparent; font-weight:600}
+.pios button.w-primary:hover:not(:disabled) {background:#acf0fa}
+.pios :is(button,input,select,summary,a):focus-visible {outline:2px solid #9be0e8; outline-offset:3px}
+.pios header button {display:none}
+.pios label {display:block; margin:10px 0; color:#cee0ea}
+.pios label :is(input:not([type=checkbox]),select) {display:block; margin-top:6px; width:100%}
+.pios input[type=checkbox] {width:18px; height:18px; min-height:0; vertical-align:middle; accent-color:#90d2de}
+.pios fieldset {min-width:0}
+.pios form .w-grid {grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr)); align-items:center; margin:4px 0}
+.pios summary {padding:10px 0}
+.pios details {border-top:1px solid #395164; margin-top:8px}
+.pios .w-warning,.pios [role=alert] {color:#f6ca8a; border:0}
+.pios progress {width:100%; height:8px; accent-color:#78becc}
+@media(max-width:980px) {
+  .pios {grid-template-columns:minmax(0,1fr)}
+  .pios header:before,.pios aside {display:none}
+  .pios header button {display:block; position:absolute; left:8px; top:0; border:none; min-height:40px; padding:0 10px; font-size:17px; background:transparent}
+  .pios aside.w-open {display:block; position:absolute; top:40px; left:0; z-index:5; box-shadow:8px 8px 24px #0005}
+  .pios .w-charts {grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+}
+@media(max-width:700px) {
+  .pios :is(.w-grid,.w-pair,.w-charts) {grid-template-columns:minmax(0,1fr); gap:10px; margin-top:10px}
+  .pios main {padding:16px 12px 40px}
+  .pios section {padding:15px; margin-top:10px}
+  .pios .w-empty {min-height:100px}
+  .pios h1 {font-size:21px}
+  .pios header {letter-spacing:.1em; font-size:10px}
+  .pios :is(select,input) {font-size:16px}
+}
+html:has(.pios),body:has(.pios) {min-width:0}

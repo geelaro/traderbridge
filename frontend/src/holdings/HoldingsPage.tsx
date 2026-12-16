@@ -115,6 +115,7 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
   return <main className="main-content ledger">
     <div className="page-title-row">
       <h1>真实持仓</h1>
+      {book?.account_books && <a href="/wealth">财富总览</a>}
       {book?.account_books && <div className="segmented-control" role="group" aria-label="账本来源">
         <button className={view === "positions" ? "active" : ""} aria-pressed={view === "positions"} onClick={() => setView("positions")}>券商合并</button>
         <button className={view === "funds" ? "active" : ""} aria-pressed={view === "funds"} onClick={() => setView("funds")}>资金与负债</button>

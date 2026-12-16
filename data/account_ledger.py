@@ -37,9 +37,14 @@ def transaction(path, *, write=False, create=False):
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if create and not tables and not version:
             _initialize(db)
-        elif (version not in (1, 2) or tables != (
-                {"pios_accounts", "pios_entries"} | ({"pios_funds"} if version == 2 else set()))):
-            raise LedgerConflict("文件不是兼容的独立分户账本")
+        else:
+            expected = {"pios_accounts", "pios_entries"}
+            if version >= 2:
+                expected.add("pios_funds")
+            if version >= 3:
+                expected.add("pios_wealth")
+            if version not in (1, 2, 3) or tables != expected:
+                raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
 
@@ -62,6 +67,29 @@ def fund_rows(db):
     if db.execute("PRAGMA user_version").fetchone()[0] == 1:
         return []
     return [dict(r) for r in db.execute("SELECT * FROM pios_funds ORDER BY id")]
+
+
+def enable_wealth(db):
+    enable_funds(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] == 2:
+        db.execute("""CREATE TABLE pios_wealth (
+            id INTEGER PRIMARY KEY, plan TEXT NOT NULL, snapshot TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
+        db.execute("PRAGMA user_version=3")
+
+
+def wealth_version(db, version=None):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 3:
+        return None
+    return db.execute("""SELECT * FROM pios_wealth WHERE ? IS NULL OR id=?
+                         ORDER BY id DESC LIMIT 1""", (version, version)).fetchone()
+
+
+def save_wealth(db, plan, snapshot):
+    enable_wealth(db)
+    return db.execute("INSERT INTO pios_wealth(plan,snapshot) VALUES (?,?)",
+                      (plan, snapshot)).lastrowid
 
 
 def save_fund(db, row):
