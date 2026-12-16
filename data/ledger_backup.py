@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
 
-from data import account_ledger, holdings, ledger_imports
+from data import account_ledger, funds, holdings, ledger_imports
 
 MAGIC = b"TBLEDGER\x01"
 ACCOUNT_MAGIC = b"TBACCOUNTS\x01"
@@ -22,6 +22,8 @@ ACCOUNT_COLUMNS = {
                      "day", "kind", "quantity", "price", "fee", "created_at", "undone_at"),
 }
 ACCOUNT_TABLES = tuple(ACCOUNT_COLUMNS)
+FUND_COLUMNS = ("id", "account_id", "external_id", "day", "kind", "currency", "amount",
+                "debt", "peer", "target_currency", "received", "created_at", "undone_at")
 TABLES = ("manual_entries", "manual_reviews")
 
 
@@ -44,7 +46,10 @@ def _snapshot(db, tables):
 
 
 def _check_accounts(db):
-    for table, expected in ACCOUNT_COLUMNS.items():
+    columns_by_table = ACCOUNT_COLUMNS.copy()
+    if db.execute("PRAGMA user_version").fetchone()[0] == 2:
+        columns_by_table["pios_funds"] = FUND_COLUMNS
+    for table, expected in columns_by_table.items():
         columns = db.execute(f"SELECT * FROM {table} LIMIT 0").description
         if tuple(col[0] for col in columns) != expected:
             raise ValueError("分户账本结构不兼容")
@@ -56,15 +61,23 @@ def _check_accounts(db):
                      OR count(undone_at) NOT IN (0, count(*))
                      OR count(DISTINCT undone_at) > 1 LIMIT 1""").fetchone():
         raise ValueError("分户批次归属、行号或撤销状态不一致")
-    for account in account_ledger.accounts(db):
-        rows = account_ledger.history(db, account["id"])
+    accounts = [a["id"] for a in account_ledger.accounts(db)]
+    trades = []
+    for account_id in accounts:
+        rows = account_ledger.history(db, account_id)
+        trades.extend(rows)
         for row in rows:
             qty, price, fee = (Decimal(row[k]) for k in ("quantity", "price", "fee"))
-            if (row["kind"] not in ("opening", "buy", "sell")
+            split = row["kind"] == "split"
+            if (row["kind"] not in ("opening", "buy", "sell", "split")
                     or not all(v.is_finite() for v in (qty, price, fee))
-                    or qty <= 0 or price <= 0 or fee < 0 or (row["kind"] == "opening" and fee)):
+                    or qty <= 0 or fee < 0 or (row["kind"] == "opening" and fee)
+                    or (split and (price or fee or qty == 1 or "pios_funds" not in columns_by_table))
+                    or (not split and price <= 0)):
                 raise ValueError("分户流水无效")
         holdings.balances(rows)
+    funds.replay(accounts, account_ledger.fund_rows(db), trades)
+    return tuple(columns_by_table)
 
 
 def _private_folder(folder):
@@ -102,8 +115,7 @@ def backup(source: Path, target: Path, password: str, *, accounts=False):
         raise ValueError("备份口令至少需要 12 个字符")
     if accounts:
         with account_ledger.transaction(source.resolve()) as db:
-            _check_accounts(db)
-            snapshot = _snapshot(db, ACCOUNT_TABLES)
+            snapshot = _snapshot(db, _check_accounts(db))
     else:
         with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.execute("BEGIN")
@@ -140,6 +152,9 @@ def restore(source: Path, target: Path, password: str, *, accounts=False):
         book = account_ledger.transaction(tmp, create=True) if accounts else holdings.ledger(tmp, writing=True)
         with book as db:
             tables = ACCOUNT_TABLES if accounts else TABLES
+            if accounts and "pios_funds" in snapshot:
+                account_ledger.enable_funds(db)
+                tables += ("pios_funds",)
             if not accounts and "manual_imports" in snapshot:
                 ledger_imports.init_imports(db)
                 tables += ("manual_imports",)

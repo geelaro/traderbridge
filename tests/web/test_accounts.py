@@ -173,3 +173,151 @@ def test_csv_batch_summary_matches_undo_target(book):
         assert c.post(a + "/undo", json=undo).status_code == 200
         after = c.get(BASE).json()["accounts"][0]
         assert not after["balances"] and not after.get("last_import")
+
+
+FUNDS = BASE + "/funds"
+
+
+def movement(account, kind, amount, ref, **extra):
+    return dict(account_id=account.split("/")[-1], kind=kind, amount=str(amount), external_id=ref,
+                day=extra.pop("day", "2025-02-03"), currency=extra.pop("currency", "USD"), **extra)
+
+
+def add_fund(c, *args, **kwargs):
+    body = movement(*args, **kwargs)
+    token = preview(c, FUNDS, body)
+    response = c.post(FUNDS + "/confirm", json=token)
+    assert response.status_code == 200, response.text
+    return c.get(FUNDS).json()
+
+
+def test_cash_balances_transfer_fx_check_and_restore(book, tmp_path):
+    from api.services.funds import overview
+    from data.ledger_backup import backup, restore
+
+    with connect() as c:
+        assert c.get(FUNDS, auth=READER).status_code == 403
+        assert not c.get(FUNDS).json()["balances"] and not book.exists()
+        a, b = register(c), register(c, "样本乙")
+        add_fund(c, a, "opening", 500, "start", debt="10")
+        add_fund(c, b, "opening", 0, "start", debt="0")
+        add_fund(c, b, "opening", 0, "cn", currency="CNY", debt="0")
+        add_fund(c, a, "deposit", 100, "in")
+        add_fund(c, a, "withdrawal", 20, "out")
+        add_fund(c, a, "borrow", 50, "loan")
+        add_fund(c, a, "repay", 15, "repay")
+        add_fund(c, a, "dividend", 7, "div")
+        add_fund(c, a, "fee", 2, "fee")
+        result = add_fund(c, a, "transfer", 200, "move", peer=b.split("/")[-1])
+        assert [r["cash"] for r in result["balances"]] == ["420", "200", "0"]
+        assert result["totals"][0] == dict(currency="USD", cash="620", debt="45", external="80")
+        result = add_fund(c, b, "fx", 100, "fx", target_currency="CNY", received="710.50")
+        assert result["history"][0]["rate"] == "7.105"
+        assert result["totals"][0]["cash"] == "520"
+        assert result["totals"][1]["cash"] == "710.50"
+        assert result["totals"][1]["external"] == "0"
+        check = add_fund(c, a, "check", 425, "statement", debt="44")
+        assert check["history"][0]["cash_gap"] == "5"
+        assert check["history"][0]["debt_gap"] == "-1"
+        assert check["balances"] == result["balances"]
+        vault, copy = tmp_path / "funds.tbvault", tmp_path / "restored.pios.db"
+        backup(book, vault, "synthetic-fixture-pass", accounts=True)
+        restore(vault, copy, "synthetic-fixture-pass", accounts=True)
+        assert overview(copy) == check
+        for kind in ("check", "fx", "transfer"):
+            info = c.get(FUNDS).json()
+            assert info["latest"]["kind"] == kind
+            undo = dict(id=info["latest"]["id"], revision=info["revision"])
+            assert c.post(FUNDS + "/undo", json=undo).status_code == 200
+            assert c.post(FUNDS + "/undo", json=undo).status_code == 409
+        after = c.get(FUNDS).json()
+        assert [r["cash"] for r in after["balances"]] == ["620", "0", "0"]
+        assert len(after["cancelled"]) == 3
+        assert overview(copy) == check
+
+
+def test_funds_conflicts_and_lazy_upgrade(book):
+    with connect() as c:
+        a, b = register(c), register(c, "样本乙")
+        opening = movement(a, "opening", 100, "init", debt="5")
+        token = preview(c, FUNDS, opening)
+        with closing(sqlite3.connect(book)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert c.post(a + "/confirm", json=token).status_code == 409
+        assert c.post(FUNDS + "/confirm", json=token).status_code == 200
+        assert c.post(FUNDS + "/confirm", json=token).status_code == 409
+        before = c.get(FUNDS).json()
+        for body in [opening, dict(opening, external_id="different"),
+                     movement(a, "fee", 5, "init"), movement(a, "repay", 6, "bad"),
+                     movement(a, "transfer", 1, "bad", peer=b.split("/")[-1]),
+                     movement(a, "transfer", 1, "bad", peer=a.split("/")[-1]),
+                     movement(a, "fx", 10, "bad", target_currency="USD", received="1"),
+                     movement(a, "withdrawal", 101, "bad"), movement(a, "deposit", 0, "bad"),
+                     movement(a, "fee", 2, "bad", day="2025-02-02")]:
+            assert c.post(FUNDS + "/preview", json=body).status_code == 409
+        assert c.get(FUNDS).json() == before
+        stale = preview(c, FUNDS, movement(a, "deposit", 1, "d"))
+        assert c.post(a + "/confirm", json=preview(c, a)).status_code == 200
+        assert c.post(FUNDS + "/confirm", json=stale).status_code == 409
+
+
+def test_trade_cash_split_and_fee_replay(book):
+    with connect() as c:
+        a = register(c)
+        rows = HEADER + ("buy,GOOGL,2025-02-03,buy,10,20,1\n"
+                         "s,GOOGL,2025-02-04,split,2,0,0\n"
+                         "sell,GOOGL,2025-02-05,sell,5,15,1\n")
+        batch = c.post(a + "/confirm", json=preview(c, a, {"text": rows})).json()
+        assert batch["balances"] == [dict(symbol="GOOGL", quantity="15", basis="150.75", realized="23.75")]
+        assert len(c.get(FUNDS).json()["pending"]) == 2
+        result = add_fund(c, a, "opening", 300, "init", debt="0")
+        assert result["totals"] == [dict(currency="USD", cash="173", debt="0", external="0")]
+        assert result["history"][0]["source_line"] == 4
+        undo = dict(batch=batch["batch"], revision=batch["revision"])
+        assert c.post(a + "/undo", json=undo).status_code == 200
+        assert c.get(FUNDS).json()["totals"][0]["cash"] == "300"
+
+
+def test_cash_upgrade_rolls_back_and_snapshots_do_not_double_count(book, monkeypatch):
+    from data import account_ledger
+
+    with connect() as c:
+        a = register(c)
+        body = movement(a, "opening", 100, "start", debt="0")
+        token = preview(c, FUNDS, body)
+        original = account_ledger.save_fund
+
+        def fail_after_insert(db, row):
+            original(db, row)
+            raise sqlite3.OperationalError("synthetic failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(account_ledger, "save_fund", fail_after_insert)
+            assert c.post(FUNDS + "/confirm", json=token).status_code == 409
+        with closing(sqlite3.connect(book)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+            assert not db.execute("SELECT name FROM sqlite_master WHERE name='pios_funds'").fetchone()
+        assert c.post(FUNDS + "/confirm", json=token).status_code == 409
+        add_fund(c, a, "opening", 100, "start", debt="0", day="2025-02-04")
+        trade = dict(OPEN, kind="buy")
+        assert c.post(a + "/confirm", json=preview(c, a, trade)).status_code == 200
+        after = add_fund(c, a, "check", 110, "statement", debt="0", day="2025-02-06")
+        assert after["totals"][0]["cash"] == "100"
+        assert len(after["pending"]) == 1
+        after = add_fund(c, a, "deposit", 10, "late", day="2025-02-05")
+        assert after["history"][0]["cash_gap"] == "0"
+        assert after["totals"][0]["external"] == "10"
+
+
+def test_same_day_trade_cash_and_reverse_split(book):
+    with connect() as c:
+        a = register(c)
+        add_fund(c, a, "opening", 0, "start", debt="0")
+        assert c.post(a + "/confirm", json=preview(c, a)).status_code == 200
+        split = dict(OPEN, external_id="split", kind="split", quantity="0.5", price="0")
+        assert c.post(a + "/confirm", json=preview(c, a, split)).json()["balances"][0]["quantity"] == "5.0"
+        sale = dict(OPEN, external_id="sale", kind="sell", quantity="1", price="120", fee="1")
+        assert c.post(a + "/confirm", json=preview(c, a, sale)).status_code == 200
+        state = add_fund(c, a, "withdrawal", 119, "out")
+        assert state["totals"][0]["cash"] == "0"
+        assert state["totals"][0]["external"] == "-119"

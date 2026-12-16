@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { postLocal } from "../api";
 import { Records } from "../components/Records";
 import { localToday } from "../format";
-import { decimal, kinds, type Book, type Kind } from "./book";
+import { decimal, accountKinds as kinds, type Book, type AccountKind as Kind } from "./book";
 
 const brokers: Record<string, string> = { IBKR: "盈透", LONGPORT: "长桥", FUTU: "富途", SCHWAB: "嘉信", OTHER: "其他" };
 const titles = { register: "登记券商账户", manual: "录入持仓", csv: "导入 CSV", undo: "撤销最近一批" };
@@ -31,6 +31,7 @@ function ManualFields({ account, choices, assets }: Assets & { account: Account 
   const held = (s: string) => Number(account.balances.find(b => b.symbol === s)?.quantity ?? 0);
   const quantity = held(symbol);
   const opening = kind === "opening";
+  const split = kind === "split";
   if (!options.length) return <p role="alert">暂无可录入标的，请先在设置中维护观察列表。</p>;
   return <>
     <label>观察列表<select required name="symbol" value={symbol} onChange={e => {
@@ -45,21 +46,25 @@ function ManualFields({ account, choices, assets }: Assets & { account: Account 
       <div className="account-kind">
         <div className="segmented-control" role="group" aria-label="流水类型">
           {(Object.keys(kinds) as Kind[]).filter(k => !asset.eligible ? k === "sell" :
-            quantity ? k !== "opening" : k !== "sell").map(k =>
+            quantity ? k !== "opening" : k === "opening" || k === "buy").map(k =>
             <button type="button" key={k} aria-pressed={kind === k} className={kind === k ? "active" : ""}
               onClick={() => setKind(k)}>{kinds[k]}</button>)}
         </div>
         <span className="ledger-note">本户持有 {decimal(quantity)}</span>
       </div>
       <input type="hidden" name="kind" value={kind}/>
-      <label>{opening ? "持仓日期" : "成交日期"}<input type="date" name="day" required defaultValue={localToday()} max={localToday()}/></label>
-      <div className="entry-fields">
+      <label>{opening ? "持仓日期" : split ? "生效日期" : "成交日期"}<input type="date" name="day" required defaultValue={localToday()} max={localToday()}/></label>
+      {split ? <>
+        <label>新股数 ÷ 原股数<input name="quantity" required type="number" min="0.000001" step="0.000001" placeholder="1 拆 2 填 2，2 合 1 填 0.5"/></label>
+        <input type="hidden" name="price" value="0"/>
+        <small className="ledger-note">仅调整股数和均价，持仓总成本与现金不变。请勿重复录入已调整过的拆股。</small>
+      </> : <div className="entry-fields">
         <label>数量<input name="quantity" required type="number" min="0.000001" step="0.000001"
           max={kind === "sell" ? quantity : undefined}/></label>
         <label>{opening ? "含费成本均价" : "成交单价"}（{asset.currency}）
           <input name="price" required type="number" min="0.000001" step="0.000001"/></label>
-      </div>
-      {!opening && <label>费用（{asset.currency}）<input name="fee" type="number" required min="0" step="0.000001" defaultValue="0"/></label>}
+      </div>}
+      {!opening && !split && <label>费用（{asset.currency}）<input name="fee" type="number" required min="0" step="0.000001" defaultValue="0"/></label>}
       <label>流水编号<input name="external_id" required maxLength={64} pattern="[A-Za-z0-9_.\-]+" defaultValue={ref}/></label>
       <small className="ledger-note">同户按编号去重。已有来源编号时请填入对应的脱敏编号，可用字母、数字、点、下划线和连字符。</small>
     </div>}
@@ -75,7 +80,7 @@ function CsvFields() {
       <a download="pios.csv" href={"data:text/csv;charset=utf-8," + encodeURIComponent(header)}>下载空白模板</a>
       <p>每批最多 500 条，按各标的成交日期升序排列。同户流水编号须唯一，日期使用 YYYY-MM-DD。</p>
       <code>{header}</code>
-      <p>类型填写 opening（期初）、buy（买入）或 sell（卖出）。期初单价含费用，fee 填 0。</p>
+      <p>类型填写 opening（期初）、buy（买入）、sell（卖出）或 split（拆股）。期初单价含费，fee 填 0。拆股数量填倍率，单价与费用均填 0。</p>
     </div>
   </>;
 }
@@ -98,7 +103,8 @@ function Review({ preview, account, csv }: { preview: Preview; account: Account;
   return <div className="account-fields">
     <strong>{label(account)} · 待入账 {preview.rows.length} 条</strong>
     <Records headers={[...(csv ? ["行号"] : []), "流水编号", "日期", "标的", "类型", "数量", "单价", "费用"]}
-      rows={preview.rows.map(r => [...(csv ? [r.line] : []), r.external_id, r.day, r.symbol, kinds[r.kind], r.quantity, r.price, r.fee])}/>
+      rows={preview.rows.map(r => [...(csv ? [r.line] : []), r.external_id, r.day, r.symbol, kinds[r.kind],
+        r.kind === "split" ? "× " + r.quantity : r.quantity, r.price, r.fee])}/>
     <strong>本户变动后的余额 · 标的原币</strong>
     <Records headers={["标的", "数量", "持仓成本", "累计已实现盈亏"]}
       rows={preview.balances.filter(b => symbols.has(b.symbol)).map(b =>

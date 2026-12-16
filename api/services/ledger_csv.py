@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from api.schemas.holdings import Entry
+from api.schemas.accounts import Split
 from api.services.holdings import validate_change
 from data import holdings
 
@@ -42,7 +43,7 @@ def reconcile_rows(ledgers, symbol=None, *, sandbox):
                 all_accounts_populated=bool(accounts) and all(a["status"] == "ready" for a in accounts))
 
 
-def parse_rows(text, config, positions, seen):
+def parse_rows(text, config, positions, seen, *, allow_splits=False):
     reader = csv.reader(io.StringIO(text.lstrip("\ufeff"), newline=""), strict=True)
     rows, errors = [], []
     try:
@@ -69,7 +70,8 @@ def parse_rows(text, config, positions, seen):
             raw["symbol"] = raw["symbol"].upper()
             try:
                 day = date.fromisoformat(raw.pop("day"))
-                entry = Entry(**raw, day=day, revision=0)
+                model = Split if allow_splits and raw["kind"] == "split" else Entry
+                entry = model(**raw, day=day, revision=0)
                 validate_change(entry, config)
                 row = entry.model_dump(mode="json", exclude={"revision"})
                 row.update(line=line, external_id=ref, id=-line)

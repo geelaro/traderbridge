@@ -4,7 +4,8 @@ import { useApiResource } from "../api";
 import { Records } from "../components/Records";
 import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
 import { signedTone } from "../format";
-import { decimal, kinds, type Book, type Kind } from "./book";
+import { decimal, accountKinds as kinds, type AccountKind as Kind, type Book } from "./book";
+import { FundsPanel } from "./FundsPanel";
 import { AccountEditor, label, type Account, type Action, type Balance } from "./AccountEditor";
 
 type Flow = { day: string; kind: Kind; external_id: string; source_line: number; cancelled: number;
@@ -37,7 +38,8 @@ function Flows({ symbol, account, onRetry }: { symbol: string; account: Account;
     <h3>{label(account)} · {symbol} 流水</h3>
     <Records headers={["日期", "类型", "数量", "单价", "费用", "已实现盈亏", "来源编号", "状态"]}
       rows={[...(latest.entries ?? [])].reverse().map(e => [
-        e.day, kinds[e.kind], decimal(Number(e.quantity)), decimal(Number(e.price), 2),
+        e.day, kinds[e.kind], e.kind === "split" ? "× " + e.quantity : decimal(Number(e.quantity)),
+        e.kind === "split" ? "—" : decimal(Number(e.price), 2),
         e.kind === "opening" ? "已含" : decimal(Number(e.fee), 2),
         e.realized === null || e.cancelled ? "—" : decimal(Number(e.realized), 2),
         <>{e.external_id}<small>第 {e.source_line} 行</small></>, e.cancelled ? "已撤销" : "有效",
@@ -81,8 +83,8 @@ function Holding({ row, data, accounts, onRetry }: {
   </div>;
 }
 
-export function AccountPortfolio({ refreshKey, onRetry, choices }: {
-  refreshKey: number; onRetry: () => void; choices: Book["choices"];
+export function AccountPortfolio({ refreshKey, onRetry, choices, funds }: {
+  refreshKey: number; onRetry: () => void; choices: Book["choices"]; funds: boolean;
 }) {
   const [version, setVersion] = useState(0);
   const [action, setAction] = useState<Action | null>(null);
@@ -93,6 +95,7 @@ export function AccountPortfolio({ refreshKey, onRetry, choices }: {
   const [closed, setClosed] = useState(false);
   if (loading) return <LoadingBlock/>;
   if (!data) return <ErrorBlock message={error ?? "无法读取分户账本"} onRetry={onRetry}/>;
+  if (funds) return <FundsPanel accounts={data.accounts} refreshKey={refreshKey} onRetry={onRetry}/>;
   function saved(note: string) {
     setAction(null);
     setMessage(note);

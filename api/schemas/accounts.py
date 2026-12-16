@@ -2,9 +2,18 @@
 
 import csv
 import io
+from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from api.schemas.holdings import Entry
+
+
+class Split(Entry):
+    kind: Literal["split"]
+    price: Decimal = Field(ge=0, le=0)
 
 
 class Registration(BaseModel):
@@ -23,7 +32,7 @@ class ManualRow(BaseModel):
     external_id: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     symbol: str = Field(min_length=1, max_length=32)
     day: str = Field(max_length=10)
-    kind: Literal["opening", "buy", "sell"]
+    kind: Literal["opening", "buy", "sell", "split"]
     quantity: str = Field(max_length=32)
     price: str = Field(max_length=32)
     fee: str = Field(default="0", max_length=32)
@@ -40,3 +49,23 @@ class UndoBatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     batch: str = Field(pattern=r"^[0-9a-f]{32}$")
     revision: int = Field(ge=0)
+
+
+class FundEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    external_id: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+    day: date
+    kind: Literal["opening", "deposit", "withdrawal", "borrow", "repay", "dividend",
+                  "fee", "transfer", "fx", "check"]
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    amount: Decimal = Field(ge=0, max_digits=18, decimal_places=6)
+    debt: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=6)
+    peer: str | None = None
+    target_currency: str | None = None
+    received: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=6)
+
+
+class UndoFund(BaseModel):
+    id: int = Field(gt=0)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")

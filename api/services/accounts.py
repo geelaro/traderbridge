@@ -38,7 +38,7 @@ def overview(path, symbol):
 def _check(text, config, history):
     seen = {row["external_id"] for row in history if not row["cancelled"]}
     positions = holdings.balances(history)
-    rows, errors = parse_rows(text, config, positions, seen)
+    rows, errors = parse_rows(text, config, positions, seen, allow_splits=True)
     return rows, errors, positions
 
 

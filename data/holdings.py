@@ -54,7 +54,14 @@ def apply_entry(positions, row):
     held = position["quantity"]
     if row["day"] < position["last_day"]:
         raise LedgerConflict("请按该标的的成交日期顺序录入")
-    if row["kind"] == "sell":
+    if row["kind"] == "split":
+        if not held or qty <= 0 or qty == 1 or price or fee:
+            raise LedgerConflict("拆股须有持仓，倍率为非 1 正数，单价与费用均为 0")
+        adjusted = held * qty
+        if adjusted != adjusted.quantize(Decimal("0.000001")) or adjusted >= 10 ** 9:
+            raise LedgerConflict("拆股后数量超出账本精度，请先核对零股处理")
+        position["quantity"] = adjusted
+    elif row["kind"] == "sell":
         if qty > held:
             raise LedgerConflict("卖出数量不能超过当前持仓")
         removed = position["basis"] if qty == held else position["basis"] * qty / held

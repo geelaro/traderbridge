@@ -37,9 +37,43 @@ def transaction(path, *, write=False, create=False):
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if create and not tables and not version:
             _initialize(db)
-        elif tables != {"pios_accounts", "pios_entries"} or version != 1:
+        elif (version not in (1, 2) or tables != (
+                {"pios_accounts", "pios_entries"} | ({"pios_funds"} if version == 2 else set()))):
             raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
+
+
+def enable_funds(db):
+    """Upgrade only on a confirmed write or restoration, in the caller's transaction."""
+    if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+        db.execute("""CREATE TABLE pios_funds (
+            id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES pios_accounts(id),
+            external_id TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
+            currency TEXT NOT NULL, amount TEXT NOT NULL, debt TEXT,
+            peer TEXT REFERENCES pios_accounts(id), target_currency TEXT, received TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, undone_at TEXT
+        )""")
+        db.execute("""CREATE UNIQUE INDEX pios_fund_ref ON pios_funds(account_id, external_id)
+                      WHERE undone_at IS NULL""")
+        db.execute("PRAGMA user_version=2")
+
+
+def fund_rows(db):
+    if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+        return []
+    return [dict(r) for r in db.execute("SELECT * FROM pios_funds ORDER BY id")]
+
+
+def save_fund(db, row):
+    enable_funds(db)
+    db.execute("""INSERT INTO pios_funds
+        (account_id,external_id,day,kind,currency,amount,debt,peer,target_currency,received)
+        VALUES (:account_id,:external_id,:day,:kind,:currency,:amount,:debt,:peer,:target_currency,:received)
+    """, row)
+
+
+def undo_fund(db, entry_id):
+    db.execute("UPDATE pios_funds SET undone_at=CURRENT_TIMESTAMP WHERE id=?", (entry_id,))
 
 
 def register(db, broker, alias):
@@ -66,6 +100,9 @@ def history(db, account):
 
 
 def insert(db, account, rows):
+    rows = list(rows)
+    if any(r["kind"] == "split" for r in rows):
+        enable_funds(db)  # Older readers would interpret split factors as purchases.
     batch = uuid4().hex
     db.executemany("""INSERT INTO pios_entries
         (account_id, batch, external_id, source_line, symbol, day, kind, quantity, price, fee)

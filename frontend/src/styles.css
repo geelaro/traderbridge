@@ -1157,3 +1157,23 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .account-editor .records { max-height: 38dvh; }
   .account-editor .records tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+.fund-panel { overflow-wrap: anywhere; }
+.fund-panel > .section-header, .fund-section { margin-top: 26px; }
+.fund-panel .section-header { flex-wrap: wrap; }
+.fund-panel .section-actions { max-width: 100%; min-width: 0; }
+.fund-panel select { font: inherit; font-size: 14px; border-radius: var(--control-radius); padding: 8px 12px; border: 1px solid var(--control-edge); color: var(--ink); background: white; max-width: 100%; }
+.fund-panel summary { cursor: pointer; color: var(--accent); font-size: 14px; padding-block: 10px; }
+.fund-warning { color: var(--risk-yellow); font-size: 14px; line-height: 1.6; }
+.fund-panel .records td { max-width: 26ch; }
+.fund-preview { display: grid; gap: 8px; padding: 14px; background: var(--wash); border-radius: 6px; }
+@media (max-width: 760px) {
+  .fund-panel .records td { max-width: none; }
+  .fund-panel .records tr:has(> :nth-child(5)) td:first-child { flex-wrap: wrap; }
+  .fund-panel .account-actions .text-command { margin-left: 0; }
+  .ledger > .page-title-row .segmented-control button { padding-inline: 8px; }
+}
+@media (min-width: 761px) {
+  .fund-section .records tr:has(> :nth-child(7)) > td:first-child { white-space: nowrap; }
+  .fund-section .records tr:has(> :nth-child(7)) > td:last-child { width: 18%; }
+}

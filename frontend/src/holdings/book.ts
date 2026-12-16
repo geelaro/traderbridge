@@ -1,5 +1,7 @@
 export const kinds = { opening: "期初持仓", buy: "买入", sell: "卖出" };
 export type Kind = keyof typeof kinds;
+export const accountKinds = { ...kinds, split: "拆股 / 合股" };
+export type AccountKind = keyof typeof accountKinds;
 type Asset = { symbol: string; name: string; currency: "USD" | "CNY" | "XXX"; listed: boolean; eligible: boolean };
 export type Balance = Asset & {
   quantity: number; basis: number; realized: number; last_day: string; last_id: number;
