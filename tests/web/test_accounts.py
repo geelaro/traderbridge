@@ -101,6 +101,9 @@ def test_replay_two_accounts_and_restart(book):
         assert right["entries"][0]["source_line"] == 2
         undo = dict(batch=left["last_batch"], revision=left["revision"])
         assert undo["batch"] == batch["batch"]
+        assert left["last_import"]["size"] == 1
+        assert left["last_import"]["symbols"] == ["GOOGL"]
+        assert left["last_import"]["created_at"] == left["entries"][-1]["created_at"]
         assert c.post(a + "/undo", json=dict(undo, batch=first["batch"])).status_code == 409
         assert c.post(b + "/undo", json=dict(undo, revision=right["revision"])).status_code == 409
         assert c.post(a + "/undo", json=undo).json()["balances"] == first["balances"]
@@ -150,3 +153,23 @@ def test_foreign_file_rejected(book):
         assert c.post(BASE, json=dict(alias="test", broker="IBKR")).status_code == 409
     with closing(sqlite3.connect(book)) as db:
         assert db.execute("SELECT name FROM sqlite_master").fetchall() == [("unrelated",)]
+
+
+def test_csv_batch_summary_matches_undo_target(book):
+    with connect() as c:
+        a = register(c)
+        body = {"text": HEADER + "ref1,GOOGL,2025-02-03,opening,10,75,0\n"
+                                "ref2,GOOGL,2025-02-04,sell,2,80,1\n"}
+        handle = preview(c, a, body)
+        empty = c.get(BASE).json()["accounts"][0]
+        assert not empty["last_batch"] and not empty.get("last_import")
+        confirmed = c.post(a + "/confirm", json=handle).json()
+        item = c.get(BASE).json()["accounts"][0]
+        assert item["last_batch"] == confirmed["batch"]
+        assert item["last_import"]["size"] == 2
+        assert item["last_import"]["symbols"] == ["GOOGL"]
+        assert item["balances"] == [dict(symbol="GOOGL", quantity="8", basis="600", realized="9")]
+        undo = dict(batch=item["last_batch"], revision=item["revision"])
+        assert c.post(a + "/undo", json=undo).status_code == 200
+        after = c.get(BASE).json()["accounts"][0]
+        assert not after["balances"] and not after.get("last_import")

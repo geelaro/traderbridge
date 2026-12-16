@@ -122,7 +122,7 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
         <Plus size={16}/>录入持仓</button>}
     </div>
     {ledger.loading ? <LoadingBlock/> : !book ? <ErrorBlock message={ledger.error ?? "无法读取持仓"} onRetry={onRetry}/> :
-      accounts ? <AccountPortfolio refreshKey={refreshKey} onRetry={onRetry}/> : <>
+      accounts ? <AccountPortfolio refreshKey={refreshKey} onRetry={onRetry} choices={book.choices}/> : <>
       <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
       {book.sandbox_imports && <ImportLab/>}
       {quotes.error && <ErrorBlock message={"行情暂不可用 · " + quotes.error} onRetry={onRetry}/>}

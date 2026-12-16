@@ -1,18 +1,15 @@
 import { useState } from "react";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown, FileUp, Plus, Search } from "lucide-react";
 import { useApiResource } from "../api";
 import { Records } from "../components/Records";
 import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
 import { signedTone } from "../format";
-import { decimal, kinds, type Kind } from "./book";
+import { decimal, kinds, type Book, type Kind } from "./book";
+import { AccountEditor, label, type Account, type Action, type Balance } from "./AccountEditor";
 
-const brokers: Record<string, string> = { IBKR: "盈透", LONGPORT: "长桥", FUTU: "富途", SCHWAB: "嘉信", OTHER: "其他" };
-type Balance = { symbol: string; quantity: string; basis: string; realized: string };
 type Flow = { day: string; kind: Kind; external_id: string; source_line: number; cancelled: number;
   price: string; fee: string; quantity: string; realized: string | null };
-type Account = { account: string; alias: string; broker: string; revision: number; balances: Balance[]; entries?: Flow[] };
-type Portfolio = { accounts: Account[]; balances: Balance[]; assets: Record<string, { name: string; currency: string }> };
-const label = (a: Account) => (brokers[a.broker] ?? a.broker) + " · " + a.alias;
+type Portfolio = { accounts: (Account & { entries?: Flow[] })[]; balances: Balance[]; assets: Record<string, Book["choices"][number]> };
 const endpoint = "/api/v1/accounts";
 
 function Amounts({ row }: { row: Balance }) {
@@ -84,20 +81,42 @@ function Holding({ row, data, accounts, onRetry }: {
   </div>;
 }
 
-export function AccountPortfolio({ refreshKey, onRetry }: { refreshKey: number; onRetry: () => void }) {
-  const { data, loading, error } = useApiResource<Portfolio>(endpoint, refreshKey);
+export function AccountPortfolio({ refreshKey, onRetry, choices }: {
+  refreshKey: number; onRetry: () => void; choices: Book["choices"];
+}) {
+  const [version, setVersion] = useState(0);
+  const [action, setAction] = useState<Action | null>(null);
+  const [message, setMessage] = useState("");
+  const { data, loading, error } = useApiResource<Portfolio>(endpoint, refreshKey + version);
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
   const [closed, setClosed] = useState(false);
   if (loading) return <LoadingBlock/>;
   if (!data) return <ErrorBlock message={error ?? "无法读取分户账本"} onRetry={onRetry}/>;
-  if (!data.accounts.length) return <EmptyState title="尚未登记券商账户" detail="在本机分户账本登记账户并导入流水后，可在这里查看合并持仓。"/>;
+  function saved(note: string) {
+    setAction(null);
+    setMessage(note);
+    setSearch("");
+    setVersion(n => n + 1);
+  }
   const accounts = data.accounts.filter(a => !filter || filter === a.account);
   const balances = filter ? accounts[0]?.balances ?? [] : data.balances;
   const empty = accounts.filter(a => !a.balances.length);
   const rows = balances.filter(row => (closed || Number(row.quantity) > 0) &&
     (row.symbol + " " + data.assets[row.symbol]?.name).toUpperCase().includes(search.trim().toUpperCase()));
   return <section className="book-portfolio">
+    <div className="account-actions">
+      <button className={data.accounts.length ? "secondary-button" : "primary-button"} onClick={() => setAction("register")}>登记账户</button>
+      {!!data.accounts.length && <>
+        <button className="primary-button" onClick={() => setAction("manual")}><Plus size={16}/>录入持仓</button>
+        <button className="secondary-button" onClick={() => setAction("csv")}><FileUp size={16}/>导入 CSV</button>
+        {accounts.some(a => a.last_batch) && <button className="text-command" onClick={() => setAction("undo")}>撤销最近一批</button>}
+      </>}
+    </div>
+    {action && <AccountEditor action={action} accounts={data.accounts} initial={filter}
+      choices={choices} assets={data.assets} close={() => setAction(null)} saved={saved}/>}
+    {message && <p role="status" className="account-success">{message}</p>}
+    {!data.accounts.length ? <EmptyState title="尚未登记券商账户" detail="先登记券商和账户别名，再录入持仓或导入 CSV。仅在本机记账。"/> : <>
     <p className="ledger-note">仅汇总券商账本，金额按标的原币显示。展开标的可查看各户成本和流水。</p>
     <div className="book-tools">
       <select aria-label="筛选券商账户" value={filter} onChange={e => setFilter(e.target.value)}>
@@ -116,6 +135,7 @@ export function AccountPortfolio({ refreshKey, onRetry }: { refreshKey: number; 
         <span>标的 / 币种</span><span>数量</span><span>平均成本</span><span>持仓成本</span><span>已实现盈亏</span><span>券商账户</span>
       </div>
       {rows.map(row => <Holding key={filter + ":" + row.symbol} row={row} accounts={accounts} data={data} onRetry={onRetry}/>)}
+    </>}
     </>}
   </section>;
 }

@@ -25,8 +25,13 @@ def overview(path, symbol):
     result = reconcile_rows(histories, symbol, sandbox=False)
     for item, account in zip(result["accounts"], accounts, strict=True):
         item.update(alias=account["alias"], broker=account["broker"])
-        item["last_batch"] = next((r["batch"] for r in reversed(histories[account["id"]])
-                                   if not r["cancelled"]), None)
+        rows = histories[account["id"]]
+        latest = next((r for r in reversed(rows) if not r["cancelled"]), None)
+        item["last_batch"] = latest["batch"] if latest else None
+        if latest:
+            batch = [r for r in rows if r["batch"] == latest["batch"]]
+            item["last_import"] = dict(size=len(batch), created_at=latest["created_at"],
+                                       symbols=sorted({r["symbol"] for r in batch}))
     return result
 
 
