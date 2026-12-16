@@ -8,6 +8,10 @@ from pathlib import Path
 # Ensure project root on path before bootstrap import.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+# Importing utils also initializes the notifier logger. Isolate it before bootstrap.
+_test_db_dir = tempfile.mkdtemp(prefix="traderbridge_test_")
+os.environ["TRADERBRIDGE_LOG_DIR"] = os.path.join(_test_db_dir, "logs")
+
 # Runtime bootstrap — must run before any business import that touches
 # matplotlib, .env, or Windows-specific encoding paths.
 from utils.bootstrap import setup_runtime
@@ -24,8 +28,6 @@ os.environ.pop("TRADERBRIDGE_READER_PASSWORD", None)
 os.environ.pop("TRADERBRIDGE_ACCOUNTS_DB", None)
 
 # Isolate test database from production (per-session temp file)
-import tempfile as _tempfile
-_test_db_dir = _tempfile.mkdtemp(prefix="traderbridge_test_")
 os.environ["TRADERBRIDGE_DB"] = os.path.join(_test_db_dir, "test.db")
 
 

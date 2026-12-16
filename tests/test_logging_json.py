@@ -89,3 +89,88 @@ def test_query_not_logged():
     assert AccessLogFilter().filter(record)
     assert "private-id" not in record.getMessage()
     assert "/accounts/[redacted]/confirm" in record.getMessage()
+
+
+def test_test_logs_are_isolated():
+    import os
+    from pathlib import Path
+    from utils import logging as project_logging
+
+    assert Path(project_logging._log_dir) == Path(os.environ["TRADERBRIDGE_DB"]).parent / "logs"
+
+
+def test_rotation_retries_without_dropping_lines(tmp_path, monkeypatch, capsys):
+    import os
+    from pathlib import Path
+    from utils.logging import _WindowsRotatingHandler
+
+    path = tmp_path / "shared.log"
+    path.write_text("before\n", encoding="utf-8")
+    previous = tmp_path / "shared.log.1"
+    previous.write_text("older\n", encoding="utf-8")
+    handler = _WindowsRotatingHandler(path, maxBytes=8, backupCount=2, delay=True, encoding="utf-8")
+    def write(message):
+        handler.handle(logging.makeLogRecord({"msg": message}))
+        assert handler.stream is None
+
+    def locked(*args):
+        exc = PermissionError("sharing violation")
+        exc.winerror = 32
+        raise exc
+
+    try:
+        with path.open("ab"), monkeypatch.context() as patch:
+            if os.name != "nt":
+                patch.setattr(Path, "rename", locked)
+            write("first")
+            write("second")
+        assert handler._retry_at > 0
+        assert path.read_text(encoding="utf-8").splitlines() == ["before", "first", "second"]
+        assert previous.read_text(encoding="utf-8").strip() == "older"
+        handler._retry_at = 0
+        write("after")
+        assert previous.read_text(encoding="utf-8").splitlines() == ["before", "first", "second"]
+        assert (tmp_path / "shared.log.2").read_text(encoding="utf-8").strip() == "older"
+        assert path.read_text(encoding="utf-8").strip() == "after"
+        assert not (tmp_path / "shared.log.pending").exists()
+        err = capsys.readouterr().err
+        assert "Logging error" not in err and err.count("shared.log") == 1
+    finally:
+        handler.close()
+
+
+def test_concurrent_windows_rotation(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    if os.name != "nt":
+        import pytest
+        pytest.skip("Windows file sharing")
+    worker = """
+import logging, sys, time
+from pathlib import Path
+from utils.logging import _WindowsRotatingHandler
+root = Path(sys.argv[1])
+name = sys.argv[2]
+handler = _WindowsRotatingHandler(root / "shared.log", maxBytes=110, backupCount=50,
+                                  delay=True, encoding="utf-8")
+(root / name).touch()
+for _ in range(1000):
+    if (root / "a").exists() and (root / "b").exists():
+        break
+    time.sleep(.005)
+for i in range(80):
+    handler.handle(logging.makeLogRecord({"msg": f"{name}-event-{i}"}))
+    time.sleep(.002)
+handler.close()
+"""
+    jobs = [subprocess.Popen([sys.executable, "-c", worker, str(tmp_path), name],
+                             env=dict(os.environ, TRADERBRIDGE_LOG_DIR=str(tmp_path)),
+                             stderr=subprocess.PIPE) for name in "ab"]
+    for job in jobs:
+        err = job.communicate(timeout=30)[1]
+        assert job.returncode == 0 and b"Logging error" not in err, err
+    lines = [line for path in tmp_path.glob("shared.log*") if path.suffix != ".lock"
+             for line in path.read_text(encoding="utf-8").splitlines()]
+    assert sorted(lines) == sorted(f"{name}-event-{i}" for name in "ab" for i in range(80))

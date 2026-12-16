@@ -551,6 +551,8 @@ horizon    n   median    win%   sharpe
 | `logs/daily.log` | scripts/daily_scan.py | JSON 行 |
 | `logs/traderbridge.log` | `scanner` 日线请求与结果、`data.provider` 缓存命中、数据源请求与冷却等 | JSON 行 |
 
+Windows 下，日志每次写完即关闭文件。轮转遇到共享冲突时，当前进程会提示一次并继续追加，60 秒后在下一次写入时重试。占用期间文件可能超出配置大小。请检查仍在运行的旧服务。测试进程通过 TRADERBRIDGE_LOG_DIR 使用独立临时目录。
+
 排查新增标的时，可在项目根目录运行 `grep -F SPCX logs/traderbridge.log | tail -20`。将 SPCX 替换为目标代码。`scanner` 记录请求和实际读到的日线，`data.provider` 记录缓存、下载和冷却。缓存完整时无需再次下载。美股盘前按上一个已收盘交易日核对数据日期。
 
 ### Docker 部署
