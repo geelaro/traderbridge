@@ -8,7 +8,7 @@ export type Entry = {
   id: number; day: string; symbol: string; kind: Kind; quantity: number; price: number;
   fee: number; realized: number | null; cancelled: boolean;
 };
-export type Book = { sandbox_imports: boolean; revision: number; choices: Asset[]; balances: Balance[]; history: Entry[] };
+export type Book = { account_books: boolean; sandbox_imports: boolean; revision: number; choices: Asset[]; balances: Balance[]; history: Entry[] };
 
 export function decimal(n: number, minimumFractionDigits = 0) {
   return n.toLocaleString("en-US", { minimumFractionDigits, maximumFractionDigits: 6 });

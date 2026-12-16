@@ -9,6 +9,7 @@ import type { PositionItem, PositionsResponse } from "../types";
 import { decimal, kinds, type Balance, type Book, type Entry } from "./book";
 import { ImportLab } from "./ImportLab";
 import { EntryDialog } from "./EntryDialog";
+import { AccountPortfolio } from "./AccountPortfolio";
 
 type Quotes = Record<string, { day: string; close: number }>;
 
@@ -74,8 +75,11 @@ function CurrencyGroup({ balances, signals, loading, quotes, pricing, edit }: {
 export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
   const [version, setVersion] = useState(0);
   const ledger = useApiResource<Book>("/api/v1/holdings", refreshKey + version);
-  const quotes = useApiResource<Quotes>("/api/v1/holdings/quotes", refreshKey + version);
-  const strategy = useApiResource<PositionsResponse>("/api/v1/position-watch", refreshKey);
+  const [manual, setManual] = useState(false);
+  const accounts = !!ledger.data?.account_books && !manual;
+  const showManual = !!ledger.data && !accounts;
+  const quotes = useApiResource<Quotes>(showManual ? "/api/v1/holdings/quotes" : null, refreshKey + version);
+  const strategy = useApiResource<PositionsResponse>(showManual ? "/api/v1/position-watch" : null, refreshKey);
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -110,11 +114,16 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
   return <main className="main-content ledger">
     <div className="page-title-row">
       <h1>真实持仓</h1>
-      <button className="primary-button" disabled={!choices.length} onClick={() => setSelected(choices[0].symbol)}>
-        <Plus size={16}/>录入持仓</button>
+      {book?.account_books && <div className="segmented-control" role="group" aria-label="账本来源">
+        <button className={accounts ? "active" : ""} aria-pressed={accounts} onClick={() => setManual(false)}>券商合并</button>
+        <button className={manual ? "active" : ""} aria-pressed={manual} onClick={() => setManual(true)}>手工账本</button>
+      </div>}
+      {showManual && <button className="primary-button" disabled={!choices.length} onClick={() => setSelected(choices[0].symbol)}>
+        <Plus size={16}/>录入持仓</button>}
     </div>
-    <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
-    {ledger.loading ? <LoadingBlock/> : !book ? <ErrorBlock message={ledger.error ?? "无法读取持仓"} onRetry={onRetry}/> : <>
+    {ledger.loading ? <LoadingBlock/> : !book ? <ErrorBlock message={ledger.error ?? "无法读取持仓"} onRetry={onRetry}/> :
+      accounts ? <AccountPortfolio refreshKey={refreshKey} onRetry={onRetry}/> : <>
+      <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
       {book.sandbox_imports && <ImportLab/>}
       {quotes.error && <ErrorBlock message={"行情暂不可用 · " + quotes.error} onRetry={onRetry}/>}
       {strategy.error && <ErrorBlock message={"策略暂不可用 · " + strategy.error} onRetry={onRetry}/>}

@@ -66,6 +66,7 @@ class History(BaseModel):
 
 class Holdings(BaseModel):
     sandbox_imports: bool = False
+    account_books: bool = False
     revision: int
     choices: list[Instrument]
     balances: list[Balance]

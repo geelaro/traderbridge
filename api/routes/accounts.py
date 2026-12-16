@@ -5,8 +5,9 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from api.schemas.accounts import ImportFile, ManualRow, Registration, UndoBatch
-from api.services import accounts, local_actions
+from api.services import accounts, holdings, local_actions
 from data.holdings import LedgerConflict
+from utils.env import load_toml
 
 router = APIRouter(prefix="/accounts")
 local = [Depends(local_actions.require_local)]
@@ -26,7 +27,11 @@ def owner_book(request: Request, response: Response):
 
 @router.get("")
 def overview(symbol: str | None = Query(None, min_length=1, max_length=32), path=Depends(owner_book)):
-    return accounts.overview(path, symbol.strip().upper() if symbol else None)
+    result = accounts.overview(path, symbol.strip().upper() if symbol else None)
+    assets = holdings.instruments(load_toml(local_actions.WATCHLIST))
+    result["assets"] = {row["symbol"]: holdings.asset_for(assets, row["symbol"])
+                        for row in result["balances"]}
+    return result
 
 
 @router.post("", dependencies=local)

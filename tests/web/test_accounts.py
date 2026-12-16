@@ -51,6 +51,8 @@ def test_access_and_isolation(book, monkeypatch):
     with connect() as c:
         assert c.get(BASE, auth=None).status_code == 401
         assert c.get(BASE, auth=READER).status_code == 403
+        assert c.get("/api/v1/holdings").json()["account_books"] is True
+        assert c.get("/api/v1/holdings", auth=READER).json()["account_books"] is False
         assert c.post(BASE, json={}, auth=READER).status_code == 403
         assert c.post(BASE, json={}, headers={"Origin": ""}).status_code == 403
         assert not c.get(BASE).json()["all_accounts_populated"]
@@ -91,6 +93,7 @@ def test_replay_two_accounts_and_restart(book):
     with connect() as c:
         result = c.get(BASE + "?symbol=googl").json()
         assert result["all_accounts_populated"]
+        assert result["assets"]["GOOGL"]["currency"] == "USD"
         assert result["balances"] == [dict(symbol="GOOGL", quantity="18", basis="1150", realized="19")]
         left, right = result["accounts"]
         assert left["balances"][0]["basis"] == "400"

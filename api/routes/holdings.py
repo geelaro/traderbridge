@@ -18,7 +18,10 @@ def assets(day: date | None = None, config=Depends(get_config)):
 @router.get("/holdings", response_model=Holdings)
 def portfolio(request: Request, response: Response, config=Depends(get_config), cache=Depends(get_cache)):
     response.headers["Cache-Control"] = "private, no-store"
-    return {**holdings.overview(config, cache), "sandbox_imports": hasattr(request.app.state, "import_root")}
+    return {**holdings.overview(config, cache),
+            "sandbox_imports": hasattr(request.app.state, "import_root"),
+            "account_books": (hasattr(request.app.state, "accounts_db")
+                              and getattr(request.state, "dashboard_role", None) == "owner")}
 
 
 @router.post("/holdings", dependencies=[Depends(local_actions.require_local)])
