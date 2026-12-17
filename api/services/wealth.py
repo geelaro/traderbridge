@@ -36,6 +36,9 @@ def _book(db):
     report = funds.replay(ids, movements, trades)
     names = {a["id"]: a["alias"] for a in accounts}
     pockets = {(b["account_id"], b["currency"]) for b in report["balances"]}
+    for owner, currency in sorted({(r["account_id"], r["currency"]) for r in items} - pockets):
+        if currency != "XXX":
+            issues.append(f"{names[owner]} 缺少 {currency} 现金与负债期初，零余额也需登记")
     for key in ids:
         if not any(owner == key for owner, _ in pockets):
             issues.append(names[key] + " 未登记现金与负债期初")
@@ -60,10 +63,24 @@ def _book(db):
     last_day = max(last_day, max((r["day"] for r in trades if not r["cancelled"]), default=""))
     latest = ledger.wealth_version(db) if db else None
     version = latest["id"] if latest else 0
-    digest = sha256(json.dumps([accounts, trades, movements, version], sort_keys=True, default=str).encode()).hexdigest()
+    ledger_revision = sha256(json.dumps([accounts, trades, movements], sort_keys=True, default=str).encode()).hexdigest()
+    digest = sha256(f"{ledger_revision}:{version}".encode()).hexdigest()
+    # Match prices to the actual split events, including reversals on the same day.
+    splits = {}
+    for row in trades:
+        if row["kind"] == "split":
+            splits.setdefault(row["symbol"], []).append([row["id"], row["cancelled"]])
+    saved = json.loads(latest["snapshot"]) if latest else {}
+    plan = json.loads(latest["plan"]) if latest else None
+    if plan:
+        previous = saved.get("splits", {})
+        for symbol in previous.keys() | splits.keys():
+            if previous.get(symbol) != splits.get(symbol):
+                plan["prices"].pop(symbol, None)
     return dict(accounts=accounts, items=items, issues=issues, last_day=last_day,
                 revision=digest, version=version, currencies=funds.CURRENCIES,
-                plan=json.loads(latest["plan"]) if latest else None,
+                plan=plan, splits=splits, ledger_revision=ledger_revision,
+                valuation_current=saved.get("ledger_revision") == ledger_revision,
                 saved_at=latest["created_at"] if latest else None)
 
 
@@ -101,7 +118,8 @@ def preview(path, proposal):
     if (not set(plan["scope"]) <= {a["id"] for a in book["accounts"]}
             or not set(plan["prices"]) <= symbols or not set(plan["rates"]) <= currencies):
         raise HTTPException(422, "请核对账户、证券或换汇方向")
-    snapshot = dict(accounts=book["accounts"], result=_value(book, plan))
+    snapshot = dict(accounts=book["accounts"], result=_value(book, plan),
+                    ledger_revision=book["ledger_revision"], splits=book["splits"])
     token = local_actions.remember(("wealth", path), (proposal.revision, plan, snapshot))
     return dict(token=token, **snapshot)
 

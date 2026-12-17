@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { localToday } from "../format";
 
 export const targets = { safety: "安全线", freedom: "自由线", ideal: "理想线" };
 export const kinds: Record<string,string> = {cash:"可用现金", investment:"其他投资", locked:"自用或锁定资产", debt:"负债"};
@@ -14,12 +15,11 @@ export type Item = {name:string; kind:string; account_id:string|null; currency:s
 export type Book = {accounts:Account[]; items:Item[]; plan:Plan|null; currencies:string[]; last_day:string; revision:string};
 
 const money = {type:"number", min:"0", step:"0.000001", required:true};
-const today = new Date();
-const localDay = new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
 
 export function PlanEditor({book, draft, submit, cancel, busy}:{
   book:Book; draft:Plan|null; submit:(p:Plan)=>void; cancel:()=>void; busy:boolean;
 }) {
+  const localDay = localToday();
   const [resetBase,reset] = useState(false);
   const [base,setBase] = useState(draft?.base ?? "");
   const [day,setDay] = useState(draft?.day ?? localDay);

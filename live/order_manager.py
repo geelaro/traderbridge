@@ -3,6 +3,11 @@
 from typing import Dict, List
 
 from broker import Order, OrderSide, OrderStatus, OrderType
+from data.asset_catalog import indicator_only
+from utils import get_logger
+
+logger = get_logger("live")
+TERMINAL = (OrderStatus.FILLED, OrderStatus.REJECTED, OrderStatus.CANCELLED)
 
 
 class OrderManager:
@@ -59,6 +64,8 @@ class OrderManager:
         symbol_signals: Dict[str, dict] = {}
         for s in signals:
             sym = s["symbol"]
+            if indicator_only(sym):
+                continue
             if sym not in symbol_signals:
                 symbol_signals[sym] = s
             if s["signal"] != 0 and symbol_signals[sym]["signal"] == 0:
@@ -108,7 +115,7 @@ class OrderManager:
             has_position = pos is not None and abs(getattr(pos, 'quantity', 0)) > 0
 
             if sig["signal"] == 1 and not has_position:
-                ok, reason = self.gate.allow_buy(sig, positions, account)
+                ok, reason = self.gate.allow_buy(sig, positions, None)
                 if not ok:
                     print(f"  ! {sym} {reason}，跳过")
                     self.cache.log_ops("gate_reject", symbol=sym, detail=reason, level="WARN")
@@ -129,23 +136,30 @@ class OrderManager:
         if total_candidates > 0:
             avail = getattr(account, "available_cash", account.total_equity)
             capital_per = avail / total_candidates
+            reserved = 0.0
 
             for sym, sig in candidates_long:
-                sig["_qty"] = self.risk_ctrl.calc_position_size(
+                raw_qty = self.risk_ctrl.calc_position_size(
                     capital=capital_per, price=sig.get("price", 0),
                     atr=sig.get("atr", 0), last_price=sig.get("price", 0),
                     total_equity=account.total_equity,
                 )
-                if sig["_qty"] <= 0:
+                if raw_qty <= 0:
                     print(f"  ! {sym} 买入信号仓位为0，跳过")
                     continue
-                qty = self.gate.vol_scaled_qty(sig["_qty"])
+                qty = self.gate.vol_scaled_qty(raw_qty)
+                ok, reason = self.gate.allow_buy(dict(sig, _qty=qty), positions, account,
+                                                 reserved_value=reserved)
+                if not ok:
+                    self.cache.log_ops("gate_reject", symbol=sym, detail=reason, level="WARN")
+                    continue
                 if self.risk_ctrl.passes_risk(sig, qty, account):
                     plan = self.execution_model.make_plan(
                         symbol=sym, side=OrderSide.BUY,
                         quantity=qty, created_index=0,
                     )
                     orders.append(self.execution_model.to_broker_order(plan))
+                    reserved += qty * sig["price"]
                 else:
                     print(f"  ! {sym} 风控未通过，跳过")
 
@@ -154,8 +168,10 @@ class OrderManager:
     def submit_and_wait(self, order: Order) -> Order:
         import time as _time
 
+        if indicator_only(order.symbol):
+            raise ValueError("仅用作市场指标，禁止提交订单")
         result = self.broker.submit_order(order)
-        if result.status in (OrderStatus.FILLED, OrderStatus.REJECTED, OrderStatus.CANCELLED):
+        if result.status in TERMINAL:
             return result
 
         timeout_s = self.execution_model.timeout_seconds(order)
@@ -165,22 +181,51 @@ class OrderManager:
         while elapsed < timeout_s:
             _time.sleep(poll_interval)
             elapsed += poll_interval
-            updated = self.broker.get_order(result.order_id)
+            updated = self._query(result.order_id)
             if updated is None:
                 continue
             result = updated
-            if result.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED):
+            if result.status in TERMINAL:
                 return result
 
-        from utils import get_logger
-        logger = get_logger("live")
-        if result.status not in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED):
-            logger.warning("订单超时未成交，撤单: %s %s (%s)",
-                           order.symbol, order.order_id, result.status.value)
-            self.broker.cancel_order(result.order_id)
-            result.status = OrderStatus.CANCELLED
+        # A cancellation acknowledgement is not a final execution report.
+        try:
+            accepted = self.broker.cancel_order(result.order_id)
+        except Exception:
+            logger.warning("撤单请求异常: %s", result.order_id, exc_info=True)
+            accepted = False
+        final = self._query(result.order_id)
+        if final is not None and final.status in TERMINAL:
+            return final
+        logger.warning("撤单终态待核实: %s %s accepted=%s", order.symbol, result.order_id, accepted)
+        return final or result
 
-        return result
+    def _query(self, order_id):
+        try:
+            return self.broker.get_order(order_id)
+        except Exception:
+            logger.warning("委托状态查询失败: %s", order_id, exc_info=True)
+            return None
+
+    def reconcile(self) -> bool:
+        """Do not duplicate an unresolved order on the next tick or restart."""
+        key = "pending_order:" + self.broker.name
+        order_id = self.cache.load_risk_state(key)
+        if not order_id:
+            return True
+        order = self._query(order_id)
+        if order is None or order.status not in TERMINAL:
+            logger.warning("等待券商确认未决订单: %s", order_id)
+            return False
+        self.cache.conn.execute(
+            "UPDATE order_log SET status=?, qty=?, price=? WHERE order_id=? AND status IN (?,?,?)",
+            (order.status.value, order.filled_qty, order.avg_fill_price, order_id,
+             OrderStatus.PENDING.value, OrderStatus.SUBMITTED.value, OrderStatus.PARTIAL.value),
+        )
+        if order.filled_qty:
+            self.risk_ctrl.on_trade_filled(order)
+        self.cache.save_risk_state(key, "")
+        return True
 
     def record_slippage(self, order: Order, signal_price: float):
         if signal_price <= 0 or order.avg_fill_price <= 0:
@@ -205,6 +250,8 @@ class OrderManager:
              order.filled_qty, order.avg_fill_price,
              order.status.value, order.created_at],
         )
+        if order.status not in TERMINAL:
+            self.cache.save_risk_state("pending_order:" + self.broker.name, order.order_id)
         self.cache._commit()
 
     @staticmethod

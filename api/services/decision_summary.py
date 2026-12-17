@@ -7,6 +7,7 @@ import logging
 from datetime import date
 
 from analysis.what_if import compare_portfolios
+from api.services.audit import kill_switch_state
 from api.services.json_values import json_value
 from api.services.risk_analytics import RiskDataUnavailable, load_risk_portfolio
 from api.services.today import build_market_state, build_signals
@@ -27,8 +28,17 @@ def _operational_state(cache, target_date: date) -> tuple[dict | None, bool, str
                 snapshot = value
         except (TypeError, ValueError):
             logger.warning("Operational risk snapshot is malformed")
+    if target_date == date.today():
+        manual = kill_switch_state(cache)
+        if manual.get("active"):
+            reason = "Kill Switch: " + str(manual.get("reason") or "")
+            if snapshot is not None:
+                snapshot.update(paused=True, pause_reason=reason)
+            return snapshot, True, reason
     if snapshot is not None:
         return snapshot, bool(snapshot.get("paused")), str(snapshot.get("pause_reason") or "")
+    if cache.load_risk_state("date") != target_date.isoformat():
+        return None, False, ""
     return None, cache.load_risk_state("trading_paused") == "True", cache.load_risk_state("pause_reason") or ""
 
 

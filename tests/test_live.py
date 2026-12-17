@@ -985,7 +985,7 @@ class TestSubmitAndWait:
         assert call_count[0] >= 1
 
     def test_timeout_cancels_limit_order(self):
-        """Limit order timeout → cancel called, status CANCELLED."""
+        """Cancel acknowledged without terminal confirmation remains unresolved."""
         trader = self._make_trader()
         cancel_called = [False]
 
@@ -1018,7 +1018,7 @@ class TestSubmitAndWait:
         _time_module.sleep = lambda x: None  # disable sleep
         result = trader.order_mgr.submit_and_wait(order)
         _time_module.sleep = real_sleep
-        assert result.status == OrderStatus.CANCELLED
+        assert result.status == OrderStatus.SUBMITTED
         assert cancel_called[0] is True
 
 
@@ -1081,6 +1081,23 @@ class TestScanSignals:
 
 
 class TestRunIntegration:
+    def test_last_daily_slot_is_not_reused(self):
+        from datetime import date
+
+        trader = self._make_trader()
+        trader.risk._date = date.today().isoformat()
+        trader.risk._daily_trade_count = trader.risk.max_daily_trades - 1
+        trader._classify_market_state = lambda day: None
+        trader._scan_signals = lambda *_: [
+            dict(symbol=s, signal=1, price=p, atr=2, strategy="w")
+            for s, p in trader.broker.last_prices.items()
+        ]
+        orders = trader.run()
+        assert len(orders) == 1
+        assert trader.risk._daily_trade_count == trader.risk.max_daily_trades
+        trader.risk._daily_trade_count = 0
+        trader.risk_ctrl.persist_state()
+
     def _make_trader(self):
         broker = MockBroker(initial_cash=100000)
         broker.last_prices = {"AAPL": 195.0, "NVDA": 850.0}

@@ -105,7 +105,7 @@ def build_alert_history(cache, days: int, alert_type: str | None, limit: int) ->
     })
 
 
-def build_kill_switch_status(cache) -> dict:
+def kill_switch_state(cache) -> dict:
     raw = cache.load_risk_state("kill_switch:state")
     state = None
     if raw:
@@ -121,6 +121,11 @@ def build_kill_switch_status(cache) -> dict:
             "reason": cache.load_risk_state("kill_switch:reason") or "",
             "triggered_at": cache.load_risk_state("kill_switch:triggered_at") or "",
         }
+    return state
+
+
+def build_kill_switch_status(cache) -> dict:
+    state = kill_switch_state(cache)
     history = [
         row for row in cache.load_alert_history(days=365)
         if row["alert_type"] in ("kill_switch", "kill_switch_reset")

@@ -170,9 +170,12 @@ def test_decision_summary_operational_state_prefers_matching_snapshot(tmp_path):
     cache.save_risk_state("trading_paused", "True")
     cache.save_risk_state("pause_reason", "legacy")
     cache.save_risk_state("risk_operational_snapshot", "not-json")
+    assert decision_summary._operational_state(cache, target) == (None, False, "")
+    cache.save_risk_state("date", target.isoformat())
     assert decision_summary._operational_state(cache, target) == (None, True, "legacy")
+    cache.save_risk_state("date", "2024-02-22")
     cache.save_risk_state("risk_operational_snapshot", '{"as_of":"2024-02-22","paused":false}')
-    assert decision_summary._operational_state(cache, target) == (None, True, "legacy")
+    assert decision_summary._operational_state(cache, target) == (None, False, "")
     cache.save_risk_state(
         "risk_operational_snapshot",
         '{"as_of":"2024-02-23","paused":false,"pause_reason":""}',
@@ -180,6 +183,9 @@ def test_decision_summary_operational_state_prefers_matching_snapshot(tmp_path):
     snapshot, paused, reason = decision_summary._operational_state(cache, target)
     assert snapshot["as_of"] == "2024-02-23"
     assert paused is False and reason == ""
+    cache.save_risk_state("kill_switch:state", '{"active":true,"reason":"manual"}')
+    assert decision_summary._operational_state(cache, date.today())[1:] == (True, "Kill Switch: manual")
+    assert decision_summary._operational_state(cache, target)[1:] == (False, "")
     cache.close()
 
 

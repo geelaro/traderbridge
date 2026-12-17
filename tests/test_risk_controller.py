@@ -326,6 +326,14 @@ class TestStatePersistence:
 
 
 class TestOnTradeFilled:
+    def test_partial_sell_preserves_remaining_cost(self, controller):
+        controller.entry_prices["AAPL"] = 100
+        controller.on_trade_filled(Order("AAPL", OrderSide.SELL, MagicMock(), 10,
+                                         filled_qty=4, avg_fill_price=98))
+        assert controller.entry_prices["AAPL"] == 100
+        controller.cache.delete_entry_price.assert_not_called()
+        assert controller.cache.save_trade_pnl.call_args.args[2] == 4
+
     def test_buy_updates_entry_prices(self, controller):
         order = Order(
             symbol="AAPL",

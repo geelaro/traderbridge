@@ -78,6 +78,7 @@ def replay(accounts, rows, trades, *, validating=None):
         amount = sign * Decimal(trade["quantity"]) * Decimal(trade["price"]) - Decimal(trade["fee"])
         timeline.append((trade["day"], 1, trade, [(trade["account_id"], currency, amount, ZERO)]))
 
+    debited = set()
     for day, priority, row, legs in sorted(timeline, key=lambda item: item[:2]):
         kind = row["kind"]
         for owner, currency, cash, debt in legs:
@@ -110,8 +111,10 @@ def replay(accounts, rows, trades, *, validating=None):
                 state["external"] += cash
             if state["debt"] < 0:
                 raise LedgerConflict("还款金额超过未偿负债")
-            if row is validating and cash < 0 and state["cash"] < 0:
-                raise LedgerConflict("可用现金不足，请核对期初、入金或借款")
+            if row is validating and cash < 0:
+                debited.add(key)
+            if key in debited and cash < 0 and state["cash"] < 0:
+                raise LedgerConflict(f"{day} {currency} 可用现金不足，请核对期初、入金或借款")
             history.append(dict(**event, amount=cash, debt_change=debt,
                                 cash=state["cash"], debt=state["debt"]))
 

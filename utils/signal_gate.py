@@ -48,7 +48,7 @@ class SignalGate:
     # -- Public API -------------------------------------------------------
 
     def allow_buy(
-        self, sig: dict, positions: Dict[str, any], account
+        self, sig: dict, positions: Dict[str, any], account, *, reserved_value: float = 0
     ) -> Tuple[bool, str]:
         """Return (can_buy, reason_if_blocked)."""
         sym = sig.get("symbol", "?")
@@ -75,7 +75,7 @@ class SignalGate:
             new_value = price * qty
             current = sum(p.market_value for p in positions.values() if p.market_value > 0)
             equity = getattr(account, "total_equity", 0)
-            if equity > 0 and (current + new_value) / equity > self.max_total_exposure_pct:
+            if equity <= 0 or current + reserved_value + new_value > equity * self.max_total_exposure_pct:
                 return False, "EXPOSURE_CAP_EXCEEDED"
 
         return True, ""

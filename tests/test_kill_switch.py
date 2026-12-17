@@ -71,6 +71,22 @@ def kill_switch(broker, risk_ctrl, notifier, temp_cache):
 
 
 class TestTrigger:
+    def test_pause_survives_other_controller_ticks_until_reset(self, kill_switch, temp_cache, broker, notifier):
+        from live.risk_controller import RiskController
+        from utils.risk import RiskLimits
+
+        daemon = RiskController(RiskLimits(), temp_cache, broker, notifier)
+        account = MagicMock(total_equity=10000)
+        daemon.init_risk(account)
+        broker.get_positions.return_value = [_position("510300", 100)]
+        kill_switch.trigger("manual")
+        broker.submit_order.assert_not_called()
+        assert not daemon.check_global(account, {})
+        assert daemon.pause_reason == "Kill Switch: manual"
+        assert not daemon.check_global(account, {})
+        kill_switch.reset()
+        assert daemon.check_global(account, {})
+
     def test_empty_positions(self, kill_switch, broker):
         result = kill_switch.trigger("test reason")
         assert result["status"] == "no_positions"

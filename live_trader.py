@@ -50,7 +50,7 @@ from utils.signal_gate import SignalGate
 from utils.signal_scanner import SignalScanner
 from utils.notify import Notifier
 from live.risk_controller import RiskController
-from live.order_manager import OrderManager
+from live.order_manager import OrderManager, TERMINAL
 from live.risk_alerts import AlertConfig, RiskAlerter
 from live.position_stops import compute_hypothetical_positions
 from analysis.risk_monitor import compute_risk_state, RiskState
@@ -172,6 +172,10 @@ class LiveTrader:
         # adapters compute position market value from last_prices.
         self._refresh_market_prices()
 
+        # Resolve prior fills before taking the position snapshot for this tick.
+        if not self.dry_run and not self.order_mgr.reconcile():
+            return []
+
         # 3. Get broker state. If there are orphan positions outside the
         # watchlist, refresh those prices too and re-read broker state so risk
         # checks use the freshest available values.
@@ -223,11 +227,30 @@ class LiveTrader:
 
         # 6. Compare → Orders
         orders = self.order_mgr.generate_orders(signals, positions, account)
+        # Never hold the SQLite writer lock while waiting on a broker. A separate
+        # Kill Switch process must be able to pause the remaining entries.
+        self.cache.commit_batch()
+        entry_signals = {}
+        for signal in signals:
+            if signal["signal"] == 1 and not getattr(positions.get(signal["symbol"]), "quantity", 0):
+                entry_signals.setdefault(signal["symbol"], signal)
 
         # 7. Submit — orders already sorted: close-first, then open
         submitted = []
         for order in orders:
             signal_price = self.broker.last_prices.get(order.symbol, 0)
+            if order.side == OrderSide.BUY and order.symbol in entry_signals:
+                if getattr(positions.get(order.symbol), "quantity", 0):
+                    continue
+                signal = dict(entry_signals[order.symbol], _qty=order.quantity)
+                if not self.risk_ctrl.check_global(account, positions):
+                    break
+                ok, reason = self._gate.allow_buy(signal, positions, account)
+                if not ok:
+                    self.cache.log_ops("gate_reject", symbol=order.symbol, detail=reason, level="WARN")
+                    continue
+                if not self.risk_ctrl.passes_risk(signal, order.quantity, account):
+                    continue
             if self.dry_run:
                 order.status = OrderStatus.FILLED
                 fill_price = signal_price
@@ -247,7 +270,10 @@ class LiveTrader:
                        f"[{result.order_id}] {result.status.value}")
                 print(f"  {msg}")
                 logger.info("订单: %s", msg)
-                if result.status == OrderStatus.FILLED:
+                if result.status not in TERMINAL:
+                    self.notifier.error("委托状态待核实，暂停提交", msg)
+                    break
+                if result.filled_qty:
                     self.notifier.trade_card(result)
                     self.order_mgr.record_slippage(result, signal_price)
                 elif result.status == OrderStatus.REJECTED:
@@ -256,11 +282,11 @@ class LiveTrader:
                 order = result
 
             # Track risk state
-            if order.status == OrderStatus.FILLED:
+            if order.filled_qty:
                 self.risk_ctrl.on_trade_filled(order)
                 account = self.broker.get_account()
-                positions_dict = {p.symbol: p for p in self.broker.get_positions()}
-                self.risk_ctrl.check_global(account, positions_dict)
+                positions = {p.symbol: p for p in self.broker.get_positions()}
+                self.risk_ctrl.check_global(account, positions)
                 # Capture decision context — risk-light + portfolio snapshot
                 # at exactly the moment of the fill, for later complaince /
                 # framework-validation review.
@@ -524,13 +550,9 @@ class LiveTrader:
                 # New day → reset daily trade count (keep circuit breaker across days)
                 today = date.today().isoformat()
                 if self.risk._date != today:
-                    self.risk._date = today
-                    self.risk._daily_trade_count = 0
-                    self.risk_ctrl.trading_paused = False
-                    self.risk_ctrl.pause_reason = ""
+                    # init_risk resets daily counters and equity with the new account snapshot.
                     self.risk_ctrl.alert_sent = False
-                    self.risk_ctrl.persist_state()
-                    logger.info("新交易日: %s，日交易计数重置", today)
+                    logger.info("新交易日: %s", today)
 
                 print(f"\n  [{datetime.now().strftime('%H:%M:%S')}] 第 {cycle} 轮")
                 self.run()

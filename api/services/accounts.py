@@ -73,9 +73,16 @@ def confirm(path, account, token):
 
 def undo(path, account, body):
     with local_actions.config_lock, ledger.transaction(path, write=True) as db:
-        if holdings.revision(ledger.history(db, account)) != body.revision:
+        history = ledger.history(db, account)
+        if holdings.revision(history) != body.revision:
             raise HTTPException(409, "账户已变化，请刷新后重试")
+        before = holdings.balances(history)
         ledger.undo(db, account, body.batch)
         rows = ledger.history(db, account)
-        balances = totals(holdings.balances(rows))
+        after = holdings.balances(rows)
+        listed = {r["symbol"].strip().upper() for r in load_toml(local_actions.WATCHLIST).get("watchlist", [])}
+        for symbol, position in after.items():
+            if symbol not in listed and position["quantity"] > before[symbol]["quantity"]:
+                raise HTTPException(409, f"撤销会恢复 {symbol} 持仓，请先将其加入观察列表")
+        balances = totals(after)
     return dict(account=account, revision=holdings.revision(rows), balances=balances)

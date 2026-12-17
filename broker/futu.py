@@ -72,6 +72,11 @@ def _to_futu_symbol(symbol: str) -> str:
     return f"US.{s}"
 
 
+def _from_futu_symbol(code: str) -> str:
+    market, _, symbol = code.partition(".")
+    return symbol if market in {"US", "USO", "USN", "HK", "SH", "SZ"} else code
+
+
 def _to_market(symbol: str) -> int:
     """Map Futu symbol to TrdMarket enum."""
     s = _to_futu_symbol(symbol)
@@ -111,7 +116,8 @@ def _from_futu_status(futu_status) -> OrderStatus:
         FutuOrderStatus.DISABLED: OrderStatus.REJECTED,
         FutuOrderStatus.DELETED: OrderStatus.CANCELLED,
     }
-    return mapping.get(futu_status, OrderStatus.REJECTED)
+    # Transitional states (including cancellation in progress) are not rejections.
+    return mapping.get(futu_status, OrderStatus.SUBMITTED)
 
 
 # ---------------------------------------------------------------------------
@@ -343,7 +349,7 @@ class FutuBroker(Broker):
                 )
             for _, row in data.iterrows():
                 futu_sym = row.get("code", "")
-                sym = futu_sym.split(".")[-1]  # US.AAPL → AAPL
+                sym = _from_futu_symbol(futu_sym)
                 qty = int(row.get("qty", 0))
                 if qty == 0:
                     continue
@@ -406,7 +412,8 @@ class FutuBroker(Broker):
             if ctx is None:
                 continue
             try:
-                ret, data = ctx.cancel_order(
+                ret, data = ctx.modify_order(
+                    modify_order_op=ModifyOrderOp.CANCEL, qty=0, price=0,
                     order_id=order_id,
                     trd_env=TrdEnv.SIMULATE,
                     acc_id=self._acc_id_for(market),
@@ -425,13 +432,14 @@ class FutuBroker(Broker):
             try:
                 ret, data = ctx.order_list_query(
                     order_id=order_id,
+                    refresh_cache=True,
                     trd_env=TrdEnv.SIMULATE,
                     acc_id=self._acc_id_for(market),
                 )
                 if ret == 0 and not data.empty:
                     row = data.iloc[0]
                     futu_sym = row.get("code", "")
-                    sym = futu_sym.split(".")[-1]
+                    sym = _from_futu_symbol(futu_sym)
                     return Order(
                         symbol=sym,
                         side=_from_futu_side(row.get("trd_side", TrdSide.BUY)),
@@ -459,7 +467,7 @@ class FutuBroker(Broker):
             futu_symbol = _to_futu_symbol(symbol)
             requested.setdefault(futu_symbol, symbol.strip().upper())
             stale_keys.add(symbol.strip().upper())
-            stale_keys.add(futu_symbol.split(".")[-1])
+            stale_keys.add(_from_futu_symbol(futu_symbol))
         for key in stale_keys:
             self.last_prices.pop(key, None)
         if not requested:
@@ -478,7 +486,7 @@ class FutuBroker(Broker):
                 return self.last_prices
             for _, row in data.iterrows():
                 futu_sym = row.get("code", "")
-                sym = futu_sym.split(".")[-1]
+                sym = _from_futu_symbol(futu_sym)
                 price = float(row.get("last_price", 0))
                 if price > 0:
                     self.last_prices[sym] = price

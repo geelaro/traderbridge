@@ -43,6 +43,11 @@ def _state(db, change=None):
     if any(p["base"] != value["base"] for p in pending):
         value = dict(value, issues=[*value["issues"], "在途计划币种与当前估值不同，请切回原币或核对后释放"],
                      investable=None)
+    if book["plan"] and not book["valuation_current"]:
+        message = "账本已变化或旧版估值未绑定账本，请重新确认财富估值"
+        if change and not release and not proposal:
+            raise HTTPException(409, message)
+        value = dict(value, issues=[*value["issues"], message], investable=None)
     assets = directory(load_toml(local_actions.WATCHLIST), date.today())
     symbols = {s: a["currency"] for s, a in assets.items() if a["eligible"] and a["currency"] != "XXX"}
     report = evaluate(value, rules, pending, proposal, today, checked)

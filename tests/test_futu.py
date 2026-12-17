@@ -102,6 +102,29 @@ class TestStatusMapping:
 
 
 class TestFutuBrokerInterface:
+    def test_class_share_and_cancel_confirmation(self):
+        import pandas as pd
+        from futu import ModifyOrderOp
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        broker._trade_ctxs[TrdMarket.US] = ctx
+        broker._acc_ids[TrdMarket.US] = 123
+        broker._quote_ctx = MagicMock()
+        row = dict(code="US.BRK.B", qty=2, cost_price=400, last_price=450,
+                   order_status=FutuOrderStatus.CANCELLED_ALL)
+        data = pd.DataFrame([row])
+        broker._quote_ctx.get_market_snapshot.return_value = (0, data)
+        ctx.position_list_query.return_value = (0, data)
+        ctx.order_list_query.return_value = (0, data)
+        ctx.modify_order.return_value = (0, data)
+        broker.last_prices["B"] = 10
+        assert broker.refresh_prices(["BRK.B"]) == {"BRK.B": 450, "B": 10}
+        assert broker.get_positions()[0].symbol == "BRK.B"
+        assert broker.cancel_order("123")
+        assert ctx.modify_order.call_args.kwargs["modify_order_op"] == ModifyOrderOp.CANCEL
+        assert broker.get_order("123").symbol == "BRK.B"
+
     def test_initialization(self):
         broker = FutuBroker(host="127.0.0.1", port=11111, initial_cash=10000)
         assert broker.name == "futu"

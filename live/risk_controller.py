@@ -5,6 +5,7 @@ from datetime import date
 from typing import Dict
 
 from broker import Order, OrderSide
+from live.kill_switch import KillSwitch
 from utils import get_logger
 from utils.sizing import calc_risk_budget_qty
 
@@ -39,6 +40,8 @@ class RiskController:
 
     def init_risk(self, account):
         today = date.today().isoformat()
+        if self.risk._date != today:
+            self.risk._daily_trade_count = 0
         if self.risk._date != today or self.risk._day_start_equity <= 0:
             self.risk._day_start_equity = account.total_equity
             self.risk._date = today
@@ -158,9 +161,12 @@ class RiskController:
             self.pause_reason = ""
             self.alert_sent = False
 
-        paused = False
+        manual = KillSwitch.read_state(self.cache)
+        paused = manual["active"]
         reason = ""
-        if r._day_start_equity > 0 and equity < r._day_start_equity * (1 - r.max_daily_loss_pct):
+        if paused:
+            reason = "Kill Switch: " + manual["reason"]
+        elif r._day_start_equity > 0 and equity < r._day_start_equity * (1 - r.max_daily_loss_pct):
             loss_pct = (r._day_start_equity - equity) / r._day_start_equity * 100
             paused = True
             reason = f"日内亏损超限 ({loss_pct:.1f}% > {r.max_daily_loss_pct*100:.0f}%)"
@@ -274,9 +280,11 @@ class RiskController:
             self.entry_prices[sym] = fill_price
             self.cache.save_entry_price(sym, fill_price, date.today().isoformat())
         elif order.side == OrderSide.SELL:
-            entry = self.entry_prices.pop(sym, None)
+            entry = self.entry_prices.get(sym)
             if entry is not None:
-                self.cache.delete_entry_price(sym)
+                if not (0 < order.filled_qty < order.quantity):
+                    self.entry_prices.pop(sym)
+                    self.cache.delete_entry_price(sym)
                 self.cache.save_trade_pnl(
                     sym, "SELL", order.filled_qty, entry, fill_price,
                     date.today().isoformat(), order.order_id,

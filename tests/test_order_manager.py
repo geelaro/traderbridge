@@ -95,6 +95,23 @@ def order_mgr(mock_broker, mock_cache, mock_execution_model, mock_notifier, mock
 
 
 class TestGenerateOrders:
+    @pytest.mark.parametrize("symbol", ["510300", "510500", "SH.510300", "510500.SS", "SH510300"])
+    def test_indicator_is_never_traded(self, order_mgr, account, symbol):
+        sig = dict(symbol=symbol, signal=1, price=5, atr=0.1)
+        assert not order_mgr.generate_orders([sig], {}, account)
+        assert not order_mgr.generate_orders([dict(sig, signal=-1)], {symbol: FakePosition(symbol, 20)}, account)
+        with pytest.raises(ValueError):
+            order_mgr.submit_and_wait(Order(symbol, OrderSide.BUY, OrderType.MARKET, 20))
+        order_mgr.broker.submit_order.assert_not_called()
+
+    def test_cumulative_exposure_uses_scaled_order_quantity(self, order_mgr, account):
+        signals = [dict(symbol=s, signal=1, price=100, atr=1) for s in ("AAPL", "MSFT")]
+        pos = FakePosition("SPY", 700, market_value=70000)
+        orders = order_mgr.generate_orders(signals, {"SPY": pos}, account)
+        assert [o.symbol for o in orders] == ["AAPL"]
+        pos.market_value = 79000
+        assert not order_mgr.generate_orders(signals, {"SPY": pos}, account)
+
     def test_creates_buy_order_for_buy_signal_without_position(self, order_mgr, account):
         signals = [{"symbol": "AAPL", "signal": 1, "price": 195.0, "atr": 5.0, "strategy": "weekly_macd"}]
         orders = order_mgr.generate_orders(signals, {}, account)
@@ -173,6 +190,7 @@ class TestGenerateOrders:
         assert len(orders) == 0
 
     def test_multiple_symbols_generate_separate_orders(self, order_mgr, account):
+        order_mgr.risk_ctrl.calc_position_size.return_value = 50
         order_mgr.gate.max_total_exposure_pct = 0.99
         signals = [
             {"symbol": "AAPL", "signal": 1, "price": 195.0, "atr": 5.0, "strategy": "weekly_macd"},
@@ -215,22 +233,45 @@ class TestSubmitAndWait:
         result = order_mgr.submit_and_wait(order)
         assert result.status == OrderStatus.REJECTED
 
-    def test_timeout_cancels_order(self, order_mgr):
+    @pytest.mark.parametrize("accepted,final", [
+        (True, OrderStatus.CANCELLED), (False, OrderStatus.FILLED),
+        (False, OrderStatus.SUBMITTED), (True, OrderStatus.PARTIAL),
+    ])
+    def test_timeout_uses_broker_status(self, order_mgr, accepted, final, monkeypatch):
+        monkeypatch.setattr("time.sleep", lambda _: None)
         order_mgr.execution_model.config = ExecutionConfig(market_timeout_seconds=1)
         submitted = Order(
             symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.MARKET,
             quantity=100, status=OrderStatus.SUBMITTED, order_id="ord-1",
         )
         order_mgr.broker.submit_order.return_value = submitted
-        order_mgr.broker.get_order.return_value = Order(
+        order_mgr.broker.cancel_order.return_value = accepted
+        updated = Order(
             symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.MARKET,
-            quantity=100, status=OrderStatus.SUBMITTED, order_id="ord-1",
+            quantity=100, status=final, order_id="ord-1",
         )
+        order_mgr.broker.get_order.side_effect = [submitted, updated]
         order = Order(
             symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.MARKET, quantity=100,
         )
         result = order_mgr.submit_and_wait(order)
-        assert result.status == OrderStatus.CANCELLED
+        order_mgr.broker.cancel_order.assert_called_once_with("ord-1")
+        assert result.status == final
+
+    def test_pending_survives_until_terminal_partial_fill(self, order_mgr, temp_cache):
+        order_mgr.cache = temp_cache
+        order_mgr.broker.name = "test"
+        order = Order("AAPL", OrderSide.SELL, OrderType.MARKET, 10, order_id="pending",
+                      status=OrderStatus.PARTIAL, filled_qty=3, avg_fill_price=100)
+        order_mgr.log_order(order)
+        order_mgr.broker.get_order.return_value = None
+        assert not order_mgr.reconcile()
+        order.status = OrderStatus.CANCELLED
+        order_mgr.broker.get_order.return_value = order
+        assert order_mgr.reconcile() and order_mgr.reconcile()
+        order_mgr.risk_ctrl.on_trade_filled.assert_called_once_with(order)
+        row = temp_cache.conn.execute("SELECT status, qty FROM order_log WHERE order_id='pending'").fetchone()
+        assert tuple(row) == ("CANCELLED", 3)
 
     def test_eventual_fill_before_timeout(self, order_mgr):
         submitted = Order(

@@ -31,6 +31,8 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
+from data.asset_catalog import indicator_only
+
 if TYPE_CHECKING:
     from broker import Broker
     from live.risk_controller import RiskController
@@ -77,7 +79,7 @@ class KillSwitch:
 
     @property
     def is_active(self) -> bool:
-        state = self._load_state()
+        state = self.read_state(self.cache)
         return bool(state.get("active"))
 
     def get_state(self) -> dict:
@@ -87,11 +89,12 @@ class KillSwitch:
         legacy three-key layout for installations that triggered before
         the atomic-state migration.
         """
-        return self._load_state()
+        return self.read_state(self.cache)
 
-    def _load_state(self) -> dict:
+    @staticmethod
+    def read_state(cache) -> dict:
         """Resolve {active, reason, triggered_at} preferring atomic JSON."""
-        blob = self.cache.load_risk_state(_KEY_STATE)
+        blob = cache.load_risk_state(_KEY_STATE)
         if blob:
             try:
                 data = json.loads(blob)
@@ -100,13 +103,13 @@ class KillSwitch:
                     "reason": str(data.get("reason") or ""),
                     "triggered_at": str(data.get("triggered_at") or ""),
                 }
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, AttributeError):
                 logger.warning("KillSwitch: malformed state blob, "
                                "falling back to legacy keys")
         return {
-            "active": self.cache.load_risk_state(_KEY_ACTIVE) == "1",
-            "reason": self.cache.load_risk_state(_KEY_REASON) or "",
-            "triggered_at": self.cache.load_risk_state(_KEY_TRIGGERED_AT) or "",
+            "active": cache.load_risk_state(_KEY_ACTIVE) == "1",
+            "reason": cache.load_risk_state(_KEY_REASON) or "",
+            "triggered_at": cache.load_risk_state(_KEY_TRIGGERED_AT) or "",
         }
 
     # ------------------------------------------------------------------
@@ -181,6 +184,9 @@ class KillSwitch:
             positions = []
 
         for pos in positions:
+            if indicator_only(pos.symbol):
+                logger.warning("KillSwitch: skipping indicator-only position %s", pos.symbol)
+                continue
             qty = int(getattr(pos, "quantity", 0) or 0)
             if qty == 0:
                 continue
@@ -237,8 +243,6 @@ class KillSwitch:
         try:
             self.risk_ctrl.trading_paused = True
             self.risk_ctrl.pause_reason = f"Kill Switch: {reason}"
-            if hasattr(self.risk_ctrl, "persist_state"):
-                self.risk_ctrl.persist_state()
         except Exception:
             logger.exception("KillSwitch: failed to pause risk_ctrl")
 
@@ -329,8 +333,6 @@ class KillSwitch:
         try:
             self.risk_ctrl.trading_paused = False
             self.risk_ctrl.pause_reason = ""
-            if hasattr(self.risk_ctrl, "persist_state"):
-                self.risk_ctrl.persist_state()
         except Exception:
             logger.exception("KillSwitch: failed to unpause risk_ctrl")
         try:

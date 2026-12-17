@@ -155,6 +155,20 @@ def test_foreign_file_rejected(book):
         assert db.execute("SELECT name FROM sqlite_master").fetchall() == [("unrelated",)]
 
 
+def test_undo_cannot_restore_delisted_holding(book):
+    with connect() as c:
+        a = register(c)
+        assert c.post(a + "/confirm", json=preview(c, a)).status_code == 200
+        sale = dict(OPEN, kind="sell", external_id="close")
+        batch = c.post(a + "/confirm", json=preview(c, a, sale)).json()
+        undo = dict(batch=batch["batch"], revision=batch["revision"])
+        local_actions.WATCHLIST.write_text("watchlist = []")
+        assert c.post(a + "/undo", json=undo).status_code == 409
+        assert c.get(BASE).json()["balances"][0]["quantity"] == "0"
+        local_actions.WATCHLIST.write_text('[[watchlist]]\nsymbol="GOOGL"\n')
+        assert c.post(a + "/undo", json=undo).status_code == 200
+
+
 def test_csv_batch_summary_matches_undo_target(book):
     with connect() as c:
         a = register(c)
@@ -278,6 +292,18 @@ def test_trade_cash_split_and_fee_replay(book):
         assert c.get(FUNDS).json()["totals"][0]["cash"] == "300"
 
 
+def test_backdated_withdrawal_rechecks_later_cash_before_replenishment(book):
+    with connect() as c:
+        a = register(c)
+        add_fund(c, a, "opening", 100, "start", debt="0")
+        add_fund(c, a, "withdrawal", 80, "out", day="2025-02-05")
+        add_fund(c, a, "deposit", 100, "in", day="2025-02-06")
+        body = movement(a, "withdrawal", 50, "late", day="2025-02-04")
+        rejected = c.post(FUNDS + "/preview", json=body)
+        assert rejected.status_code == 409 and "2025-02-05" in rejected.json()["detail"]
+        assert c.get(FUNDS).json()["totals"][0]["cash"] == "120"
+
+
 def test_cash_upgrade_rolls_back_and_snapshots_do_not_double_count(book, monkeypatch):
     from data import account_ledger
 
@@ -387,6 +413,37 @@ def test_wealth_consolidation_versions_and_restore(book, tmp_path):
 BUDGET = BASE + "/budget"
 
 
+def test_wealth_requires_currency_opening_and_fresh_split_marks(book):
+    with connect() as c:
+        a = register(c)
+        add_fund(c, a, "opening", 100, "yuan", currency="CNY", debt="0")
+        assert c.post(a + "/confirm", json=preview(c, a)).status_code == 200
+        mark = dict(day=OPEN["day"], value="100", source="sample")
+        plan = dict(base="CNY", day=OPEN["day"], complete=True, reserve="0",
+                    scope={a.split("/")[-1]: "invest"}, prices={"GOOGL": mark},
+                    rates={"USD": dict(mark, value="7")})
+
+        def save():
+            body = dict(revision=c.get(WEALTH).json()["revision"], plan=plan)
+            assert c.post(WEALTH + "/confirm", json=preview(c, WEALTH, body)).status_code == 200
+            return c.get(WEALTH).json()["result"]
+
+        missing = save()
+        assert missing["net"] is None and "USD" in str(missing["issues"])
+        add_fund(c, a, "opening", 0, "usd", debt="0")
+        assert save()["net"] == "7100"
+        split = dict(OPEN, kind="split", external_id="split", quantity="2", price="0")
+        batch = c.post(a + "/confirm", json=preview(c, a, split)).json()
+        current = c.get(WEALTH).json()
+        assert current["result"]["net"] is None and not current["plan"]["prices"]
+        assert c.get(WEALTH + "?version=2").json()["result"]["net"] == "7100"
+        mark["value"] = "50"
+        assert save()["net"] == "7100"
+        undo = dict(batch=batch["batch"], revision=batch["revision"])
+        assert c.post(a + "/undo", json=undo).status_code == 200
+        assert c.get(WEALTH).json()["result"]["net"] is None
+
+
 def test_budget_merged_exposure_reservation_and_restore(book, tmp_path):
     from datetime import date
     from api.services.budget import overview
@@ -459,6 +516,13 @@ def test_budget_merged_exposure_reservation_and_restore(book, tmp_path):
         add_fund(c, a, "deposit", 10, "after")
         assert confirm_budget(stale).status_code == 409
         assert not c.get(BUDGET).json()["report"]["allowed"]
+        fresh_request = inspect(proposal=proposal).json()
+        assert fresh_request["report"]["investable"] is None
+        assert confirm_budget(fresh_request).status_code == 409
+        assert inspect().status_code == 409
+        token = preview(c, WEALTH, dict(revision=c.get(WEALTH).json()["revision"], plan=plan))
+        assert c.post(WEALTH + "/confirm", json=token).status_code == 200
+        assert inspect(proposal=proposal).json()["report"]["allowed"]
         vault, copy = tmp_path / "budget.tbvault", tmp_path / "copy.pios.db"
         backup(book, vault, "synthetic-fixture-pass", accounts=True)
         restore(vault, copy, "synthetic-fixture-pass", accounts=True)
@@ -510,3 +574,10 @@ def test_budget_date_and_concurrent_reservations(book, monkeypatch):
         assert not current["report"]["allowed"]
         assert "估值非今日，请更新价格和汇率" in current["report"]["issues"]
         assert c.get(BUDGET+"?version=1").json()["report"]["allowed"]
+
+        monkeypatch.setattr(budget, "date", date)
+        add_fund(c, a, "deposit", 50, "new-cash")
+        payload.update(revision=c.get(BUDGET).json()["revision"], release=1)
+        release = preview(c, BUDGET, payload)
+        assert c.post(BUDGET + "/confirm", json=release).status_code == 200
+        assert not c.get(BUDGET).json()["pending"]

@@ -47,6 +47,11 @@ CATALOG = (
 )
 
 
+def indicator_only(symbol: str) -> bool:
+    code = symbol.strip().upper().removeprefix("SH.")
+    return any("indicator" in a.roles and code in (a.symbol, *a.aliases) for a in CATALOG)
+
+
 def describe(symbol, day, *, name="", listed=False, catalog=CATALOG):
     """Resolve one exact symbol as of day. Ambiguous or expired mappings fail closed."""
     symbol = symbol.strip().upper()
