@@ -1,6 +1,28 @@
-from typing import Any, Optional
+from datetime import date
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel
+
+
+class ResearchObject(BaseModel):
+    asset_id: str
+    symbol: str
+    group: Literal["fixed", "tracking", "benchmark"]
+    kind: Literal["stock", "etf"]
+    status: Literal["local", "verified", "pending", "expired", "conflict"]
+    listed: bool
+    name: str | None
+    exchange: str | None = None
+    cusip: str | None = None
+    source: str | None = None
+    url: str | None = None
+    checked: date | None = None
+    valid_until: date | None = None
+
+
+class ResearchCatalog(BaseModel):
+    as_of: date
+    rows: list[ResearchObject]
 
 
 class CurvePoint(BaseModel):

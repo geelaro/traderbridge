@@ -40,7 +40,7 @@ function Dashboard({r}:{r:Result}) {
         <div>{groups.map(g=><p key={g.name}><span style={{color:g.color}}>● </span>{g.name}　{pct(g.share)}</p>)}</div>
       </div>:<div className="w-empty">暂无完整的资产权重</div>}</section>
     </div>
-    <section><div className="w-row"><h2>重点研究与投资机会</h2><a href="/research">投资研究 ↗</a></div>
+    <section><div className="w-row"><h2>重点研究与投资机会</h2><a href="/research/catalog">投资研究 ↗</a></div>
       <p>尚未接入研究进度和机会状态</p></section>
     <div className="w-pair"><section><h2>每日投资简报</h2><p>08:00 / 14:00　暂未启用</p></section>
       <section><h2>投资复盘</h2><p>决策与结果验证　<a href="/holdings">查看持仓记录 ↗</a></p></section></div>
@@ -123,7 +123,7 @@ export default function WealthPage() {
       <nav>
         <button disabled={busy} aria-current={view==="home"?"page":undefined} onClick={()=>navigate(false)}>全局仪表盘</button>
         <button disabled={busy} aria-current={view!=="home"?"page":undefined} onClick={()=>navigate(true)}>财富战略</button>
-        <a href="/research">投资研究</a><button disabled>投资决策 · 待接入</button>
+        <a href="/research/catalog">投资研究</a><button disabled>投资决策 · 待接入</button>
         <button disabled>交易执行 · 待接入</button><a href="/research/cards">认知复盘</a>
         <button disabled>个人知识库 · 待接入</button><a href="/settings">系统设置</a>
       </nav><a href="/">返回工作台 ↗</a>

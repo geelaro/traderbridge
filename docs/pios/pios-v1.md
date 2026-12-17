@@ -51,7 +51,7 @@
 
 ### S02 投资研究 · 哪些新证据值得重新判断
 
-固定观察 **AMZN、EUV ETF、NVDA、INTC、GOOGL、SPCX**，持续关注 **MU、SNDK** 及 DRAM、NAND、HDD 周期，基准为 **SPY、QQQ、VGT、SMH**。[watchlist.toml](../../watchlist.toml) 已加入 SPCX，尚未列入 SNDK、VGT，EUV 仅有简写。研究目录独立维护，先核实身份与覆盖范围。所有 ETF 必须确认基金全名、交易所和唯一标识，保留来源与有效期。不得按简称猜测或将研究对象批量写进策略配置。510300、510500 沿用仅作指标的用途。
+固定观察 **AMZN、EUV ETF、NVDA、INTC、GOOGL、SPCX**，持续关注 **MU、SNDK** 及 DRAM、NAND、HDD 周期，基准为 **SPY、QQQ、VGT、SMH**。[watchlist.toml](../../watchlist.toml) 已加入 SPCX，尚未列入 SNDK、VGT，EUV 在策略配置中仅有简写。[研究目录](../../data/research_catalog.py)独立维护核验记录与覆盖范围。所有 ETF 必须确认基金全名、交易所和唯一标识，保留来源与有效期。不得按简称猜测或将研究对象批量写进策略配置。510300、510500 沿用仅作指标的用途。
 
 | 视角 | 记录内容 | 可复查的输出 |
 | --- | --- | --- |

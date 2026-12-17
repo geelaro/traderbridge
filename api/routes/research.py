@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 
 from api.dependencies import get_cache, get_config, get_provider
 from api.schemas.research import (
+    ResearchCatalog,
     SingleBacktestResponse,
     PortfolioBacktestResponse,
     ForwardReturnsResponse,
@@ -39,9 +40,15 @@ from api.services.research_views import (
 )
 from data import DataProvider
 from data.cache import CacheManager
+from data.research_catalog import research_catalog
 from strategy import STRATEGY_MAP
 
 router = APIRouter()
+
+
+@router.get("/research/catalog", response_model=ResearchCatalog)
+def catalog(target_date: date | None = Query(None, alias="date"), config: dict = Depends(get_config)):
+    return research_catalog(config, target_date or date.today())
 
 
 _CARD_DIR = Path(__file__).resolve().parents[2] / "docs" / "decision-cards"
