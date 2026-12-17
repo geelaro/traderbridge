@@ -1,0 +1,42 @@
+.briefings {color:var(--ink); font-size:14px; line-height:1.65; min-width:0; overflow-wrap:anywhere}
+.briefings :is(h2,h3,p,dl,dd,fieldset) {margin:0}
+.briefings h2 {font-size:21px}
+.briefings h3 {font-size:17px; display:flex; align-items:center; gap:8px}
+.briefings p,.briefings dt,.briefings small {color:var(--muted); font-size:13px}
+.brief-bar,.brief-actions,.brief-slots button {display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+.brief-bar {justify-content:space-between}
+.brief-slots,.brief-fields,.briefings dl,.brief-originals {display:grid; gap:16px}
+.brief-slots {grid-template-columns:repeat(2,minmax(0,1fr)); margin:22px 0}
+.briefings button:not(.primary-button),.briefings :is(input,textarea,select) {background:white; color:var(--ink); border:1px solid #b7c9cb; border-radius:6px; padding:8px 12px; min-height:42px; font:inherit; max-width:100%; min-width:0}
+.briefings .brief-slots button {padding:15px 18px; gap:8px; border:1px solid var(--line)}
+.brief-slots b {font-size:19px; letter-spacing:.02em}
+.brief-slots small {margin-left:auto}
+.briefings button[aria-pressed=true] {background:#eaf8f4; color:#07594f; border-color:var(--accent)}
+.briefings :is(button,summary) {cursor:pointer}
+.briefings button:disabled {cursor:default}
+.briefings :is(button,input,select,textarea,summary):focus-visible {outline:2px solid var(--accent); outline-offset:3px}
+.brief-editor,.brief-originals article {padding:20px; border:1px solid var(--line); border-radius:9px; min-width:0}
+.briefings fieldset {padding:0; border:0; min-width:0}
+.brief-fields,.briefings dl {grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+.briefings label {display:block; min-width:0}
+.briefings fieldset label {margin-top:14px}
+.briefings :is(input,textarea) {display:block; margin-top:6px; width:100%}
+.briefings textarea {resize:vertical}
+.briefings dl {margin:16px 0; background:var(--wash); border-radius:6px; padding:12px 16px}
+.brief-actions {margin:16px 0; justify-content:flex-start}
+.brief-originals {grid-template-columns:repeat(auto-fit,minmax(min(460px,100%),1fr))}
+.briefings pre {white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.9; margin:16px 0 0; border-top:1px solid var(--line); padding-top:16px}
+.briefings summary {color:var(--muted); font-size:13px}
+.briefings .brief-note {color:var(--accent); margin-top:12px}
+.brief-warning {color:var(--risk-yellow)}
+.briefings [role=alert] {color:var(--red)}
+.brief-empty {text-align:center; padding:48px 12px; background:var(--wash); color:var(--muted); border-radius:8px}
+@media(max-width:650px) {
+  html:has(.briefings),body:has(.briefings) {min-width:0}
+  .brief-slots,.brief-fields {gap:8px}
+  .briefings .brief-slots button {display:grid; justify-items:start; gap:2px; padding:10px 14px}
+  .brief-slots small {margin:0}
+  .brief-editor,.brief-originals article {padding:12px}
+  .briefings :is(input,textarea,select) {font-size:16px}
+  .briefings dl {gap:8px}
+}

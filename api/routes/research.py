@@ -4,7 +4,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Response, APIRouter, Depends, HTTPException, Query
+from fastapi import Request, Response, APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from api.dependencies import get_cache, get_config, get_provider
@@ -22,7 +22,8 @@ from api.schemas.research import (
     CardValuationsResponse,
     StrategyComparisonResponse,
 )
-from api.services import reviews, local_actions
+from api.schemas import briefings as briefs
+from api.services import briefings, reviews, local_actions
 from api.schemas.holdings import Review, ReviewBook
 from api.services.audit import build_signal_history
 from api.services.research import (
@@ -44,6 +45,34 @@ from data.research_catalog import research_catalog
 from strategy import STRATEGY_MAP
 
 router = APIRouter()
+
+
+def private_briefing(response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+@router.get("/research/briefings", response_model=briefs.History, dependencies=[Depends(private_briefing)])
+def briefing_history(request: Request, day: date, cache=Depends(get_cache)):
+    writable = getattr(request.state, "dashboard_role", None) != "reader"
+    return briefings.history(cache.db_path, day, writable)
+
+
+@router.get("/research/briefings/edition", response_model=briefs.Edition, dependencies=[Depends(private_briefing)])
+def briefing_edition(day: date, slot: briefs.Slot, version: int = Query(ge=1), cache=Depends(get_cache)):
+    return briefings.edition(cache.db_path, day, slot, version)
+
+
+_briefing_write = [Depends(private_briefing), Depends(local_actions.require_local)]
+
+
+@router.post("/research/briefings/preview", response_model=briefs.Preview, dependencies=_briefing_write)
+def preview_briefing(body: briefs.BriefingImport, cache=Depends(get_cache)):
+    return briefings.preview(cache.db_path, body)
+
+
+@router.post("/research/briefings/confirm", response_model=briefs.ImportResult, dependencies=_briefing_write)
+def confirm_briefing(body: local_actions.Confirmation, cache=Depends(get_cache)):
+    return briefings.confirm(cache.db_path, body.token)
 
 
 @router.get("/research/catalog", response_model=ResearchCatalog)

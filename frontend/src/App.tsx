@@ -23,14 +23,18 @@ const pages = [
 ];
 
 export default function App() {
+  const path = window.location.pathname.replace(/\/$/, "");
+  const today = path === "/research/briefings"
+    ? new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Singapore"}).format(new Date())
+    : localToday();
   const [targetDate, setTargetDate] = useState(() => {
     const candidate = new URLSearchParams(window.location.search).get("date");
     return candidate && /^\d{4}-\d{2}-\d{2}$/.test(candidate)
-      && !Number.isNaN(new Date(`${candidate}T00:00:00`).getTime()) && candidate <= localToday()
-      ? candidate : localToday();
+      && !Number.isNaN(new Date(`${candidate}T00:00:00`).getTime()) && candidate <= today
+      ? candidate : today;
   });
   const [refreshKey, setRefreshKey] = useState(0);
-  const path = window.location.pathname.replace(/\/$/, "");
+
   const page = pages.find(item => path === item.path || path.startsWith(item.path + "/")) ?? pages[0];
   const Page = page.component;
   const isToday = !Page;
@@ -42,13 +46,13 @@ export default function App() {
   const refresh = () => setRefreshKey((current) => current + 1);
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (targetDate === localToday()) url.searchParams.delete("date");
+    if (targetDate === today) url.searchParams.delete("date");
     else url.searchParams.set("date", targetDate);
     window.history.replaceState(null, "", url);
   }, [targetDate]);
   useEffect(() => { document.title = "TraderBridge | " + page.title; }, [page]);
   const isLoading = summary.loading || market.loading || signals.loading || positions.loading;
-  const navDate = targetDate === localToday() ? "" : `?${dateParam}`;
+  const navDate = targetDate === today ? "" : `?${dateParam}`;
 
   return (
     <div className="app-shell">
@@ -61,7 +65,7 @@ export default function App() {
           </nav>
           <div className="header-controls">
             {page.dated && !["/risk", "/risk/report", "/performance/decisions", "/research/signals"].includes(path) && <label className="date-control" title="选择分析日期"><span>分析日期</span>
-              <input type="date" value={targetDate} max={localToday()} onChange={(event) => event.target.value && setTargetDate(event.target.value)} aria-label="分析日期" />
+              <input type="date" value={targetDate} max={today} onChange={(event) => event.target.value && setTargetDate(event.target.value)} aria-label="分析日期" />
             </label>}
             <button type="button" className={`icon-button refresh-button${isLoading ? " is-loading" : ""}`} onClick={refresh} title="刷新全部数据" aria-label="刷新全部数据" aria-busy={isLoading}><RefreshCw size={18} aria-hidden="true" /></button>
           </div>

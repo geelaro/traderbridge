@@ -9,6 +9,7 @@ import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, Tone
 import BacktestTrades from "./BacktestTrades";
 import DecisionCards from "./DecisionCards";
 import ResearchCatalog from "./ResearchCatalog";
+import Briefings from "./Briefings";
 import Brinson from "./Brinson";
 import Factors from "./Factors";
 import MonteCarlo from "./MonteCarlo";
@@ -145,6 +146,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
   const history = path === "/research/signals";
   const views = [
     ["/research/catalog","研究目录",ResearchCatalog],
+    ["/research/briefings","每日简报",Briefings],
     ["/research","单标回测",SingleResearch],
     ["/research/portfolio","组合回测",PortfolioResearch],
     ["/research/signals","历史信号",SignalHistory],
@@ -155,7 +157,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/factors","因子归因",Factors],
     ["/research/monte-carlo","蒙特卡洛",MonteCarlo],
   ] as const;
-  const [active,,View] = views.find(([href])=>href===path) ?? views[1];
+  const [active,,View] = views.find(([href])=>href===path) ?? views[2];
   return <main className="main-content research-content">
     <ViewNav title="研究" tabs={Object.fromEntries(views.map(([href,title])=>[href,title]))} active={active} date={props.targetDate}
       note={history ? "截至当前" : undefined}/>
