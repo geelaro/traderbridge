@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { postLocal, useApiResource } from "../api";
 import { Account, Book, Item, kinds, Plan, PlanEditor, targets } from "./PlanEditor";
+import BudgetPanel from "./BudgetPanel";
 import "./wealth.css";
 
 type Amount = string|null;
@@ -86,7 +87,7 @@ function Strategy({r,plan,accounts}:{r:Result;plan:Plan|null;accounts:Account[]}
 export default function WealthPage() {
   const [refresh,reload]=useState(0);
   const [version,history]=useState(0);
-  const [view,show]=useState<"home"|"strategy"|"edit"|"preview">("home");
+  const [view,show]=useState<"home"|"strategy"|"edit"|"preview"|"budget">("home");
   const [draft,edit]=useState<Plan|null>(null);
   const [preview,review]=useState<{result:Result;token:string}|null>(null);
   const [busy,setBusy]=useState(false);
@@ -128,18 +129,19 @@ export default function WealthPage() {
       </nav><a href="/">返回工作台 ↗</a>
     </aside>
     <main>
-      <div className="w-row"><div><h1 ref={title} tabIndex={-1}>{{home:"投资总览",strategy:"财富战略",edit:"管理资产与目标",preview:"核对估值与目标"}[view]}</h1>
-        {r && view!=="edit" && <small>{r.day?"手工估值 · "+r.day+" · "+r.base:"未设估值日"}{view==="preview"?" · 尚未保存":version?" · 历史快照 V"+version:book?.version?" · 当前账本 / 方案 V"+book.version:""}</small>}</div>
+      <div className="w-row"><div><h1 ref={title} tabIndex={-1}>{{home:"投资总览",budget:"组合风险预算",strategy:"财富战略",edit:"管理资产与目标",preview:"核对估值与目标"}[view]}</h1>
+        {r && view!=="budget" && view!=="edit" && <small>{r.day?"手工估值 · "+r.day+" · "+r.base:"未设估值日"}{view==="preview"?" · 尚未保存":version?" · 历史快照 V"+version:book?.version?" · 当前账本 / 方案 V"+book.version:""}</small>}</div>
         {view==="home" && <button className="w-primary" onClick={()=>navigate(true)}>财富战略 →</button>}
         {view==="strategy" && book && !version && !!book.accounts.length && <button className="w-primary" onClick={()=>{edit(book.plan);show("edit")}}>管理资产与目标</button>}
       </div>
       {view==="strategy" && <div className="w-actions"><a href="/holdings">分户与资金 ↗</a>
+        {!version && <button className="budget-link" onClick={()=>show("budget")}>组合风险预算 →</button>}
         {!!book?.version && <select aria-label="历史版本" value={version} onChange={e=>history(Number(e.target.value))}>
           <option value={0}>当前账本</option>{Array.from({length:book.version},(_,i)=><option key={i} value={book.version-i}>快照 V{book.version-i}</option>)}</select>}
         {version>0 && data && <small>保存于 {data.saved_at} UTC</small>}</div>}
       {(live.loading||prior.loading) && <p role="status">正在读取账本…</p>}
       {(live.error||prior.error) && <p role="alert">{live.error||prior.error} <button onClick={()=>reload(n=>n+1)}>重试</button></p>}
-      {data && book && r && (view==="edit"?
+      {view==="budget"?<BudgetPanel back={()=>navigate(true)}/>:data && book && r && (view==="edit"?
         <PlanEditor book={book} draft={draft} submit={save} cancel={()=>navigate(true)} busy={busy}/>:
         <>
           {!!r.issues.length && <details className="w-warning" open={view!=="home"}><summary>估值未完成 · {r.issues.length} 项待核对</summary>

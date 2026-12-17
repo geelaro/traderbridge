@@ -382,3 +382,131 @@ def test_wealth_consolidation_versions_and_restore(book, tmp_path):
         restore(vault, copy, "synthetic-fixture-pass", accounts=True)
         assert overview(copy, 1) == first
         assert overview(copy) == overview(book)
+
+
+BUDGET = BASE + "/budget"
+
+
+def test_budget_merged_exposure_reservation_and_restore(book, tmp_path):
+    from datetime import date
+    from api.services.budget import overview
+    from data.ledger_backup import backup, restore
+
+    with connect() as c:
+        assert c.get(BUDGET, auth=READER).status_code == 403
+        assert not c.get(BUDGET).json()["report"]["allowed"] and not book.exists()
+        a, b = register(c), register(c, "样本乙")
+        for account in (a, b):
+            add_fund(c, account, "opening", 500, "init", debt="0")
+            assert c.post(account+"/confirm", json=preview(c, account)).status_code == 200
+        day = date.today().isoformat()
+        plan = dict(base="USD", day=day, complete=True, reserve="0",
+                    scope={p.split("/")[-1]: "invest" for p in (a, b)},
+                    prices={"GOOGL": dict(value="50", source="sample", day=day)})
+        token = preview(c, WEALTH, dict(revision=c.get(WEALTH).json()["revision"], plan=plan))
+        assert c.post(WEALTH+"/confirm", json=token).status_code == 200
+        tags = dict(bucket="core", industry="平台", factors=["AI", "ai", "云"])
+        rules = dict(targets=dict(core=55, active=35, reserve=10), basis="样本压力损失",
+                     positions={"GOOGL": dict(tags, stress=10)},
+                     limits=dict(single=2, portfolio=7, symbol=30, industry=70, factor=65, liquidity=10))
+        proposal = dict(tags, symbol="GOOGL", amount=100, loss=30)
+
+        def inspect(**kwargs):
+            body = dict(revision=c.get(BUDGET).json()["revision"], rules=rules, checked=True)
+            return c.post(BUDGET+"/preview", json={**body, **kwargs})
+
+        def confirm_budget(data):
+            return c.post(BUDGET+"/confirm", json={"token": data["token"]})
+
+        assert inspect(rules=dict(rules, targets=dict(core=10, active=20, reserve=30))).status_code == 422
+        assert inspect(rules=dict(rules, limits={})).status_code == 422
+        assert not inspect(checked=False).json()["report"]["allowed"]
+        assert not inspect(rules=dict(rules, positions={})).json()["report"]["allowed"]
+        blocked = inspect(proposal=proposal).json()
+        invalid = inspect(proposal=dict(proposal, symbol="510300")).json()
+        assert "拟新增标的未列入可持仓观察列表" in invalid["report"]["issues"]
+        assert confirm_budget(invalid).status_code == 409
+        assert "单标的 · GOOGL 超限" in blocked["report"]["issues"]
+        assert blocked["report"]["buckets"][0]["weight"] == "50"
+        assert confirm_budget(blocked).status_code == 409
+        with closing(sqlite3.connect(book)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert confirm_budget(inspect().json()).json()["version"] == 1
+        assert not c.get(BUDGET).json()["report"]["allowed"]
+        rules["limits"]["symbol"] = 60
+        assert not inspect(proposal=dict(proposal, loss=41)).json()["report"]["allowed"]
+        for key, limit, message in (("liquidity", 46, "可动用现金"), ("industry", 54, "行业")):
+            custom = dict(rules, limits={**rules["limits"], key: limit})
+            rejected = inspect(rules=custom, proposal=proposal).json()
+            assert any(message in reason for reason in rejected["report"]["issues"])
+            assert confirm_budget(rejected).status_code == 409
+        ok = inspect(proposal=proposal).json()
+        assert ok["report"]["allowed"]
+        assert confirm_budget(ok).json()["version"] == 2
+        assert confirm_budget(ok).status_code >= 400
+        live = c.get(BUDGET).json()
+        assert len(live["pending"]) == 1
+        assert live["report"]["buckets"][2]["pending"] == "-100"
+        risk = next(r for r in live["report"]["limits"] if r["name"] == "组合风险")
+        assert risk["left"] == "10" and risk["pending"] == "30"
+        second = inspect(proposal=dict(proposal, symbol="NEW", amount=300)).json()
+        assert "组合风险 超限" in second["report"]["issues"]
+        assert "因子 · AI 超限" in second["report"]["issues"]
+        assert confirm_budget(second).status_code == 409
+        assert confirm_budget(inspect(release=2).json()).json()["version"] == 3
+        assert not c.get(BUDGET).json()["pending"]
+        stale = inspect(proposal=proposal).json()
+        add_fund(c, a, "deposit", 10, "after")
+        assert confirm_budget(stale).status_code == 409
+        assert not c.get(BUDGET).json()["report"]["allowed"]
+        vault, copy = tmp_path / "budget.tbvault", tmp_path / "copy.pios.db"
+        backup(book, vault, "synthetic-fixture-pass", accounts=True)
+        restore(vault, copy, "synthetic-fixture-pass", accounts=True)
+        assert overview(copy, 2) == c.get(BUDGET+"?version=2").json()
+        assert overview(copy) == c.get(BUDGET).json()
+
+
+def test_budget_date_and_concurrent_reservations(book, monkeypatch):
+    from datetime import date, timedelta
+    from api.services import budget
+
+    today = date.today()
+    day = today.isoformat()
+    with connect() as c:
+        a = register(c)
+        add_fund(c, a, "opening", 1000, "init", debt="0")
+        plan = dict(base="USD", day=day, complete=True, reserve="100",
+                    scope={a.split("/")[-1]: "invest"})
+        body = dict(revision=c.get(WEALTH).json()["revision"], plan=plan)
+        assert c.post(WEALTH+"/confirm", json=preview(c, WEALTH, body)).status_code == 200
+        rules = dict(targets=dict(core=50, active=30, reserve=20), basis="样本损失假设",
+                     positions={}, limits=dict(single=2, portfolio=5, symbol=50,
+                                               industry=50, factor=50, liquidity=10))
+        proposal = dict(symbol="GOOGL", amount=300, loss=18, industry="科技",
+                        factors=["云"], bucket="active")
+        payload = dict(revision=c.get(BUDGET).json()["revision"], rules=rules,
+                       checked=True, proposal=proposal)
+        stale = c.post(BUDGET+"/preview", json=payload).json()
+        assert "新标的需填写今日原币单价与来源" in stale["report"]["issues"]
+        assert c.post(BUDGET+"/confirm", json={"token": stale["token"]}).status_code == 409
+        proposal.update(quote=dict(value="50", day=day, source="样本"))
+        first, second = [preview(c, BUDGET, payload) for _ in range(2)]
+        assert c.post(BUDGET+"/confirm", json=first).status_code == 200
+        assert c.post(BUDGET+"/confirm", json=second).status_code == 409
+        result = c.get(BUDGET).json()
+        assert result["report"]["buckets"][2]["actual"] == "900"
+        assert result["report"]["buckets"][1]["pending"] == "300"
+        payload.update(revision=result["revision"], proposal=None)
+        before_midnight = preview(c, BUDGET, payload)
+
+        class Tomorrow(date):
+            @classmethod
+            def today(cls):
+                return today + timedelta(days=1)
+
+        monkeypatch.setattr(budget, "date", Tomorrow)
+        assert c.post(BUDGET+"/confirm", json=before_midnight).status_code == 409
+        current = c.get(BUDGET).json()
+        assert not current["report"]["allowed"]
+        assert "估值非今日，请更新价格和汇率" in current["report"]["issues"]
+        assert c.get(BUDGET+"?version=1").json()["report"]["allowed"]

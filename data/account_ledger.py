@@ -43,7 +43,9 @@ def transaction(path, *, write=False, create=False):
                 expected.add("pios_funds")
             if version >= 3:
                 expected.add("pios_wealth")
-            if version not in (1, 2, 3) or tables != expected:
+            if version >= 4:
+                expected.add("pios_budgets")
+            if version not in (1, 2, 3, 4) or tables != expected:
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
@@ -90,6 +92,29 @@ def save_wealth(db, plan, snapshot):
     enable_wealth(db)
     return db.execute("INSERT INTO pios_wealth(plan,snapshot) VALUES (?,?)",
                       (plan, snapshot)).lastrowid
+
+
+def enable_budgets(db):
+    enable_wealth(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] == 3:
+        db.execute("""CREATE TABLE pios_budgets (
+            id INTEGER PRIMARY KEY, wealth_id INTEGER NOT NULL REFERENCES pios_wealth(id),
+            snapshot TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
+        db.execute("PRAGMA user_version=4")
+
+
+def budget_version(db, version=None):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 4:
+        return None
+    return db.execute("""SELECT * FROM pios_budgets WHERE ? IS NULL OR id=?
+                         ORDER BY id DESC LIMIT 1""", (version, version)).fetchone()
+
+
+def save_budget(db, wealth_id, snapshot):
+    enable_budgets(db)
+    return db.execute("INSERT INTO pios_budgets(wealth_id,snapshot) VALUES (?,?)",
+                      (wealth_id, snapshot)).lastrowid
 
 
 def save_fund(db, row):

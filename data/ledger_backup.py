@@ -55,6 +55,11 @@ def _check_accounts(db):
         for plan, snapshot in db.execute("SELECT plan, snapshot FROM pios_wealth"):
             if not isinstance(json.loads(plan), dict) or not isinstance(json.loads(snapshot), dict):
                 raise ValueError("财富战略版本损坏")
+    if version >= 4:
+        columns_by_table["pios_budgets"] = ("id", "wealth_id", "snapshot", "created_at")
+        for wealth_id, snapshot in db.execute("SELECT wealth_id, snapshot FROM pios_budgets"):
+            if json.loads(snapshot).get("wealth_version") != wealth_id:
+                raise ValueError("预算引用的估值版本不一致")
     for table, expected in columns_by_table.items():
         columns = db.execute(f"SELECT * FROM {table} LIMIT 0").description
         if tuple(col[0] for col in columns) != expected:
@@ -164,6 +169,9 @@ def restore(source: Path, target: Path, password: str, *, accounts=False):
                 if "pios_wealth" in snapshot:
                     account_ledger.enable_wealth(db)
                     tables += ("pios_wealth",)
+                    if "pios_budgets" in snapshot:
+                        account_ledger.enable_budgets(db)
+                        tables += ("pios_budgets",)
             if not accounts and "manual_imports" in snapshot:
                 ledger_imports.init_imports(db)
                 tables += ("manual_imports",)

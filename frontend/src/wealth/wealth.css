@@ -68,3 +68,20 @@
   .pios :is(select,input) {font-size:16px}
 }
 html:has(.pios),body:has(.pios) {min-width:0}
+
+.pios .budget:focus {outline:none}
+.pios .budget-diff {display:inline-block}
+.pios .budget-block {border-left:3px solid #edbc77}
+.pios .budget-block h2,.pios .budget .over {color:#ffd295}
+.pios .budget-caps {display:flex; flex-wrap:wrap; gap:4px 20px; margin-bottom:14px}
+.pios .budget-line {display:grid; grid-template-columns:1.8fr repeat(5,minmax(0,1fr)); text-align:right; gap:10px; padding:11px 0; border-top:1px solid #395164; font-variant-numeric:tabular-nums}
+.pios .budget-line>:first-child {text-align:left; font-weight:500}
+.pios .budget-head {font-size:13px; color:#b3c6d4}
+.pios .budget-line small {display:none}
+.pios .budget .w-primary:disabled {background:#334a5c; color:#cad6e0}
+@media(max-width:760px) {
+  .pios .budget-line {grid-template-columns:repeat(3,minmax(0,1fr)); text-align:left}
+  .pios .budget-head {display:none}
+  .pios .budget-line b {grid-column:1/-1}
+  .pios .budget-line small {display:block}
+}
