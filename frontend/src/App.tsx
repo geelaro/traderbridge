@@ -24,7 +24,7 @@ const pages = [
 
 export default function App() {
   const path = window.location.pathname.replace(/\/$/, "");
-  const today = path === "/research/briefings"
+  const today = ["/research/briefings","/research/evidence"].includes(path)
     ? new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Singapore"}).format(new Date())
     : localToday();
   const [targetDate, setTargetDate] = useState(() => {

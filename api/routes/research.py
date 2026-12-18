@@ -22,8 +22,8 @@ from api.schemas.research import (
     CardValuationsResponse,
     StrategyComparisonResponse,
 )
-from api.schemas import briefings as briefs
-from api.services import briefings, reviews, local_actions
+from api.schemas import briefings as briefs, evidence as evidence_schema
+from api.services import briefings, evidence, reviews, local_actions
 from api.schemas.holdings import Review, ReviewBook
 from api.services.audit import build_signal_history
 from api.services.research import (
@@ -47,32 +47,51 @@ from strategy import STRATEGY_MAP
 router = APIRouter()
 
 
-def private_briefing(response: Response):
+def private_research(response: Response):
     response.headers["Cache-Control"] = "private, no-store"
 
 
-@router.get("/research/briefings", response_model=briefs.History, dependencies=[Depends(private_briefing)])
+@router.get("/research/briefings", response_model=briefs.History, dependencies=[Depends(private_research)])
 def briefing_history(request: Request, day: date, cache=Depends(get_cache)):
     writable = getattr(request.state, "dashboard_role", None) != "reader"
     return briefings.history(cache.db_path, day, writable)
 
 
-@router.get("/research/briefings/edition", response_model=briefs.Edition, dependencies=[Depends(private_briefing)])
+@router.get("/research/briefings/edition", response_model=briefs.Edition, dependencies=[Depends(private_research)])
 def briefing_edition(day: date, slot: briefs.Slot, version: int = Query(ge=1), cache=Depends(get_cache)):
     return briefings.edition(cache.db_path, day, slot, version)
 
 
-_briefing_write = [Depends(private_briefing), Depends(local_actions.require_local)]
+_research_write = [Depends(private_research), Depends(local_actions.require_local)]
 
 
-@router.post("/research/briefings/preview", response_model=briefs.Preview, dependencies=_briefing_write)
+@router.post("/research/briefings/preview", response_model=briefs.Preview, dependencies=_research_write)
 def preview_briefing(body: briefs.BriefingImport, cache=Depends(get_cache)):
     return briefings.preview(cache.db_path, body)
 
 
-@router.post("/research/briefings/confirm", response_model=briefs.ImportResult, dependencies=_briefing_write)
+@router.post("/research/briefings/confirm", response_model=briefs.ImportResult, dependencies=_research_write)
 def confirm_briefing(body: local_actions.Confirmation, cache=Depends(get_cache)):
     return briefings.confirm(cache.db_path, body.token)
+
+
+@router.get("/research/evidence", response_model=evidence_schema.EvidenceBoard,
+            dependencies=[Depends(private_research)])
+def evidence_board(request: Request, day: date,
+                   minute: str | None = Query(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$"),
+                   record_id: evidence_schema.RecordId | None = None, cache=Depends(get_cache)):
+    writable = getattr(request.state, "dashboard_role", None) != "reader"
+    return evidence.board(cache.db_path, day, minute, record_id, writable)
+
+
+@router.post("/research/evidence/preview", response_model=evidence_schema.Preview, dependencies=_research_write)
+def preview_evidence(body: evidence_schema.Proposal, cache=Depends(get_cache)):
+    return evidence.preview(cache.db_path, body)
+
+
+@router.post("/research/evidence/confirm", response_model=evidence_schema.Saved, dependencies=_research_write)
+def confirm_evidence(body: local_actions.Confirmation, cache=Depends(get_cache)):
+    return evidence.confirm(cache.db_path, body.token)
 
 
 @router.get("/research/catalog", response_model=ResearchCatalog)
