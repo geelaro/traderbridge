@@ -586,3 +586,22 @@ def test_budget_date_and_concurrent_reservations(book, monkeypatch):
         assert not released["pending"]
         assert released["rules"] == previous["rules"]
         assert not released["checked"]
+
+
+def test_cancelled_only_history_is_discoverable_without_affecting_totals(book):
+    with connect() as c:
+        first = register(c)
+        second = register(c, "测试B")
+        batch = c.post(first + "/confirm", json=preview(c, first)).json()
+        undo = dict(batch=batch["batch"], revision=batch["revision"])
+        assert c.post(first + "/undo", json=undo).status_code == 200
+        result = c.get(BASE).json()
+        assert result["balances"] == []
+        assert result["accounts"][0]["cancelled_symbols"] == ["GOOGL"]
+        assert "entries" not in result["accounts"][0]
+        active = c.post(second + "/confirm", json=preview(c, second)).json()
+        result = c.get(BASE + "?symbol=GOOGL").json()
+        left, right = result["accounts"]
+        assert left["balances"] == [] and left["entries"][0]["cancelled"]
+        assert right["cancelled_symbols"] == []
+        assert result["balances"] == active["balances"]

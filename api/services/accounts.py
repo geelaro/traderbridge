@@ -26,6 +26,7 @@ def overview(path, symbol):
     for item, account in zip(result["accounts"], accounts, strict=True):
         item.update(alias=account["alias"], broker=account["broker"])
         rows = histories[account["id"]]
+        item["cancelled_symbols"] = sorted({r["symbol"] for r in rows if r["cancelled"]})
         latest = next((r for r in reversed(rows) if not r["cancelled"]), None)
         item["last_batch"] = latest["batch"] if latest else None
         if latest:

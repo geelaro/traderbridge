@@ -121,12 +121,55 @@ def _publish(tmp, target):
         os.link(tmp, target)
 
 
+def _restore_snapshot(db, snapshot, accounts):
+    tables = ACCOUNT_TABLES if accounts else TABLES
+    if accounts and "pios_funds" in snapshot:
+        account_ledger.enable_funds(db)
+        tables += ("pios_funds",)
+        if "pios_wealth" in snapshot:
+            account_ledger.enable_wealth(db)
+            tables += ("pios_wealth",)
+            if "pios_budgets" in snapshot:
+                account_ledger.enable_budgets(db)
+                tables += ("pios_budgets",)
+    if not accounts and "manual_imports" in snapshot:
+        ledger_imports.init_imports(db)
+        tables += ("manual_imports",)
+    for table in tables:
+        columns = [col[0] for col in db.execute(f"SELECT * FROM {table} LIMIT 0").description]
+        if snapshot[table]["columns"] != columns:
+            raise ValueError("账本结构不兼容")
+        params = ",".join("?" for _ in columns)
+        db.executemany(f"INSERT INTO {table} VALUES ({params})", snapshot[table]["rows"])
+    if _snapshot(db, tables) != snapshot or db.execute("PRAGMA foreign_key_check").fetchone():
+        raise ValueError("恢复数据不一致")
+    if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+        raise ValueError("恢复文件损坏")
+    if accounts:
+        _check_accounts(db)
+    else:
+        holdings.balances(holdings.entries(db))
+
+
+def _verify_account_snapshot(snapshot):
+    """Exercise the actual restore constraints without writing plaintext to disk."""
+    with closing(sqlite3.connect(":memory:")) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        account_ledger.initialize(db)
+        try:
+            _restore_snapshot(db, snapshot, accounts=True)
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("分户账本试恢复失败，请检查重复流水编号和账户约束") from exc
+
+
 def backup(source: Path, target: Path, password: str, *, accounts=False):
     if len(password) < 12 or not password.strip():
         raise ValueError("备份口令至少需要 12 个字符")
     if accounts:
         with account_ledger.transaction(source.resolve()) as db:
             snapshot = _snapshot(db, _check_accounts(db))
+        _verify_account_snapshot(snapshot)
     else:
         with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.execute("BEGIN")
@@ -162,31 +205,5 @@ def restore(source: Path, target: Path, password: str, *, accounts=False):
         tmp = Path(folder).resolve() / "restored.db"
         book = account_ledger.transaction(tmp, create=True) if accounts else holdings.ledger(tmp, writing=True)
         with book as db:
-            tables = ACCOUNT_TABLES if accounts else TABLES
-            if accounts and "pios_funds" in snapshot:
-                account_ledger.enable_funds(db)
-                tables += ("pios_funds",)
-                if "pios_wealth" in snapshot:
-                    account_ledger.enable_wealth(db)
-                    tables += ("pios_wealth",)
-                    if "pios_budgets" in snapshot:
-                        account_ledger.enable_budgets(db)
-                        tables += ("pios_budgets",)
-            if not accounts and "manual_imports" in snapshot:
-                ledger_imports.init_imports(db)
-                tables += ("manual_imports",)
-            for table in tables:
-                columns = [col[0] for col in db.execute(f"SELECT * FROM {table} LIMIT 0").description]
-                if snapshot[table]["columns"] != columns:
-                    raise ValueError("账本结构不兼容")
-                params = ",".join("?" for _ in columns)
-                db.executemany(f"INSERT INTO {table} VALUES ({params})", snapshot[table]["rows"])
-            if _snapshot(db, tables) != snapshot or db.execute("PRAGMA foreign_key_check").fetchone():
-                raise ValueError("恢复数据不一致")
-            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise ValueError("恢复文件损坏")
-            if accounts:
-                _check_accounts(db)
-            else:
-                holdings.balances(holdings.entries(db))
+            _restore_snapshot(db, snapshot, accounts)
         _publish(tmp, target)

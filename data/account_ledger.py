@@ -7,7 +7,7 @@ from uuid import uuid4
 from data.holdings import LedgerConflict
 
 
-def _initialize(db):
+def initialize(db):
     db.execute("""CREATE TABLE pios_accounts (
         id TEXT PRIMARY KEY, broker TEXT NOT NULL, alias TEXT NOT NULL COLLATE NOCASE UNIQUE,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -33,10 +33,12 @@ def transaction(path, *, write=False, create=False):
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("BEGIN IMMEDIATE" if write or create else "BEGIN")
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        tables = {r[0] for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'"
+        )}
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if create and not tables and not version:
-            _initialize(db)
+            initialize(db)
         else:
             expected = {"pios_accounts", "pios_entries"}
             if version >= 2:

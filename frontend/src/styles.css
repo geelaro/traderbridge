@@ -1126,6 +1126,7 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .book-grid [data-title]::before { content: attr(data-title); display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
   .book-tools { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
   .book-tools select { grid-column: 1 / -1; }
+  .book-tools .book-history-open { grid-column: 1; }
   .book-tools select, .book-tools input[type=search] { height: 42px; min-width: 0; }
   .book-flows { padding: 12px 6px; }
   .book-flows .records tr { padding-inline: 8px; }

@@ -89,11 +89,35 @@ def test_wrong_format_password_tampering_and_collision(book, tmp_path):
     "UPDATE pios_entries SET price='NaN' WHERE id=1",
     "PRAGMA user_version=2",
     "ALTER TABLE pios_accounts ADD COLUMN private_note TEXT",
+    "CREATE TABLE sqliteXcustom (id INTEGER)",
 ])
 def test_inconsistent_book_not_exported(book, tmp_path, statement):
     with closing(sqlite3.connect(book)) as db, db:
         db.execute(statement)
     vault = tmp_path / "bad.tbvault"
     with pytest.raises(ValueError):
+        backup(book, vault, PASSWORD, accounts=True)
+    assert not vault.exists()
+
+
+def test_analyzed_book_can_write_and_round_trip(book, tmp_path):
+    with closing(sqlite3.connect(book)) as db, db:
+        db.execute("ANALYZE")
+        assert db.execute("SELECT 1 FROM sqlite_master WHERE name='sqlite_stat1'").fetchone()
+    with ledger.transaction(book, write=True) as db:
+        ledger.register(db, "OTHER", "新增账户")
+    vault = tmp_path / "analyzed.tbvault"
+    restored = tmp_path / "restored.pios.db"
+    backup(book, vault, PASSWORD, accounts=True)
+    restore(vault, restored, PASSWORD, accounts=True)
+    assert overview(restored, "GOOGL") == overview(book, "GOOGL")
+
+
+def test_unrestorable_active_refs_not_exported(book, tmp_path):
+    with ledger.transaction(book, write=True) as db:
+        db.execute("DROP INDEX pios_active_ref")
+        ledger.insert(db, ledger.accounts(db)[0]["id"], [entry("same-ref", "buy")])
+    vault = tmp_path / "invalid.tbvault"
+    with pytest.raises(ValueError, match="试恢复失败"):
         backup(book, vault, PASSWORD, accounts=True)
     assert not vault.exists()
