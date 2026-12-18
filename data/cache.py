@@ -14,6 +14,7 @@ import json
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -182,6 +183,21 @@ class _CacheBase:
         with self._lock:
             self.conn.commit()
             self._batch_mode = False
+
+    @contextmanager
+    def write_transaction(self):
+        """Commit related cache writes together, including nested store calls."""
+        with self._lock:
+            if self._batch_mode:
+                raise RuntimeError("Cannot start a durable transaction inside a cache batch")
+            self.init_schema()
+            with self.conn:
+                self.conn.execute("BEGIN IMMEDIATE")
+                self._batch_mode = True
+                try:
+                    yield
+                finally:
+                    self._batch_mode = False
 
     # -- schema -------------------------------------------------------------
 
@@ -997,8 +1013,19 @@ class CacheManager(
 
     def _save_signal(self, scan_date, symbol, strategy, bar_date, signal, price, atr, indicators=""):
         self.init_schema()
-        self._write_signal(scan_date, symbol, strategy, bar_date, signal, price, atr, indicators)
-        self._commit()
+        # Check the marker under the same writer lock as the signal change.
+        if not self.conn.in_transaction:
+            self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            if not self.conn.execute(
+                "SELECT 1 FROM market_state_history WHERE scan_date=?", (scan_date,)
+            ).fetchone():
+                self._write_signal(scan_date, symbol, strategy, bar_date, signal, price, atr, indicators)
+            self._commit()
+        except Exception:
+            if not self._batch_mode:
+                self.conn.rollback()
+            raise
 
     def _write_signal(self, scan_date, symbol, strategy, bar_date, signal, price, atr, indicators=""):
         self.conn.execute(
@@ -1030,9 +1057,11 @@ class CacheManager(
                     "SELECT 1 FROM market_state_history WHERE scan_date=?", (day,)
                 ).fetchone():
                     return False
-                if replace:
-                    self.conn.execute("DELETE FROM signal_history WHERE scan_date=?", (day,))
+                # The first publication also supersedes any ad hoc scans.
+                self.conn.execute("DELETE FROM signal_history WHERE scan_date=?", (day,))
                 for row in signals:
+                    if row["scan_date"] != day:
+                        raise ValueError("Signal date does not match archive day")
                     self._write_signal(**row)
                 stamp = self.conn.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
                 for table, payload in zip(_ARCHIVE_TABLES, (positions, portfolio, market)):

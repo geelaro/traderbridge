@@ -112,7 +112,7 @@ class TestFutuBrokerInterface:
         broker._acc_ids[TrdMarket.US] = 123
         broker._quote_ctx = MagicMock()
         row = dict(code="US.BRK.B", qty=2, cost_price=400, last_price=450,
-                   order_status=FutuOrderStatus.CANCELLED_ALL)
+                   order_status=FutuOrderStatus.CANCELLED_ALL, updated_time="2026-01-02 18:20:00")
         data = pd.DataFrame([row])
         broker._quote_ctx.get_market_snapshot.return_value = (0, data)
         ctx.position_list_query.return_value = (0, data)
@@ -123,7 +123,43 @@ class TestFutuBrokerInterface:
         assert broker.get_positions()[0].symbol == "BRK.B"
         assert broker.cancel_order("123")
         assert ctx.modify_order.call_args.kwargs["modify_order_op"] == ModifyOrderOp.CANCEL
-        assert broker.get_order("123").symbol == "BRK.B"
+        order = broker.get_order("123")
+        assert order.symbol == "BRK.B"
+        assert order.updated_at == row["updated_time"]
+
+    def test_historical_partial_cancel_uses_matching_deal_time(self):
+        import pandas as pd
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        broker._trade_ctxs[TrdMarket.US] = ctx
+        broker._acc_ids[TrdMarket.US] = 123
+        ctx.order_list_query.return_value = (0, pd.DataFrame())
+        row = dict(code="US.AAPL", qty=10, dealt_qty=3, dealt_avg_price=100,
+                   order_status=FutuOrderStatus.CANCELLED_PART, updated_time="2026-01-03 11:00:00")
+        ctx.history_order_list_query.return_value = (0, pd.DataFrame([
+            dict(row, order_id="other", code="US.MU"), dict(row, order_id="target"),
+        ]))
+        ctx.history_deal_list_query.return_value = (0, pd.DataFrame([
+            dict(order_id="other", create_time="2026-01-03 09:50:00"),
+            dict(order_id="target", create_time="2026-01-02 10:00:00"),
+        ]))
+        order = broker.get_order("target")
+        assert order.symbol == "AAPL" and order.filled_qty == 3
+        assert order.filled_at == "2026-01-02T10:00:00-05:00"
+        for query in (ctx.history_order_list_query, ctx.history_deal_list_query):
+            assert query.call_args.kwargs["trd_env"] == TrdEnv.SIMULATE
+            assert query.call_args.kwargs["acc_id"] == 123
+
+    def test_place_order_timeout_is_not_a_rejection(self):
+        broker = FutuBroker()
+        ctx = MagicMock()
+        ctx.place_order.side_effect = TimeoutError("ack lost")
+        broker._trade_ctxs[TrdMarket.US] = ctx
+        broker._acc_ids[TrdMarket.US] = 123
+        result = broker.submit_order(Order("AAPL", OrderSide.BUY, OrderType.MARKET, 10))
+        assert result.status == OrderStatus.PENDING
+        ctx.place_order.assert_called_once()
 
     def test_initialization(self):
         broker = FutuBroker(host="127.0.0.1", port=11111, initial_cash=10000)

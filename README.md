@@ -235,7 +235,7 @@ pipenv run python scripts/daily_archive.py                    # 单次检查最�
 pipenv run python scripts/daily_archive.py --date 2026-06-01  # 补录指定交易日
 ```
 
-补录使用当前观察列表、策略配置和手工账本。只有明确要覆盖当天全部历史信号和快照时，才在指定日期后加 `--replace`。
+首次归档会替换当天已有的临时扫描信号。此后普通扫描仍返回计算结果，但不会修改该日归档。补录使用当前观察列表、策略配置和手工账本。只有明确要覆盖当天全部历史信号和快照时，才在指定日期后加 `--replace`。
 
 ### 6. 周报推送
 
@@ -598,6 +598,8 @@ class MyStrategy(BaseStrategy):
 3. `watchlist.toml` — 添加 `[strategy.xxx]` 参数段
 
 ## 接入券商
+
+守护进程在提交前记录委托意图，收到编号后按券商编号恢复对账。若日志提示「委托回执未知」，说明本地只有 `intent:` 编号，无法判断券商是否受理。此时会暂停该券商的后续提交，重启也不会重发。请先停守护进程，按 `order_log` 中的时间、标的、方向和数量核对券商委托、成交及持仓。未确认前不要清除 `risk_state` 的 `pending_order:<券商名>` 标记或手工重发。
 
 ```python
 from broker.futu import FutuBroker

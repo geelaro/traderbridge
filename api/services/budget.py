@@ -31,13 +31,15 @@ def _state(db, change=None):
             raise HTTPException(409, "账本、日期或预算已变化，请刷新后重试")
         if not book["plan"]:
             raise HTTPException(409, "请先保存财富估值")
-        rules = change.rules.model_dump(mode="json")
-        checked = change.checked
         if change.release:
+            # A release never edits rules or re-attests a changed ledger.
             release = change.release
             if not any(p["id"] == release for p in pending):
                 raise HTTPException(409, "在途计划已释放或不存在")
             pending = [p for p in pending if p["id"] != release]
+        else:
+            rules = change.rules.model_dump(mode="json")
+            checked = change.checked
         if change.proposal:
             proposal = dict(**change.proposal.model_dump(mode="json"), id=version+1, base=value["base"])
     if any(p["base"] != value["base"] for p in pending):

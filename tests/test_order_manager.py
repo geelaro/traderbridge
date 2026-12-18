@@ -1,6 +1,7 @@
 """Tests for live/order_manager.py — OrderManager order generation and submission."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -8,6 +9,8 @@ import pytest
 from broker import Order, OrderSide, OrderStatus, OrderType, Position, Account
 from engine.execution import ExecutionConfig, ExecutionModel, ExecutionTiming, ExecutionStyle
 from live.order_manager import OrderManager
+from live.risk_controller import RiskController
+from utils.risk import RiskLimits
 from utils.signal_gate import SignalGate
 
 
@@ -29,6 +32,7 @@ class FakePosition:
 @pytest.fixture
 def mock_broker():
     broker = MagicMock()
+    broker.name = "test"
     broker.last_prices = {"AAPL": 195.0, "NVDA": 850.0}
     broker.submit_order.return_value = MagicMock(status=OrderStatus.FILLED)
     broker.get_order.return_value = MagicMock(status=OrderStatus.FILLED)
@@ -208,6 +212,10 @@ class TestGenerateOrders:
 
 
 class TestSubmitAndWait:
+    @pytest.fixture(autouse=True)
+    def durable_store(self, order_mgr, temp_cache):
+        order_mgr.cache = temp_cache
+
     def test_immediate_fill_returns_immediately(self, order_mgr):
         filled_order = Order(
             symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.MARKET,
@@ -258,9 +266,96 @@ class TestSubmitAndWait:
         order_mgr.broker.cancel_order.assert_called_once_with("ord-1")
         assert result.status == final
 
+    @pytest.mark.parametrize("during_poll", [True, False])
+    def test_interrupted_submission_survives_restart(self, order_mgr, temp_cache, during_poll):
+        order = Order("AAPL", OrderSide.BUY, OrderType.MARKET, 10)
+        submitted = replace(order, order_id="accepted", status=OrderStatus.SUBMITTED)
+        if during_poll:
+            order_mgr.broker.submit_order.return_value = submitted
+        else:
+            order_mgr.broker.submit_order.side_effect = KeyboardInterrupt
+        with patch("time.sleep", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
+            order_mgr.submit_and_wait(order)
+        temp_cache.close()
+        restarted = OrderManager(order_mgr.broker, temp_cache, order_mgr.execution_model,
+                                 order_mgr.notifier, order_mgr.gate, order_mgr.risk_ctrl)
+        restarted.broker.get_order.return_value = submitted
+        assert not restarted.reconcile()
+        with pytest.raises(RuntimeError):
+            restarted.submit_and_wait(order)
+        assert restarted.broker.submit_order.call_count == 1
+        pending = temp_cache.load_risk_state("pending_order:test")
+        assert pending
+        if not during_poll:
+            restarted.broker.get_order.assert_not_called()
+            return
+        assert pending == "accepted"
+        restarted.broker.get_order.assert_called_once_with("accepted")
+        restarted.broker.get_order.return_value = replace(
+            submitted, status=OrderStatus.FILLED, filled_qty=10, avg_fill_price=101)
+        assert restarted.reconcile() and restarted.reconcile()
+        restarted.risk_ctrl.on_trade_filled.assert_called_once()
+        assert temp_cache.conn.execute("SELECT order_id, status, qty FROM order_log").fetchall() == [
+            ("accepted", "FILLED", 10)]
+
+    @pytest.mark.parametrize("already_filled", [False, True])
+    def test_reconcile_across_midnight(self, order_mgr, temp_cache, account, already_filled):
+        today = date.today().isoformat()
+        yesterday = (date.today() - timedelta(days=1)).isoformat()
+        order_mgr.broker.get_account.return_value = account
+        ctrl = RiskController(RiskLimits(), temp_cache, order_mgr.broker, order_mgr.notifier)
+        order_mgr.risk_ctrl = ctrl
+        ctrl.risk._date = yesterday
+        ctrl.risk._daily_trade_count = 7
+        pending = Order("AAPL", OrderSide.BUY, OrderType.MARKET, 10, order_id="day",
+                        status=OrderStatus.SUBMITTED, created_at=yesterday+"T10:00:00")
+        order_mgr.log_order(pending)
+        day = yesterday if already_filled else today
+        order_mgr.broker.get_order.return_value = replace(
+            pending, status=OrderStatus.FILLED, filled_qty=10, avg_fill_price=101,
+            updated_at=day+"T12:00:00")
+        assert order_mgr.reconcile()
+        ctrl.init_risk(account)
+        assert ctrl.risk._daily_trade_count == (0 if already_filled else 1)
+        assert temp_cache.load_all_entry_prices()["AAPL"] == (101, day)
+        assert temp_cache.load_risk_state("daily_trade_count") == str(ctrl.risk._daily_trade_count)
+
+    def test_reconciliation_rollback_then_retry(self, order_mgr, temp_cache, account):
+        ctrl = RiskController(RiskLimits(), temp_cache, order_mgr.broker, order_mgr.notifier)
+        order_mgr.risk_ctrl = ctrl
+        order_mgr.broker.get_account.return_value = account
+        order = Order("AAPL", OrderSide.BUY, OrderType.MARKET, 10, order_id="retry",
+                      status=OrderStatus.SUBMITTED)
+        order_mgr.log_order(order)
+        order_mgr.broker.get_order.return_value = replace(
+            order, status=OrderStatus.FILLED, filled_qty=10, avg_fill_price=101)
+        with patch.object(temp_cache, "save_risk_state", side_effect=RuntimeError("disk full")):
+            with pytest.raises(RuntimeError, match="disk full"):
+                order_mgr.reconcile()
+        assert not ctrl.entry_prices and ctrl.risk._daily_trade_count == 0
+        assert temp_cache.load_risk_state("pending_order:test") == "retry"
+        assert temp_cache.conn.execute("SELECT status FROM order_log").fetchone()[0] == "SUBMITTED"
+        assert order_mgr.reconcile() and order_mgr.reconcile()
+        assert ctrl.risk._daily_trade_count == 1 and ctrl.entry_prices["AAPL"] == 101
+        assert not temp_cache.load_risk_state("pending_order:test")
+
+    def test_prior_day_partial_sell_uses_fill_not_cancellation(self, order_mgr, temp_cache, account):
+        yesterday = (date.today() - timedelta(days=1)).isoformat()
+        temp_cache.save_entry_price("AAPL", 100, yesterday)
+        ctrl = RiskController(RiskLimits(), temp_cache, order_mgr.broker, order_mgr.notifier)
+        order_mgr.risk_ctrl = ctrl
+        order_mgr.broker.get_account.return_value = account
+        order = Order("AAPL", OrderSide.SELL, OrderType.MARKET, 10, order_id="partial",
+                      status=OrderStatus.PARTIAL, filled_qty=3, avg_fill_price=101)
+        order_mgr.log_order(order)
+        order_mgr.broker.get_order.return_value = replace(
+            order, status=OrderStatus.CANCELLED, filled_at=yesterday+"T23:59:00",
+            updated_at=date.today().isoformat()+"T00:01:00")
+        assert order_mgr.reconcile()
+        assert temp_cache.query_trade_pnl()[0]["exit_date"] == yesterday
+        assert ctrl.risk._daily_trade_count == 0 and ctrl.entry_prices["AAPL"] == 100
+
     def test_pending_survives_until_terminal_partial_fill(self, order_mgr, temp_cache):
-        order_mgr.cache = temp_cache
-        order_mgr.broker.name = "test"
         order = Order("AAPL", OrderSide.SELL, OrderType.MARKET, 10, order_id="pending",
                       status=OrderStatus.PARTIAL, filled_qty=3, avg_fill_price=100)
         order_mgr.log_order(order)

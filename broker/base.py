@@ -67,6 +67,7 @@ class Order:
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     updated_at: str = ""
     broker_data: dict = field(default_factory=dict)  # raw broker response
+    filled_at: str = ""          # last execution, distinct from cancellation time
 
 
 @dataclass

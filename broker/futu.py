@@ -19,9 +19,10 @@ Usage
     trader.run()
 """
 
+from datetime import datetime
 from typing import Dict, List, Optional
+from zoneinfo import ZoneInfo
 import logging
-import time
 
 from futu import (
     OpenSecTradeContext,
@@ -370,6 +371,33 @@ class FutuBroker(Broker):
     # Orders
     # ------------------------------------------------------------------
 
+    def _fill_time(self, ctx, market, row, order):
+        if not order.filled_qty:
+            return ""
+        stamp = order.updated_at
+        # A terminal cancellation can be much later than the last partial fill.
+        if order.status == OrderStatus.CANCELLED:
+            try:
+                ret, deals = ctx.history_deal_list_query(
+                    code=row["code"], trd_env=TrdEnv.SIMULATE, acc_id=self._acc_id_for(market),
+                )
+                if ret == 0:
+                    matches = deals[deals["order_id"].astype(str) == order.order_id]
+                    if not matches.empty:
+                        stamp = str(matches["create_time"].max())
+            except Exception:
+                logger.warning("成交时间查询失败，使用委托更新时间: %s", order.order_id)
+        if not stamp:
+            return ""
+        try:
+            when = datetime.fromisoformat(stamp)
+        except ValueError:
+            return ""
+        if not when.tzinfo:
+            zone = "America/New_York" if market == TrdMarket.US else "Asia/Shanghai"
+            when = when.replace(tzinfo=ZoneInfo(zone))
+        return when.isoformat()
+
     def submit_order(self, order: Order) -> Order:
         """Submit an order to Futu. Returns updated Order."""
         futu_sym = _to_futu_symbol(order.symbol)
@@ -391,17 +419,20 @@ class FutuBroker(Broker):
             )
             if ret == 0 and not data.empty:
                 row = data.iloc[0]
-                order.order_id = str(row.get("order_id", ""))
+                order.order_id = str(row.get("order_id") or "")
                 order.status = _from_futu_status(row.get("order_status", FutuOrderStatus.SUBMITTED))
                 order.filled_qty = int(row.get("dealt_qty", 0))
                 order.avg_fill_price = float(row.get("dealt_avg_price", 0))
-                order.updated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+                order.updated_at = str(row.get("updated_time") or "")
                 order.broker_data = row.to_dict()
+                order.filled_at = self._fill_time(ctx, _to_market(order.symbol), row, order)
             else:
-                order.status = OrderStatus.REJECTED
-                order.broker_data = {"error": str(data) if data else "unknown"}
+                # A gateway timeout can also arrive as an SDK error return.
+                order.status = OrderStatus.PENDING
+                order.broker_data = {"error": str(data)}
         except Exception as e:
-            order.status = OrderStatus.REJECTED
+            # The gateway may have accepted the order before losing the reply.
+            order.status = OrderStatus.PENDING
             order.broker_data = {"error": str(e)}
 
         return order
@@ -436,11 +467,17 @@ class FutuBroker(Broker):
                     trd_env=TrdEnv.SIMULATE,
                     acc_id=self._acc_id_for(market),
                 )
+                if ret == 0 and data.empty:
+                    ret, data = ctx.history_order_list_query(
+                        trd_env=TrdEnv.SIMULATE, acc_id=self._acc_id_for(market),
+                    )
+                    if ret == 0 and not data.empty:
+                        data = data[data["order_id"].astype(str) == order_id]
                 if ret == 0 and not data.empty:
                     row = data.iloc[0]
                     futu_sym = row.get("code", "")
                     sym = _from_futu_symbol(futu_sym)
-                    return Order(
+                    order = Order(
                         symbol=sym,
                         side=_from_futu_side(row.get("trd_side", TrdSide.BUY)),
                         order_type=OrderType.MARKET,
@@ -449,8 +486,11 @@ class FutuBroker(Broker):
                         status=_from_futu_status(row.get("order_status", FutuOrderStatus.SUBMITTED)),
                         filled_qty=int(row.get("dealt_qty", 0)),
                         avg_fill_price=float(row.get("dealt_avg_price", 0)),
+                        updated_at=str(row.get("updated_time") or ""),
                         broker_data=row.to_dict(),
                     )
+                    order.filled_at = self._fill_time(ctx, market, row, order)
+                    return order
             except Exception:
                 continue
         return None

@@ -47,6 +47,20 @@ def test_line_deltas_and_explicit_tags():
     assert draft["催化"] == dict(status="covered", note="测试")
 
 
+def test_repeated_and_conflicting_tags_are_not_positive_evidence():
+    for a, b, expected in [
+        ("未覆盖", "未覆盖", "uncovered"),
+        ("缺失", "暂无数据", "uncovered"),
+        ("获取失败：超时", "获取失败：断开", "failed"),
+        ("未覆盖", "获取失败", "uncovered"),
+        ("测试", "未覆盖", "uncovered"),
+        ("测试", "补充", "covered"),
+    ]:
+        for first, second in [(a, b), (b, a)]:
+            row = suggestions(f"SPCX 风险：{first}\nSPCX 风险：{second}")["风险"]
+            assert row == dict(status=expected, note=f"{first}\n{second}")
+
+
 def test_frozen_review_and_conflicts(client):
     c = client
     assert c.get(API, params=AM).status_code == 404 and not c.path.exists()

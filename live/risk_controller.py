@@ -1,7 +1,7 @@
 """RiskController — risk checks, position sizing, circuit breaker, state persistence."""
 
 import json
-from datetime import date
+from datetime import date, datetime
 from typing import Dict
 
 from broker import Order, OrderSide
@@ -274,11 +274,21 @@ class RiskController:
         r = self.risk
         sym = order.symbol
         fill_price = order.avg_fill_price
-        r._daily_trade_count += 1
+        today = date.today()
+        fill_day = today
+        timestamp = order.filled_at or order.updated_at
+        if timestamp:
+            try:
+                stamp = datetime.fromisoformat(timestamp)
+                fill_day = (stamp.astimezone() if stamp.tzinfo else stamp).date()
+            except ValueError:
+                logger.warning("成交时间格式无效，按本日计入风险: %s", order.order_id)
+        if fill_day == today:
+            r._daily_trade_count += 1
 
         if order.side == OrderSide.BUY:
             self.entry_prices[sym] = fill_price
-            self.cache.save_entry_price(sym, fill_price, date.today().isoformat())
+            self.cache.save_entry_price(sym, fill_price, fill_day.isoformat())
         elif order.side == OrderSide.SELL:
             entry = self.entry_prices.get(sym)
             if entry is not None:
@@ -287,7 +297,7 @@ class RiskController:
                     self.cache.delete_entry_price(sym)
                 self.cache.save_trade_pnl(
                     sym, "SELL", order.filled_qty, entry, fill_price,
-                    date.today().isoformat(), order.order_id,
+                    fill_day.isoformat(), order.order_id,
                 )
                 if fill_price < entry:
                     r._consecutive_losses += 1

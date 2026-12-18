@@ -31,6 +31,14 @@ def compare(morning, noon):
     return dict(state="different" if added or removed else "same", added=added, removed=removed)
 
 
+def _status(value):
+    if value in ("未覆盖", "缺失", "暂无数据", "\u2014"):
+        return "uncovered"
+    if value.startswith("获取失败"):
+        return "failed"
+    return "covered"
+
+
 def suggestions(text):
     """Only explicit SPCX tags can prefill a draft. Never infer a negative from silence."""
     found = {}
@@ -43,12 +51,9 @@ def suggestions(text):
     for key in CHECKS:
         entries = found.get(key, [])
         note = "\n".join(entries)
-        if not note or note in ("未覆盖", "缺失", "暂无数据", "—"):
-            status = "uncovered"
-        elif note.startswith("获取失败"):
-            status = "failed"
-        else:
-            status = "covered"
+        # Preserve conflicting excerpts for review without asserting coverage.
+        statuses = {_status(entry) for entry in entries}
+        status = statuses.pop() if len(statuses) == 1 else "uncovered"
         if len(note) > 2000:
             status, note = "uncovered", ""
         checks[key] = dict(status=status, note=note)

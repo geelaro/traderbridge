@@ -577,7 +577,12 @@ def test_budget_date_and_concurrent_reservations(book, monkeypatch):
 
         monkeypatch.setattr(budget, "date", date)
         add_fund(c, a, "deposit", 50, "new-cash")
+        previous = c.get(BUDGET).json()
+        rules["limits"]["single"] = 100
         payload.update(revision=c.get(BUDGET).json()["revision"], release=1)
         release = preview(c, BUDGET, payload)
         assert c.post(BUDGET + "/confirm", json=release).status_code == 200
-        assert not c.get(BUDGET).json()["pending"]
+        released = c.get(BUDGET).json()
+        assert not released["pending"]
+        assert released["rules"] == previous["rules"]
+        assert not released["checked"]

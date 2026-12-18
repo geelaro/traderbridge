@@ -43,9 +43,9 @@ def build_signal_history(
             }
             events[key] = event
         event["first_seen"] = min(event["first_seen"], row["scan_date"])
-        event["last_confirmed"] = max(event["last_confirmed"], row["scan_date"])
         event["_scan_dates"].add(row["scan_date"])
-        if row["id"] >= event["latest_id"]:
+        if (row["scan_date"], row["id"]) >= (event["last_confirmed"], event["latest_id"]):
+            event["last_confirmed"] = row["scan_date"]
             event["latest_id"] = row["id"]
             event["price"] = row["price"]
             event["atr"] = row["atr"]

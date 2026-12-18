@@ -940,6 +940,10 @@ class TestVolatilitySizing:
 
 
 class TestSubmitAndWait:
+    @pytest.fixture(autouse=True)
+    def isolated_orders(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "orders.db"))
+
     def _make_trader(self):
         broker = MockBroker(initial_cash=100000)
         trader = LiveTrader(broker=broker, dry_run=False)

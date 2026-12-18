@@ -1,6 +1,8 @@
 """OrderManager — order generation, submission, logging, slippage tracking."""
 
+import time
 from typing import Dict, List
+from uuid import uuid4
 
 from broker import Order, OrderSide, OrderStatus, OrderType
 from data.asset_catalog import indicator_only
@@ -166,20 +168,46 @@ class OrderManager:
         return orders
 
     def submit_and_wait(self, order: Order) -> Order:
-        import time as _time
-
         if indicator_only(order.symbol):
             raise ValueError("仅用作市场指标，禁止提交订单")
+        # A lost acknowledgement is not proof of rejection. Reserve the slot
+        # before network I/O and never hold SQLite's writer lock while polling.
+        intent = "intent:" + uuid4().hex
+        with self.cache.write_transaction():
+            if self.cache.load_risk_state(self._pending_key):
+                raise RuntimeError("未决委托尚未核实，禁止重复提交")
+            self.cache.conn.execute(
+                "INSERT INTO order_log VALUES (?,?,?,?,?,?,?)",
+                (intent, order.symbol, order.side.value, order.quantity, order.price,
+                 OrderStatus.PENDING.value, order.created_at),
+            )
+            self.cache.save_risk_state(self._pending_key, intent)
+
         result = self.broker.submit_order(order)
-        if result.status in TERMINAL:
+        if result.order_id:
+            with self.cache.write_transaction():
+                self.cache.conn.execute(
+                    "UPDATE order_log SET order_id=?, status=? WHERE order_id=?",
+                    (result.order_id, OrderStatus.SUBMITTED.value, intent),
+                )
+                self.cache.save_risk_state(self._pending_key, result.order_id)
+        elif result.status not in TERMINAL:
+            logger.warning("未收到委托编号，暂停提交，请人工核对: %s %s", order.symbol, intent)
             return result
 
+        pending = result.order_id or intent
+        if result.status not in TERMINAL:
+            result = self._wait(order, result)
+        self._record_result(pending, result)
+        return result
+
+    def _wait(self, order, result):
         timeout_s = self.execution_model.timeout_seconds(order)
         poll_interval = 3
         elapsed = 0
 
         while elapsed < timeout_s:
-            _time.sleep(poll_interval)
+            time.sleep(poll_interval)
             elapsed += poll_interval
             updated = self._query(result.order_id)
             if updated is None:
@@ -207,24 +235,44 @@ class OrderManager:
             logger.warning("委托状态查询失败: %s", order_id, exc_info=True)
             return None
 
+    @property
+    def _pending_key(self):
+        return "pending_order:" + self.broker.name
+
+    def _record_result(self, pending, order):
+        try:
+            with self.cache.write_transaction():
+                if self.cache.load_risk_state(self._pending_key) != pending:
+                    raise RuntimeError("未决委托已变化，请重新核对")
+                self.cache.conn.execute(
+                    "UPDATE order_log SET status=?, qty=?, price=? WHERE order_id=? AND status IN (?,?,?)",
+                    (order.status.value, order.filled_qty, order.avg_fill_price, pending,
+                     OrderStatus.PENDING.value, OrderStatus.SUBMITTED.value, OrderStatus.PARTIAL.value),
+                )
+                if order.status in TERMINAL:
+                    if order.filled_qty:
+                        self.risk_ctrl.on_trade_filled(order)
+                    self.cache.save_risk_state(self._pending_key, "")
+        except Exception:
+            # Match in-memory risk counters and entry prices to the rollback.
+            self.risk_ctrl.restore_state()
+            raise
+
     def reconcile(self) -> bool:
         """Do not duplicate an unresolved order on the next tick or restart."""
-        key = "pending_order:" + self.broker.name
-        order_id = self.cache.load_risk_state(key)
+        order_id = self.cache.load_risk_state(self._pending_key)
         if not order_id:
             return True
+        if order_id.startswith("intent:"):
+            logger.warning("委托回执未知，请人工核对券商记录: %s", order_id)
+            return False
         order = self._query(order_id)
         if order is None or order.status not in TERMINAL:
             logger.warning("等待券商确认未决订单: %s", order_id)
             return False
-        self.cache.conn.execute(
-            "UPDATE order_log SET status=?, qty=?, price=? WHERE order_id=? AND status IN (?,?,?)",
-            (order.status.value, order.filled_qty, order.avg_fill_price, order_id,
-             OrderStatus.PENDING.value, OrderStatus.SUBMITTED.value, OrderStatus.PARTIAL.value),
-        )
         if order.filled_qty:
-            self.risk_ctrl.on_trade_filled(order)
-        self.cache.save_risk_state(key, "")
+            self.risk_ctrl.init_risk(self.broker.get_account())
+        self._record_result(order_id, order)
         return True
 
     def record_slippage(self, order: Order, signal_price: float):
@@ -251,7 +299,7 @@ class OrderManager:
              order.status.value, order.created_at],
         )
         if order.status not in TERMINAL:
-            self.cache.save_risk_state("pending_order:" + self.broker.name, order.order_id)
+            self.cache.save_risk_state(self._pending_key, order.order_id)
         self.cache._commit()
 
     @staticmethod

@@ -63,6 +63,17 @@ def test_archive(monkeypatch, cache):
     assert cache.has_archive(END)
 
 
+def test_archive_replaces_earlier_scans_and_freezes_the_whole_day(cache):
+    cache.save_signal(**dict(SIGNAL, symbol="NVDA"))
+    assert cache.save_archive(END, [SIGNAL], {}, {}, {})
+    assert [r["symbol"] for r in cache.query_signals()] == ["MU"]
+    cache.save_signal(**dict(SIGNAL, signal=-1))
+    cache.save_signal(**dict(SIGNAL, symbol="AAPL"))
+    assert [(r["symbol"], r["signal"]) for r in cache.query_signals()] == [("MU", 0)]
+    assert cache.save_archive(END, [dict(SIGNAL, signal=1)], {}, {}, {}, replace=True)
+    assert [r["signal"] for r in cache.query_signals()] == [1]
+
+
 def test_empty_scan(cache):
     with pytest.raises(RuntimeError):
         service.archive({"watchlist": []}, DAY, cache, None)

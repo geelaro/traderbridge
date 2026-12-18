@@ -147,7 +147,6 @@ class LiveTrader:
         if target_date is None:
             target_date = date.today().isoformat()
 
-        self.cache.enable_batch()
         try:
             return self._run_cycle(target_date)
         finally:
@@ -175,6 +174,7 @@ class LiveTrader:
         # Resolve prior fills before taking the position snapshot for this tick.
         if not self.dry_run and not self.order_mgr.reconcile():
             return []
+        self.cache.enable_batch()
 
         # 3. Get broker state. If there are orphan positions outside the
         # watchlist, refresh those prices too and re-read broker state so risk
@@ -262,7 +262,6 @@ class LiveTrader:
                 self.notifier.trade_card(order)
             else:
                 result = self.order_mgr.submit_and_wait(order)
-                self.order_mgr.log_order(result)
                 submitted.append(result)
                 status = "✓" if result.status == OrderStatus.FILLED else "✗"
                 msg = (f"{status} {result.symbol} {result.side.value} "
@@ -283,7 +282,8 @@ class LiveTrader:
 
             # Track risk state
             if order.filled_qty:
-                self.risk_ctrl.on_trade_filled(order)
+                if self.dry_run:
+                    self.risk_ctrl.on_trade_filled(order)
                 account = self.broker.get_account()
                 positions = {p.symbol: p for p in self.broker.get_positions()}
                 self.risk_ctrl.check_global(account, positions)
