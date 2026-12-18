@@ -3,6 +3,7 @@ import { FileText, Upload } from "lucide-react";
 import { postLocal, useApiResource } from "../api";
 import { ErrorBlock, LoadingBlock } from "../components/Shared";
 import "./briefings.css";
+import BriefingReview from "./BriefingReview";
 
 const slots = {"08:00":"每日晨报","14:00":"午间更新"};
 type Slot = keyof typeof slots;
@@ -146,6 +147,7 @@ function Daily({targetDate:day,refreshKey,onRetry}:Props) {
           {slot==="14:00" && (baseline?<button aria-pressed={compare} onClick={()=>toggle(!compare)}>
             {compare?"收起":"对照"}晨报 V{baseline.version}</button>:<span className="brief-warning">比较基线缺失 · 导入时无可用晨报</span>)}
         </div>
+        <BriefingReview key={row.day+row.slot+row.version} edition={row} writable={!!data?.can_import} refreshKey={refreshKey}/>
         <div className="brief-originals">
           {compare && baseline && <Original key={"base"+baseline.version} row={baseline} refreshKey={refreshKey} onRetry={onRetry}/>}
           <Original key={slot+row.version} row={row} refreshKey={refreshKey} onRetry={onRetry}/>

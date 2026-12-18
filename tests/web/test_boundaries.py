@@ -15,6 +15,8 @@ def test_only_explicit_non_trading_writes():
         ("/api/v1/decision-cards", "POST"),
         ("/api/v1/research/briefings/preview", "POST"),
         ("/api/v1/research/briefings/confirm", "POST"),
+        ("/api/v1/research/briefings/review/preview", "POST"),
+        ("/api/v1/research/briefings/review/confirm", "POST"),
         ("/api/v1/research/evidence/preview", "POST"),
         ("/api/v1/research/evidence/confirm", "POST"),
         ("/api/v1/risk-report/send", "POST"),

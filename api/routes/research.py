@@ -22,8 +22,8 @@ from api.schemas.research import (
     CardValuationsResponse,
     StrategyComparisonResponse,
 )
-from api.schemas import briefings as briefs, evidence as evidence_schema
-from api.services import briefings, evidence, reviews, local_actions
+from api.schemas import briefing_reviews as review_schema, briefings as briefs, evidence as evidence_schema
+from api.services import briefing_reviews, briefings, evidence, reviews, local_actions
 from api.schemas.holdings import Review, ReviewBook
 from api.services.audit import build_signal_history
 from api.services.research import (
@@ -73,6 +73,22 @@ def preview_briefing(body: briefs.BriefingImport, cache=Depends(get_cache)):
 @router.post("/research/briefings/confirm", response_model=briefs.ImportResult, dependencies=_research_write)
 def confirm_briefing(body: local_actions.Confirmation, cache=Depends(get_cache)):
     return briefings.confirm(cache.db_path, body.token)
+
+
+@router.get("/research/briefings/review", dependencies=[Depends(private_research)])
+def briefing_review(day: date, slot: briefs.Slot, version: int = Query(ge=1),
+                    revision: int | None = Query(None, ge=1), cache=Depends(get_cache)):
+    return briefing_reviews.report(cache.db_path, day, slot, version, revision)
+
+
+@router.post("/research/briefings/review/preview", dependencies=_research_write)
+def preview_review(body: review_schema.Proposal, cache=Depends(get_cache)):
+    return briefing_reviews.preview(cache.db_path, body)
+
+
+@router.post("/research/briefings/review/confirm", dependencies=_research_write)
+def confirm_review(body: local_actions.Confirmation, cache=Depends(get_cache)):
+    return briefing_reviews.confirm(cache.db_path, body.token)
 
 
 @router.get("/research/evidence", response_model=evidence_schema.EvidenceBoard,
