@@ -1,5 +1,5 @@
 [workspace]
-members = ["daily_grid"]
+members = ["daily_grid", "bindings/python"]
 default-members = ["daily_grid"]
 resolver = "2"
 
