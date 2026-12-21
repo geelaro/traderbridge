@@ -15,6 +15,7 @@ if __name__ == "__main__":
 import numpy as np
 import matplotlib.pyplot as plt
 
+from analysis.drawdown_paths import shuffled_drawdowns
 from engine.portfolio import PortfolioBacktest, Leg
 
 
@@ -74,27 +75,9 @@ def run(
     # Monte Carlo: shuffle trade order, track drawdowns
     if n_sims is None:
         n_sims = 2000
-    max_dds = []
-    end_equities = []
-
-    rng = np.random.default_rng(seed)
-    for _ in range(n_sims):
-        shuffled = rng.permutation(pnl_pcts)
-        equity = 100.0
-        peak = 100.0
-        max_dd = 0.0
-        for pnl in shuffled:
-            equity *= (1 + pnl / 100)
-            if equity > peak:
-                peak = equity
-            dd = (peak - equity) / peak * 100
-            if dd > max_dd:
-                max_dd = dd
-        max_dds.append(max_dd)
-        end_equities.append(equity)
-
-    max_dds = np.array(max_dds)
-    end_equities = np.array(end_equities)
+    max_dds, end_equities = shuffled_drawdowns(
+        pnl_pcts, n_sims, seed, compound_from_capital=True,
+    )
     final_return = (end_equities.mean() - 100)
 
     print(f"\nMonte Carlo ({n_sims} 次打乱):")

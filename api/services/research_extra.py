@@ -7,6 +7,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
+from analysis.drawdown_paths import shuffled_drawdowns
 from analysis.historical_analog import (
     analog_summary_by_tag,
     find_closest_analogs,
@@ -116,19 +117,12 @@ def build_monte_carlo(
     }
     if len(trades) < 5:
         return output
-    rng = np.random.default_rng(42)
-    max_drawdowns = []
-    for _ in range(simulations):
-        shuffled = rng.permutation(trades)
-        equity = np.r_[100.0, 100.0 * np.cumprod(1 + shuffled / 100)]
-        peak = np.maximum.accumulate(equity)
-        max_drawdowns.append(float(np.max((peak - equity) / peak * 100)))
-    p50 = float(np.percentile(max_drawdowns, 50))
-    p95 = float(np.percentile(max_drawdowns, 95))
+    max_drawdowns, _ = shuffled_drawdowns(trades, simulations, 42, compound_from_capital=False)
+    p50, p95 = np.percentile(max_drawdowns, [50, 95]).tolist()
     output.update({
         "median_max_drawdown_pct": p50,
         "p95_max_drawdown_pct": p95,
         "risk_level": "low" if p95 <= 15 else "medium" if p95 <= 25 else "high",
-        "max_drawdowns_pct": max_drawdowns,
+        "max_drawdowns_pct": max_drawdowns.tolist(),
     })
     return json_value(output)
