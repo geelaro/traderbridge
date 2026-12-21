@@ -409,9 +409,11 @@ class BacktestEngine:
         self._lowest = float('inf')
         self._pending_order = None
 
+        # Keep the original frame for strategy callbacks and execution rows.
+        closes = df["Close"].to_numpy(copy=False)
         for i in range(strategy.min_bars, len(df)):
             date_idx = df.index[i]
-            close_price = float(df["Close"].iloc[i])
+            close_price = float(closes[i])
 
             if self._pending_order is not None:
                 self._process_pending_order(df, i, date_idx, close_price)
@@ -545,7 +547,7 @@ class BacktestEngine:
         """Check for entry signal — sizing, cooldown gate, create order."""
         if not self._apply_stop_cooldown(date_idx):
             return
-        atr = float(df["ATR"].iloc[i]) if "ATR" in df.columns else 0.0
+        atr = float(df["ATR"].values[i]) if "ATR" in df.columns else 0.0
         # LONG entry must use available_cash (short proceeds locked as margin).
         # SHORT entry sizing uses raw cash as the risk-budget reference — the
         # actual proceeds inflate cash but margin is enforced via available_cash

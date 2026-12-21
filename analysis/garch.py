@@ -55,6 +55,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 from scipy import optimize, stats
+from scipy.signal import lfilter
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +102,17 @@ def ewma_volatility(
 
 
 _GJR_MIN_OBS = 250  # below this, MLE is unstable → fall back to EWMA
+
+
+def _gjr_variance(r2: np.ndarray, neg: np.ndarray, sample_var: float,
+                  omega: float, alpha: float, gamma: float, beta: float) -> np.ndarray:
+    """Compute v[t] = shock[t] + beta * v[t-1] with the sample variance as v[0]."""
+    shock = np.empty(len(r2))
+    shock[0] = sample_var
+    shock[1:] = omega + alpha * r2[:-1] + gamma * neg[:-1] * r2[:-1]
+    # Only floor the output. Feeding the floor back would change the likelihood.
+    variance = lfilter([1.0], [1.0, -beta], shock)
+    return np.maximum(variance, 1e-12)
 
 
 def fit_gjr_garch(
@@ -174,14 +186,7 @@ def fit_gjr_garch(
         if persistence_p >= 0.999:
             # Strong penalty toward stationarity instead of hard constraint
             return 1e10 + 1e6 * (persistence_p - 0.999)
-        var = np.empty(n)
-        var[0] = sample_var
-        for t in range(1, n):
-            var[t] = (omega
-                      + alpha * r2[t - 1]
-                      + gamma * neg[t - 1] * r2[t - 1]
-                      + beta * var[t - 1])
-        var = np.maximum(var, 1e-12)
+        var = _gjr_variance(r2, neg, sample_var, omega, alpha, gamma, beta)
         # Gaussian log-likelihood (drop constant 0.5*log(2π))
         ll = -0.5 * np.sum(np.log(var) + r2 / var)
         return -ll  # minimise the negative
@@ -215,14 +220,7 @@ def fit_gjr_garch(
         return _ewma_fallback()
 
     # Recompute σ series with the fitted parameters
-    var = np.empty(n)
-    var[0] = sample_var
-    for t in range(1, n):
-        var[t] = (omega
-                  + alpha * r2[t - 1]
-                  + gamma * neg[t - 1] * r2[t - 1]
-                  + beta * var[t - 1])
-    var = np.maximum(var, 1e-12)
+    var = _gjr_variance(r2, neg, sample_var, omega, alpha, gamma, beta)
     sigma = pd.Series(np.sqrt(var), index=r.index)
 
     return {

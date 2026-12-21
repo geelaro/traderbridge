@@ -8,6 +8,7 @@ import pytest
 
 from analysis.garch import (
     RISKMETRICS_LAMBDA,
+    _gjr_variance,
     ewma_volatility,
     fit_gjr_garch,
     forecast_volatility,
@@ -84,6 +85,20 @@ class TestEWMA:
 
 
 class TestGJRGarch:
+    @pytest.mark.parametrize("beta", [0., 0.82, 0.998])
+    def test_filtered_variance_matches_scalar_recursion(self, beta):
+        r = _gen_returns(300).to_numpy()
+        r[:4] = [0., -1e-5, 0.05, -0.05]
+        r2, neg = r ** 2, (r < 0).astype(float)
+        omega, alpha, gamma = 1e-14, 0.06, 0.10
+        seed = 1e-14  # Flooring intermediate values would change later variances.
+        expected = [seed]
+        for value in r[:-1]:
+            expected.append(omega + alpha * value ** 2
+                            + gamma * (value < 0) * value ** 2 + beta * expected[-1])
+        actual = _gjr_variance(r2, neg, seed, omega, alpha, gamma, beta)
+        np.testing.assert_allclose(actual, np.maximum(expected, 1e-12), rtol=1e-14, atol=0)
+
     def test_fit_returns_expected_keys(self):
         r = _gen_returns(500)
         m = fit_gjr_garch(r)

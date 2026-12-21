@@ -177,7 +177,7 @@ class BaseStrategy(ABC):
 
         Default: read from ``Signal`` column. Override for custom logic.
         """
-        return int(df["Signal"].iloc[i])
+        return int(df["Signal"].values[i])
 
     def check_exit(
         self,
@@ -197,7 +197,7 @@ class BaseStrategy(ABC):
         """
         direction = (position or {}).get("direction", "LONG")
         exit_signal = 1 if direction == "SHORT" else -1
-        if int(df["Signal"].iloc[i]) == exit_signal:
+        if int(df["Signal"].values[i]) == exit_signal:
             return True, "空头平仓信号" if direction == "SHORT" else "卖出信号"
         return False, ""
 
@@ -226,8 +226,8 @@ class ChandelierTrailingExit:
 
     def _chandelier_stop(self, df, i, highest_since_entry):
         """Long exit: price <= highest - trail_atr_mult × ATR."""
-        price = float(df["Close"].iloc[i])
-        atr = float(df["ATR"].iloc[i])
+        price = float(df["Close"].values[i])
+        atr = float(df["ATR"].values[i])
         stop = highest_since_entry - self.params.trail_atr_mult * atr
         if price <= stop:
             return True, "移动止损"
@@ -237,8 +237,8 @@ class ChandelierTrailingExit:
         """Short cover: price >= lowest + trail_atr_mult × ATR."""
         if lowest_since_entry is None:
             return False, ""
-        price = float(df["Close"].iloc[i])
-        atr = float(df["ATR"].iloc[i])
+        price = float(df["Close"].values[i])
+        atr = float(df["ATR"].values[i])
         cover = lowest_since_entry + self.params.trail_atr_mult * atr
         if price >= cover:
             return True, "移动止损(空)"

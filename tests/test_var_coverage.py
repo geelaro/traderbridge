@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import stats
 
+from analysis.garch import RISKMETRICS_LAMBDA, ewma_volatility
 from analysis.var_coverage import coverage_backtest
 
 
@@ -70,6 +74,39 @@ class TestBacktestShape:
         r = _gen_gaussian(500)
         with pytest.raises(ValueError):
             coverage_backtest(r, window=10)
+
+
+@pytest.mark.parametrize("method", ["ewma", "gjr"])
+def test_ewma_matches_each_prefix_including_short_gjr_fallback(method):
+    r = _gen_gaussian(96)
+    r.iloc[:62] = 0.0  # Exercise the variance floor before the first shock.
+    r.iloc[[5, 78]] = [np.nan, np.inf]
+    clean = r.replace([np.inf, -np.inf], np.nan).dropna()
+    expected = []
+    z = stats.norm.ppf(1 - 0.95)
+    for t in range(60, len(clean)):
+        train = clean.iloc[:t]
+        sigma = float(ewma_volatility(train).iloc[-1])
+        var = (RISKMETRICS_LAMBDA * sigma ** 2
+               + (1 - RISKMETRICS_LAMBDA) * float(train.iloc[-1]) ** 2)
+        expected.append(max(-(np.mean(train.values) + z * np.sqrt(max(var, 1e-12))), 0.0))
+
+    with patch("analysis.var_coverage.ewma_volatility", wraps=ewma_volatility) as compute:
+        result = coverage_backtest(r, method=method, window=60)
+        assert compute.call_count == 1
+    pd.testing.assert_series_equal(
+        result["var_series"], pd.Series(expected, index=clean.index[60:], name="var"),
+        check_exact=True,
+    )
+
+
+def test_future_shock_does_not_change_ewma_forecast_for_its_own_day():
+    r = _gen_gaussian(100)
+    original = coverage_backtest(r, window=60)["var_series"]
+    r.iloc[80:] = -0.25
+    shocked = coverage_backtest(r, window=60)["var_series"]
+    pd.testing.assert_series_equal(original.iloc[:21], shocked.iloc[:21], check_exact=True)
+    assert original.iloc[21] != shocked.iloc[21]
 
 
 class TestRates:

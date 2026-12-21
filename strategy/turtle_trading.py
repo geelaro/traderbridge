@@ -28,16 +28,17 @@ def _recursive_sma(series: pd.Series, period: int) -> pd.Series:
 
     ``sma[t] = (sma[t-1] * (n-1) + close[t]) / n``
     """
-    sma = pd.Series(np.nan, index=series.index, dtype=float)
+    values = series.to_numpy(copy=False)
+    sma = np.full(len(values), np.nan)
     first = series.first_valid_index()
-    if first is None:
-        return sma
-    sma.loc[first] = series.loc[first]
-    prev = series.loc[first]
-    for idx in range(series.index.get_loc(first) + 1, len(series)):
-        prev = (prev * (period - 1) + series.iloc[idx]) / period
-        sma.iloc[idx] = prev
-    return sma
+    if first is not None:
+        start = series.index.get_loc(first)
+        prev = values[start]
+        sma[start] = prev
+        for idx in range(start + 1, len(values)):
+            prev = (prev * (period - 1) + values[idx]) / period
+            sma[idx] = prev
+    return pd.Series(sma, index=series.index)
 
 
 # -- params -----------------------------------------------------------------
@@ -177,7 +178,7 @@ class TurtleTrading(BaseStrategy):
         for correctness — single-shot test calls still produce the correct
         result for the current bar.
         """
-        price = float(df["Close"].iloc[i])
+        price = float(df["Close"].values[i])
         entry_date = position.get('date') if position else None
 
         # Detect new entry → reset cache and freeze ATR at entry (大哥2.2: ATR[pos-1])
@@ -185,17 +186,17 @@ class TurtleTrading(BaseStrategy):
             self._cur_entry_date = entry_date
             if entry_date is not None and entry_date in df.index:
                 pos_idx = df.index.get_loc(entry_date)
-                self._cur_entry_atr = float(df["ATR"].iloc[max(0, pos_idx - 1)])
-                self._cur_highest_high = float(df["High"].iloc[pos_idx])
-                self._cur_lowest_low = float(df["Low"].iloc[pos_idx])
+                self._cur_entry_atr = float(df["ATR"].values[max(0, pos_idx - 1)])
+                self._cur_highest_high = float(df["High"].values[pos_idx])
+                self._cur_lowest_low = float(df["Low"].values[pos_idx])
             else:
-                self._cur_entry_atr = float(df["ATR"].iloc[i])
-                self._cur_highest_high = float(df["High"].iloc[i])
-                self._cur_lowest_low = float(df["Low"].iloc[i])
+                self._cur_entry_atr = float(df["ATR"].values[i])
+                self._cur_highest_high = float(df["High"].values[i])
+                self._cur_lowest_low = float(df["Low"].values[i])
 
         # Incremental update from the latest bar
-        cur_high = float(df["High"].iloc[i])
-        cur_low = float(df["Low"].iloc[i])
+        cur_high = float(df["High"].values[i])
+        cur_low = float(df["Low"].values[i])
         if cur_high > self._cur_highest_high:
             self._cur_highest_high = cur_high
         if cur_low < self._cur_lowest_low:

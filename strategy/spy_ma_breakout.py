@@ -136,9 +136,9 @@ class SPYMABreakout(BaseStrategy):
         lowest_since_entry: Optional[float] = None,
         position: Optional[Dict] = None,
     ) -> Tuple[bool, str]:
-        price = float(df["Close"].iloc[i])
-        atr = float(df["ATR"].iloc[i])
-        ma = float(df["MA"].iloc[i])
+        price = float(df["Close"].values[i])
+        atr = float(df["ATR"].values[i])
+        ma = float(df["MA"].values[i])
 
         if price >= entry_price + atr * self.params.take_profit_atr_mult:
             return True, "动态止盈"

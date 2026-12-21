@@ -103,8 +103,8 @@ class DonchianBreakout(ChandelierTrailingExit, BaseStrategy):
         if exit_flag:
             return True, reason
 
-        price = float(df["Close"].iloc[i])
-        mid = float(df["Donchian_mid"].iloc[i])
+        price = float(df["Close"].values[i])
+        mid = float(df["Donchian_mid"].values[i])
         if position and position.get('direction') == 'SHORT':
             if price >= mid:
                 return True, "突破通道中线(空)"

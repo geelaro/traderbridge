@@ -11,6 +11,7 @@ import pytest
 from analysis.hypothetical_positions import compute_hypothetical_positions
 from analysis.pnl_breakdown import unrealized_pnl_summary
 from analysis.risk_monitor import compute_directional_risk, compute_risk_state, compute_china_market_state
+from engine.trader import BacktestEngine
 from strategy import STRATEGY_MAP
 from strategy.base import BaseStrategy
 from strategy.actions import replay_actions
@@ -93,6 +94,32 @@ def test_stateful_strategy_is_not_mutated():
     strategy = Stateful()
     replay_actions(strategy, frame([1, 0, 0]))
     assert strategy.calls == 0
+
+
+def test_custom_callbacks_receive_original_frame_in_replay_and_backtest():
+    bars = frame([0, 0, 0, 0], [100, 102, 103, 104])
+    bars["Trigger"] = [1, 0, -1, 0]
+    original = bars.copy()
+
+    class Custom(BothWays):
+        def entry_signal(self, df, i):
+            assert df is bars
+            return int(df.loc[df.index[i], "Trigger"])
+
+        def check_exit(self, df, i, entry_price, highest_since_entry, **kwargs):
+            assert df is bars
+            return df.loc[df.index[i], "Trigger"] == -1, "custom"
+
+    strategy = Custom()
+    actions = replay_actions(strategy, bars)
+    assert actions.action.tolist() == ["open_long", "hold", "close_long", "hold"]
+    engine = BacktestEngine()
+    engine.run(strategy, bars)
+    trade, = engine.trades
+    assert (trade.entry_date, trade.exit_date, trade.exit_reason) == (
+        bars.index[1], bars.index[3], "custom",
+    )
+    pd.testing.assert_frame_equal(bars, original, check_exact=True)
 
 
 def test_persisted_action_and_legacy_labels():

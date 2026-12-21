@@ -29,8 +29,8 @@ Methods supported
 
 Speed note
 ----------
-EWMA is ~free per step.  GJR-GARCH MLE takes ~0.5s per fit on 1000 obs,
-so for a 5-year backtest with refit_every=1 you'd wait many minutes.
+EWMA reuses one causal volatility series across expanding prefixes.
+GJR-GARCH MLE needs repeated evaluations of the variance recursion.
 Default ``refit_every=20`` (~monthly refit) trades fidelity for speed —
 the volatility dynamics inside the 20-day window are still updated via
 the closed-form GARCH recursion using fixed parameters.
@@ -71,7 +71,7 @@ def coverage_backtest(
     method : str
         One of ``"historical"``, ``"ewma"``, ``"gjr"``.
     window : int
-        Training window size used at each step.  Must be ≥ ~60.
+        Initial training size (at least 60). Each step adds one observation.
     refit_every : int
         (gjr only) Refit MLE every N steps; between refits use the
         recursion with frozen params.
@@ -100,6 +100,7 @@ def coverage_backtest(
     z = stats.norm.ppf(1 - confidence)
 
     var_forecasts = np.empty(n_oos)
+    ewma_sigma = None
     # ── GJR shared model state (refit every N steps) ────────────
     gjr_model: Optional[dict] = None
     last_refit_at = -refit_every - 1
@@ -112,38 +113,30 @@ def coverage_backtest(
             # Empirical (1-c) percentile of the in-sample window
             q = float(np.quantile(train, 1 - confidence))
             var_forecasts[i] = max(-q, 0.0)
+            continue
 
-        elif method == "ewma":
-            sigma_series = ewma_volatility(pd.Series(train))
-            last_sigma = float(sigma_series.iloc[-1])
-            last_r = float(train[-1])
-            var_next = (RISKMETRICS_LAMBDA * last_sigma ** 2
-                        + (1 - RISKMETRICS_LAMBDA) * last_r ** 2)
-            sigma_forecast = np.sqrt(max(var_next, 1e-12))
-            mu = float(np.mean(train))
-            var_forecasts[i] = max(-(mu + z * sigma_forecast), 0.0)
-
-        elif method == "gjr":
+        if method == "gjr":
             # Refit only every refit_every steps
             if gjr_model is None or (i - last_refit_at) >= refit_every:
                 gjr_model = fit_gjr_garch(pd.Series(train))
                 last_refit_at = i
 
-            # If MLE failed to converge, fall back to EWMA for this step
-            if not gjr_model.get("fitted"):
-                sigma_series = ewma_volatility(pd.Series(train))
-                last_sigma = float(sigma_series.iloc[-1])
-                last_r = float(train[-1])
-                var_next = (RISKMETRICS_LAMBDA * last_sigma ** 2
-                            + (1 - RISKMETRICS_LAMBDA) * last_r ** 2)
-                sigma_forecast = np.sqrt(max(var_next, 1e-12))
-            else:
-                # Iterate σ_t forward to current t using frozen params
-                sigma_forecast = _gjr_iterate_forward(
-                    gjr_model, train, since_idx=last_refit_at + window,
-                )
-            mu = float(np.mean(train))
-            var_forecasts[i] = max(-(mu + z * sigma_forecast), 0.0)
+        if gjr_model is not None and gjr_model.get("fitted"):
+            sigma_forecast = _gjr_iterate_forward(
+                gjr_model, train, since_idx=last_refit_at + window,
+            )
+        else:
+            # EWMA and failed GJR fits share the same 30-observation seed.
+            # Only read through t-1, including the original sigma floor.
+            if ewma_sigma is None:
+                ewma_sigma = ewma_volatility(r.iloc[:-1]).to_numpy()
+            last_sigma = float(ewma_sigma[t - 1])
+            last_r = float(train[-1])
+            var_next = (RISKMETRICS_LAMBDA * last_sigma ** 2
+                        + (1 - RISKMETRICS_LAMBDA) * last_r ** 2)
+            sigma_forecast = np.sqrt(max(var_next, 1e-12))
+        mu = float(np.mean(train))
+        var_forecasts[i] = max(-(mu + z * sigma_forecast), 0.0)
 
     # ── Violations ─────────────────────────────────────────────────
     realised = r_arr[window:]

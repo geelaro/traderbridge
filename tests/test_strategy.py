@@ -29,6 +29,7 @@ from strategy import (
     DailyMACDKDJParams,
 )
 from strategy.base import compute_atr, compute_macd, compute_kdj, compute_bollinger, resample_weekly
+from strategy.turtle_trading import _recursive_sma
 
 
 # ===================================================================
@@ -420,6 +421,21 @@ class TestComputeBollinger:
 
 
 class TestTurtleTrading:
+    @pytest.mark.parametrize("prices, expected", [
+        ([], []),
+        ([np.nan, np.nan], [np.nan, np.nan]),
+        ([np.nan, 9, 12, 13, np.nan, 17], [np.nan, 9, 10, 11, np.nan, np.nan]),
+        ([9, 12, 13], [9, 10, 11]),
+    ])
+    def test_recursive_sma_seed_and_missing_values(self, prices, expected):
+        index = pd.bdate_range("2025-01-01", periods=len(prices), name="date")
+        series = pd.Series(prices, index=index, name="Close", dtype=float)
+        original = series.copy()
+        result = _recursive_sma(series, 3)
+        pd.testing.assert_series_equal(result, pd.Series(expected, index=index, dtype=float),
+                                       check_exact=True)
+        pd.testing.assert_series_equal(series, original, check_exact=True)
+
     def test_output_has_sma_and_donchian(self, ohlcv):
         s = TurtleTrading()
         df = s.calculate_indicators(ohlcv)
