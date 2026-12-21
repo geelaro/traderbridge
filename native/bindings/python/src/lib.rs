@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(look_through, module)?)?;
     module.add_function(wrap_pyfunction!(size_long, module)?)?;
     module.add_function(wrap_pyfunction!(check_long_band, module)?)?;
     module.add_function(wrap_pyfunction!(replay_long_order, module)?)?;
@@ -130,5 +131,81 @@ fn replay_long_order(
     ] {
         out.set_item(name, amount.to_string())?;
     }
+    Ok(out.unbind())
+}
+
+use pios_risk::exposure::{calculate, percent, Tags, DIMENSIONS};
+use std::collections::BTreeMap;
+type Disclosures = BTreeMap<String, Vec<(String, Option<String>)>>;
+
+#[pyfunction]
+#[pyo3(signature = (*, net, positions, funds, tags))]
+fn look_through(
+    py: Python<'_>,
+    net: Option<&str>,
+    positions: Vec<(String, String)>,
+    funds: Disclosures,
+    tags: Tags,
+) -> PyResult<Py<PyDict>> {
+    use pios_types::Money as Amount;
+    let money = |n| {
+        Amount::from_units(n)
+            .map(|m| m.to_string())
+            .map_err(PyValueError::new_err)
+    };
+    let base = net
+        .map(str::parse::<Amount>)
+        .transpose()
+        .map_err(PyValueError::new_err)?
+        .map_or(0, Amount::units);
+    let mut values = Vec::new();
+    for (symbol, value) in positions {
+        values.push((symbol, value.parse().map_err(PyValueError::new_err)?));
+    }
+    let mut weights = BTreeMap::new();
+    for (fund, components) in funds {
+        let mut rows = Vec::new();
+        for (symbol, pct) in components {
+            rows.push((
+                symbol,
+                pct.map(|s| s.parse())
+                    .transpose()
+                    .map_err(PyValueError::new_err)?,
+            ));
+        }
+        weights.insert(fund, rows);
+    }
+    let result = py
+        .detach(move || calculate(values, weights, tags))
+        .map_err(PyValueError::new_err)?;
+    let out = PyDict::new(py);
+    let unknown = result.residuals.values().sum::<u128>();
+    out.set_item("securities", money(result.securities)?)?;
+    out.set_item("fund_value", money(result.funds)?)?;
+    out.set_item("unknown", money(unknown)?)?;
+    out.set_item(
+        "coverage_pct",
+        percent(result.funds - unknown, result.funds),
+    )?;
+    let residuals = PyDict::new(py);
+    for (fund, amount) in result.residuals {
+        residuals.set_item(fund, money(amount)?)?;
+    }
+    out.set_item("residuals", residuals)?;
+    let groups = PyDict::new(py);
+    for (dimension, group) in DIMENSIONS.into_iter().zip(result.groups) {
+        let mut rows = Vec::new();
+        for (label, split) in group {
+            let row = PyDict::new(py);
+            row.set_item("label", label)?;
+            row.set_item("direct", money(split.direct)?)?;
+            row.set_item("indirect", money(split.indirect)?)?;
+            row.set_item("total", money(split.total())?)?;
+            row.set_item("pct", percent(split.total(), base))?;
+            rows.push(row);
+        }
+        groups.set_item(dimension, rows)?;
+    }
+    out.set_item("groups", groups)?;
     Ok(out.unbind())
 }
