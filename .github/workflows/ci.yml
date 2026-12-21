@@ -6,29 +6,45 @@ on:
   pull_request:
     branches: [master]
 
+env:
+  PYTHONUTF8: "1"
+
 jobs:
   daily-grid:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     env:
       PIP_INDEX_URL: https://pypi.org/simple
+      TZ: ${{ matrix.os == 'windows-latest' && 'SGT-8' || 'Asia/Singapore' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      - run: cargo test --locked --release --manifest-path native/daily_grid/Cargo.toml
+      - name: Align Windows account dates with Singapore decision dates
+        if: runner.os == 'Windows'
+        run: tzutil /s "Singapore Standard Time"
+      - run: cargo test --locked --release --workspace --manifest-path native/Cargo.toml
       - run: cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
-      - run: pip install pipenv
+      - run: python -m pip install pipenv maturin==1.16.0
       - run: pipenv install --dev
-      - name: Check Rust against Python
+      - name: Build and install the Python extension
         run: |
-          test -x native/target/release/tb-daily-grid
-          pipenv run pytest tests/test_daily_grid.py -q
+          maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
+          pipenv run python -m pip install --no-index --find-links native/target/wheels pios-core
+      - name: Check grid parity and owner-only sizing
+        run: |
+          pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long); from engine.daily_grid import require_binary; require_binary()"
+          pipenv run pytest tests/test_daily_grid.py tests/web/test_position_size.py -q
 
   test:
     runs-on: ubuntu-latest
     env:
       PIP_INDEX_URL: https://pypi.org/simple
+      TZ: Asia/Singapore
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
