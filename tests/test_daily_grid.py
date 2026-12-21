@@ -19,6 +19,12 @@ def test_explicit_rust_cannot_silently_run_python(tmp_path, monkeypatch):
     monkeypatch.setattr(native, "BINARY", tmp_path / "missing")
     with pytest.raises(RuntimeError, match="cargo build"):
         grid_search("daily_macd_kdj", "TEST", backend="rust")
+    monkeypatch.setattr(DailyMACDKDJParams, "grid", {"macd_slow": [21, 31]})
+    with patch("engine.optimize.DataProvider") as provider:
+        provider.return_value.get_daily.return_value = make_ohlcv(300, 71)
+        opts = dict(strategy_name="daily_macd_kdj", symbol="TEST", metric="composite")
+        manual = grid_search(**opts, backend="python")
+        assert manual and manual == grid_search(**opts)
     with pytest.raises(ValueError, match="daily_macd_kdj"):
         grid_search("weekly_macd_kdj", "TEST", backend="rust")
 
