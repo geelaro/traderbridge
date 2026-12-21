@@ -64,7 +64,12 @@ def history(path, decision_id):
     if not path.exists():
         return []
     with ledger.transaction(path) as db:
-        return [dict(row, checks=ledger.sim_checks(db, row["id"])) for row in ledger.sim_plans(db, decision_id=decision_id)]
+        result = []
+        for row in ledger.sim_plans(db, decision_id=decision_id):
+            events = ledger.sim_events(db, plan_id=row["id"])
+            result.append(dict(row, checks=ledger.sim_checks(db, row["id"]),
+                               order_ref=events[0]["ref"] if events else None))
+        return result
 
 
 def check(path, source, plan_id, observation):

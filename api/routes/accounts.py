@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from api.dependencies import get_cache
 from api.schemas.decisions import Confirm, Decision, Horizon, SizeRequest
 from api.schemas.sim_plans import Observation, Terms
-from api.services import decisions, position_size, sim_plans
+from api.schemas.sim_orders import Fill, Order, Unmatched
+from api.services import decisions, position_size, sim_orders, sim_plans
 from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
 from api.schemas.budget import Change
 from api.schemas.wealth import Proposal
@@ -113,6 +114,21 @@ def preview_decision(body: Decision, path=Depends(owner_book), cache=Depends(get
 @router.post("/decisions/confirm", dependencies=local)
 def confirm_decision(body: Confirm, path=Depends(owner_book), cache=Depends(get_cache)):
     return decisions.confirm(path, cache.db_path, body)
+
+
+@router.get("/sim-orders")
+def simulated_orders(path=Depends(owner_book)):
+    return sim_orders.overview(path)
+
+
+@router.post("/sim-orders/preview", dependencies=local)
+def preview_sim_order(body: Order | Fill | Unmatched, path=Depends(owner_book), cache=Depends(get_cache)):
+    return sim_orders.preview(path, cache.db_path, body)
+
+
+@router.post("/sim-orders/confirm", dependencies=local)
+def confirm_sim_order(body: local_actions.Confirmation, path=Depends(owner_book), cache=Depends(get_cache)):
+    return sim_orders.confirm(path, cache.db_path, body.token)
 
 
 @router.get("/sim-plans")
