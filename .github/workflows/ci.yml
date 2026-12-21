@@ -22,7 +22,7 @@ jobs:
       - run: pipenv install --dev
       - name: Check Rust against Python
         run: |
-          test -x native/daily_grid/target/release/tb-daily-grid
+          test -x native/target/release/tb-daily-grid
           pipenv run pytest tests/test_daily_grid.py -q
 
   test:

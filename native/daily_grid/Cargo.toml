@@ -1,5 +1,5 @@
 [package]
 name = "tb-daily-grid"
-version = "0.1.0"
-edition = "2021"
-publish = false
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

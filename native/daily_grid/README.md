@@ -4,6 +4,8 @@
 
 ## 使用
 
+Cargo 工作区统一将可执行文件写入 `native/target/release`。旧版 `native/daily_grid/target` 的产物不会加载，升级后请重新构建。
+
 在仓库根目录使用项目 Pipenv 环境与稳定版 Rust 工具链。Rust 程序只使用标准库，无需修改 Pipfile。重新编译后再跑对照测试，避免使用过期的本地二进制文件。
 
 若使用本机已放在 `reports/rust-tools` 的隔离工具链，在当前 PowerShell 窗口先执行以下设置。已通过系统安装 Cargo 的机器跳过此步。运行已构建的程序无需设置这些变量。

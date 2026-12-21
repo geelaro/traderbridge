@@ -14,7 +14,7 @@ from strategy.base import compute_atr, compute_kdj, compute_macd
 from strategy.macd_kdj import DailyMACD_KDJ, kdj_cross_up, macd_cross_down
 
 
-BINARY = (Path(__file__).resolve().parents[1] / "native" / "daily_grid" / "target"
+BINARY = (Path(__file__).resolve().parents[1] / "native" / "target"
           / "release" / ("tb-daily-grid.exe" if sys.platform == "win32" else "tb-daily-grid"))
 _MAGIC = b"TBG1"
 _TRADE = struct.Struct("<IIQddB")
