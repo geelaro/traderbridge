@@ -54,7 +54,9 @@ def transaction(path, *, write=False, create=False):
                 expected.update(("pios_sim_plans", "pios_sim_checks"))
             if version >= 7:
                 expected.add("pios_sim_events")
-            if version not in (1, 2, 3, 4, 5, 6, 7) or tables != expected:
+            if version >= 8:
+                expected.add("pios_opportunity_reviews")
+            if version not in (1, 2, 3, 4, 5, 6, 7, 8) or tables != expected:
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
@@ -372,3 +374,72 @@ def check_sim_events(db):
         if alerts.get(check_id) != plan_id or linked.setdefault(plan_id, check_id) != check_id:
             raise ValueError("模拟回执与报价提醒不一致")
         last[plan_id] = row["id"]
+
+
+def enable_opportunity_reviews(db):
+    enable_sim_events(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] == 7:
+        db.execute("""CREATE TABLE pios_opportunity_reviews (
+            id INTEGER PRIMARY KEY, asset TEXT NOT NULL, horizon TEXT NOT NULL,
+            opportunity_version INTEGER NOT NULL, version INTEGER NOT NULL,
+            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
+            UNIQUE(asset,horizon,opportunity_version,version))""")
+        db.execute("PRAGMA user_version=8")
+
+
+def opportunity_reviews(db, key=None):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 8:
+        return []
+    query = "SELECT * FROM pios_opportunity_reviews"
+    if key:
+        query += " WHERE asset=? AND horizon=? AND opportunity_version=?"
+    return [dict(row, snapshot=json.loads(row["snapshot"]))
+            for row in db.execute(query+" ORDER BY id DESC", key or ())]
+
+
+def append_opportunity_review(db, snapshot, stamp):
+    enable_opportunity_reviews(db)
+    note = snapshot["note"]
+    key = (note["asset_id"], note["horizon"], note["opportunity_version"])
+    last = db.execute("""SELECT max(version) FROM pios_opportunity_reviews
+        WHERE asset=? AND horizon=? AND opportunity_version=?""", key).fetchone()[0]
+    if (last or 0) != note["previous"]:
+        raise LedgerConflict("复盘已有新版本，请刷新后重试")
+    return db.execute("""INSERT INTO pios_opportunity_reviews
+        (asset,horizon,opportunity_version,version,snapshot,recorded_at) VALUES (?,?,?,?,?,?)""",
+        (*key, note["previous"]+1, json.dumps(snapshot, ensure_ascii=False), stamp)).lastrowid
+
+
+def check_opportunity_reviews(db):
+    versions = {}
+    decisions_by_id = {r["id"]: r for r in decisions(db)}
+    events = {r["id"]: r for r in sim_events(db)}
+    plans = {r["id"]: r for r in sim_plans(db)}
+    for row in reversed(opportunity_reviews(db)):
+        snap = row["snapshot"]
+        note = snap["note"]
+        case = snap["case"]
+        opp = case["opportunity"]
+        item = opp["item"]
+        key = (row["asset"], row["horizon"], row["opportunity_version"])
+        if (key != (item["asset_id"], item["horizon"], opp["version"])
+                or key != (note["asset_id"], note["horizon"], note["opportunity_version"])
+                or versions.get(key, 0) != note["previous"] or row["version"] != note["previous"]+1
+                or (row["recorded_at"][:10] < item["due"] and note["outcome"] != "pending")
+                or snap["proposal_status"] != ("pending" if note["proposal"] else None)):
+            raise ValueError("复盘版本、到期日或提案状态不一致")
+        versions[key] = row["version"]
+        traded = False
+        for link in case["links"]:
+            decision = decisions_by_id.get(link["decision"]["id"])
+            if decision != link["decision"] or decision["snapshot"]["opportunity"] != opp:
+                raise ValueError("复盘与原始决策不一致")
+            plan = link["plan"]
+            if plan and (plans.get(plan["id"]) != plan or plan["decision_id"] != decision["id"]):
+                raise ValueError("复盘与模拟计划不一致")
+            for event in link["events"]:
+                if not plan or events.get(event["id"]) != event or event["plan_id"] != plan["id"]:
+                    raise ValueError("复盘与模拟回执不一致")
+                traded |= event["kind"] == "fill"
+        if traded != case["traded"]:
+            raise ValueError("复盘成交分类不一致")

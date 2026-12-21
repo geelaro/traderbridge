@@ -191,3 +191,29 @@ def test_sim_receipts_are_account_scoped_and_restored(book, tmp_path):
         db.execute("UPDATE pios_sim_events SET ref='other' WHERE id=1")
     with pytest.raises(ValueError, match="回执与索引"):
         backup(book, tmp_path / "bad.vault", PASSWORD, accounts=True)
+
+
+def test_review_history_and_pending_proposal_restore(book, tmp_path):
+    key = ("research:alphabet-a", "medium", 1)
+    note = dict(asset_id=key[0], horizon=key[1], opportunity_version=1, previous=0,
+                proposal="重新检查", outcome="pending")
+    case = dict(opportunity=dict(item=dict(asset_id=key[0], horizon=key[1], due="2026-05-01"),
+                                 version=1), traded=False, links=[])
+    snap = dict(note=note, case=case, proposal_status="pending")
+    with ledger.transaction(book, write=True) as db:
+        assert ledger.opportunity_reviews(db) == []
+        ledger.append_opportunity_review(db, snap, "2026-04-10")
+        with pytest.raises(ValueError, match="复盘已有新版本"):
+            ledger.append_opportunity_review(db, snap, "2026-04-11")
+        note.update(previous=1, outcome="good")
+        ledger.append_opportunity_review(db, snap, "2026-05-02")
+        before = ledger.opportunity_reviews(db, key)
+    vault, restored = tmp_path/"reviews.vault", tmp_path/"reviews.pios.db"
+    backup(book, vault, PASSWORD, accounts=True)
+    restore(vault, restored, PASSWORD, accounts=True)
+    with ledger.transaction(restored) as db:
+        assert ledger.opportunity_reviews(db) == before
+    with ledger.transaction(restored, write=True) as db:
+        db.execute("UPDATE pios_opportunity_reviews SET version=3 WHERE version=2")
+    with pytest.raises(ValueError, match="复盘版本"):
+        backup(restored, tmp_path/"bad-review.vault", PASSWORD, accounts=True)
