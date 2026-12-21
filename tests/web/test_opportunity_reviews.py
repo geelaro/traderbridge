@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta
+import sys
+from types import SimpleNamespace
 
 from api.dependencies import get_cache
 from api.schemas.briefings import SGT
 from api.services import opportunity_reviews as reviews
 from data.ledger_backup import backup, restore
-from .test_accounts import BASE, BUDGET, READER, book, preview
+from .test_accounts import BASE, BUDGET, READER, book, connect, preview
 from .test_decisions import POOL, ready, save
 from .test_sim_orders import URL as ORDERS, scenario, fill
 from .test_sim_plans import plan, observation
@@ -55,7 +57,7 @@ def test_week_and_maturity(ready, monkeypatch):
     assert prior["week"]["ids"] == [1] and prior["week"]["pending"] == 1
 
 
-def test_simulated_fill_requires_new_preview_and_survives_restore(scenario, book, tmp_path):
+def test_simulated_fill_requires_new_preview_and_survives_restore(scenario, book, tmp_path, monkeypatch):
     c, item, check, order = scenario
     c.post(check, json=observation())
     save(c, ORDERS, order)
@@ -81,3 +83,16 @@ def test_simulated_fill_requires_new_preview_and_survives_restore(scenario, book
     restore(vault, dest, "test-password-r08", accounts=True)
     source = c.app.dependency_overrides[get_cache]().db_path
     assert reviews.board(dest, source)["history"] == board["history"]
+
+    monkeypatch.setenv("TRADERBRIDGE_ACCOUNTS_DB", str(dest))
+    monkeypatch.setitem(sys.modules, "pios_core", None)
+    with connect() as restarted:
+        restarted.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=source)
+        assert restarted.get(URL).json() == board
+        # The restored review is still readable if the separate research store is offline.
+        restarted.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=tmp_path/"offline.db")
+        historical = restarted.get(URL).json()
+        assert historical["history"] == board["history"]
+        assert historical["week"] == board["week"]
+        assert historical["cases"] == []
+        assert not (tmp_path/"offline.db").exists()
