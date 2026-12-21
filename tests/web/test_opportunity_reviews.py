@@ -1,0 +1,83 @@
+from datetime import datetime, timedelta
+
+from api.dependencies import get_cache
+from api.schemas.briefings import SGT
+from api.services import opportunity_reviews as reviews
+from data.ledger_backup import backup, restore
+from .test_accounts import BASE, BUDGET, READER, book, preview
+from .test_decisions import POOL, ready, save
+from .test_sim_orders import URL as ORDERS, scenario, fill
+from .test_sim_plans import plan, observation
+
+URL = BASE + "/opportunity-reviews"
+
+
+def note(item, **overrides):
+    data = dict(asset_id=item["asset_id"], horizon=item["horizon"], opportunity_version=1,
+                previous=0, judgment="good", reasoning="核对现金流", discipline="等待回撤",
+                outcome="pending", evidence="数据待更新", cause="unclear", lesson="保留估值依据",
+                proposal="提高安全边际")
+    return dict(data, **overrides)
+
+
+def test_no_trade_and_pending_are_independent(ready):
+    c, item = ready
+    assert c.get(URL, auth=READER).status_code == 403
+    assert c.post(URL+"/preview", json=note(item), auth=READER).status_code == 403
+    assert c.post(URL+"/preview", json=note(item), headers={"Origin":""}).status_code == 403
+    for change in [dict(outcome="poor"), dict(traded=True), dict(proposal_status="approved")]:
+        assert c.post(URL+"/preview", json=note(item, **change)).status_code == 422
+    before = c.get(BUDGET).json()
+    stale = preview(c, URL, note(item))
+    save(c, URL, note(item))
+    assert c.post(URL+"/confirm", json=stale).status_code == 409
+    save(c, URL, note(item, previous=1, lesson="补充数据来源"))
+    board = c.get(URL).json()
+    assert board["week"]["ids"] == [2] and len(board["history"]) == 2
+    assert board["week"]["pending"] == board["week"]["proposals"] == 1
+    assert not board["week"]["traded"]
+    snap = board["history"][0]["snapshot"]
+    assert not snap["case"]["links"] and snap["proposal_status"] == "pending"
+    assert c.get(BUDGET).json() == before
+
+
+def test_week_and_maturity(ready, monkeypatch):
+    c, item = ready
+    today = datetime.now(SGT)
+    save(c, URL, note(item))
+    later = today + timedelta(days=14)
+    monkeypatch.setattr(reviews, "_now", lambda: later)
+    save(c, URL, note(item, previous=1, outcome="good", proposal=None))
+    now = c.get(URL).json()
+    assert now["week"]["pending"] == now["week"]["proposals"] == 0
+    assert now["week"]["ids"] == [2]
+    prior = c.get(URL, params=dict(day=today.date().isoformat())).json()
+    assert prior["week"]["ids"] == [1] and prior["week"]["pending"] == 1
+
+
+def test_simulated_fill_requires_new_preview_and_survives_restore(scenario, book, tmp_path):
+    c, item, check, order = scenario
+    c.post(check, json=observation())
+    save(c, ORDERS, order)
+    pending = preview(c, URL, note(item))
+    assert not c.get(URL).json()["cases"][0]["traded"]
+    save(c, ORDERS, fill(plan_id=order["plan_id"]))
+    assert c.post(URL+"/confirm", json=pending).status_code == 409
+    save(c, URL, note(item))
+    case = c.get(URL).json()["cases"][0]
+    assert case["traded"]
+    link = case["links"][0]
+    assert link["decision"]["snapshot"]["reservation"]["id"] == 1
+    assert link["plan"]["snapshot"]["terms"]["invalidation"] == "竞争优势消失"
+    assert link["events"][-1]["snapshot"]["report"]["filled"] == 2
+    save(c, POOL, dict(case["opportunity"]["item"], previous=1, thesis="修订假设"))
+    save(c, URL, note(item, opportunity_version=2))
+    board = c.get(URL).json()
+    assert board["week"]["traded"] == 1 and len(board["week"]["ids"]) == 2
+    assert not board["cases"][0]["traded"]
+    assert board["history"][1]["snapshot"]["case"] == case
+    vault, dest = tmp_path/"r.vault", tmp_path/"new.pios.db"
+    backup(book, vault, "test-password-r08", accounts=True)
+    restore(vault, dest, "test-password-r08", accounts=True)
+    source = c.app.dependency_overrides[get_cache]().db_path
+    assert reviews.board(dest, source)["history"] == board["history"]
