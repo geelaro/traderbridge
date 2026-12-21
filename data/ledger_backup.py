@@ -60,6 +60,9 @@ def _check_accounts(db):
         for wealth_id, snapshot in db.execute("SELECT wealth_id, snapshot FROM pios_budgets"):
             if json.loads(snapshot).get("wealth_version") != wealth_id:
                 raise ValueError("预算引用的估值版本不一致")
+    if version >= 5:
+        columns_by_table["pios_decisions"] = ("id", "asset", "horizon", "version", "snapshot", "recorded_at")
+        account_ledger.check_decisions(db)
     for table, expected in columns_by_table.items():
         columns = db.execute(f"SELECT * FROM {table} LIMIT 0").description
         if tuple(col[0] for col in columns) != expected:
@@ -132,6 +135,9 @@ def _restore_snapshot(db, snapshot, accounts):
             if "pios_budgets" in snapshot:
                 account_ledger.enable_budgets(db)
                 tables += ("pios_budgets",)
+                if "pios_decisions" in snapshot:
+                    account_ledger.enable_decisions(db)
+                    tables += ("pios_decisions",)
     if not accounts and "manual_imports" in snapshot:
         ledger_imports.init_imports(db)
         tables += ("manual_imports",)

@@ -121,3 +121,26 @@ def test_unrestorable_active_refs_not_exported(book, tmp_path):
     with pytest.raises(ValueError, match="试恢复失败"):
         backup(book, vault, PASSWORD, accounts=True)
     assert not vault.exists()
+
+
+def test_decision_versions_survive_restore_and_reject_forks(book, tmp_path):
+    action = dict(asset_id="research:amazon", horizon="short", previous=0, status="watch")
+    snap = dict(action=action, wealth_version=0, budget_version=0)
+    with ledger.transaction(book, write=True) as db:
+        assert ledger.decisions(db) == []
+        ledger.append_decision(db, snap, "2026-02-01")
+        with pytest.raises(ValueError, match="决策已修订"):
+            ledger.append_decision(db, snap, "2026-02-01")
+        action.update(previous=1, status="defer")
+        ledger.append_decision(db, snap, "2026-02-02")
+        before = ledger.decisions(db)
+    vault, restored = tmp_path / "decisions.vault", tmp_path / "new.pios.db"
+    backup(book, vault, PASSWORD, accounts=True)
+    restore(vault, restored, PASSWORD, accounts=True)
+    with ledger.transaction(restored) as db:
+        assert ledger.decisions(db, "research:amazon", "short") == before
+        assert ledger.decisions(db, "research:amazon", "core") == []
+    with ledger.transaction(book, write=True) as db:
+        db.execute("UPDATE pios_decisions SET version=3 WHERE version=2")
+    with pytest.raises(ValueError, match="决策版本链"):
+        backup(book, tmp_path / "bad.vault", PASSWORD, accounts=True)

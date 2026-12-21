@@ -1,5 +1,6 @@
 """Opt-in local account books. No implicit migration from the manual ledger."""
 
+import json
 import sqlite3
 from contextlib import closing, contextmanager
 from uuid import uuid4
@@ -47,7 +48,9 @@ def transaction(path, *, write=False, create=False):
                 expected.add("pios_wealth")
             if version >= 4:
                 expected.add("pios_budgets")
-            if version not in (1, 2, 3, 4) or tables != expected:
+            if version >= 5:
+                expected.add("pios_decisions")
+            if version not in (1, 2, 3, 4, 5) or tables != expected:
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
@@ -173,3 +176,48 @@ def undo(db, account, batch):
         raise LedgerConflict("只能撤销本账户最近一批有效导入")
     db.execute("""UPDATE pios_entries SET undone_at=CURRENT_TIMESTAMP
         WHERE account_id=? AND batch=? AND undone_at IS NULL""", (account, batch))
+
+
+def enable_decisions(db):
+    enable_budgets(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] == 4:
+        db.execute("""CREATE TABLE pios_decisions (
+            id INTEGER PRIMARY KEY, asset TEXT NOT NULL, horizon TEXT NOT NULL,
+            version INTEGER NOT NULL, snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
+            UNIQUE(asset,horizon,version))""")
+        db.execute("PRAGMA user_version=5")
+
+
+def decisions(db, asset=None, horizon=None):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 5:
+        return []
+    rows = db.execute("""SELECT * FROM pios_decisions WHERE (? IS NULL OR asset=?)
+                         AND (? IS NULL OR horizon=?) ORDER BY id DESC""",
+                      (asset, asset, horizon, horizon))
+    return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
+
+
+def append_decision(db, snapshot, stamp):
+    enable_decisions(db)
+    action = snapshot["action"]
+    key = (action["asset_id"], action["horizon"])
+    previous = db.execute("SELECT max(version) FROM pios_decisions WHERE asset=? AND horizon=?", key).fetchone()[0]
+    if (previous or 0) != action["previous"]:
+        raise LedgerConflict("决策已修订，请刷新后重试")
+    return db.execute("INSERT INTO pios_decisions(asset,horizon,version,snapshot,recorded_at) VALUES (?,?,?,?,?)",
+                      (*key, action["previous"] + 1, json.dumps(snapshot, ensure_ascii=False), stamp)).lastrowid
+
+
+def check_decisions(db):
+    versions = {}
+    for row in reversed(decisions(db)):
+        snapshot = row["snapshot"]
+        key = row["asset"], row["horizon"]
+        action = snapshot["action"]
+        if ((action["asset_id"], action["horizon"]) != key or action["previous"] != versions.get(key, 0)
+                or row["version"] != action["previous"] + 1):
+            raise ValueError("决策版本链不一致")
+        versions[key] = row["version"]
+        for name, lookup in (("wealth_version", wealth_version), ("budget_version", budget_version)):
+            if snapshot[name] and not lookup(db, snapshot[name]):
+                raise ValueError("决策引用的估值或预算不存在")
