@@ -29,12 +29,17 @@ fn fixed(input: &str, digits: u32) -> Result<u128, &'static str> {
     if whole.is_empty()
         || whole.len() > 20
         || fraction.len() > digits as usize
-        || !whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit())
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|c| c.is_ascii_digit())
     {
         return Err("需要非负十进制数，请核对金额范围和精度");
     }
     // The digit bounds above keep the scaled value below 10^26.
-    Ok(whole.bytes().chain(fraction.bytes())
+    Ok(whole
+        .bytes()
+        .chain(fraction.bytes())
         .fold(0u128, |value, c| value * 10 + u128::from(c - b'0'))
         * 10_u128.pow(digits - fraction.len() as u32))
 }
@@ -91,8 +96,19 @@ mod tests {
 
     #[test]
     fn malformed_or_lossy_input_is_rejected() {
-        for s in ["", ".", "1.", "-1", "+2", "NaN", " 1", "0.0000001", "1e3",
-                  "100000000000000000000", "1.0.0"] {
+        for s in [
+            "",
+            ".",
+            "1.",
+            "-1",
+            "+2",
+            "NaN",
+            " 1",
+            "0.0000001",
+            "1e3",
+            "100000000000000000000",
+            "1.0.0",
+        ] {
             assert!(s.parse::<Money>().is_err(), "{s}");
         }
         for s in ["0", "0.00001", "100.0001"] {

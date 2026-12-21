@@ -1,5 +1,5 @@
 [workspace]
-members = ["daily_grid", "bindings/python", "crates/pios-types"]
+members = ["daily_grid", "bindings/python", "crates/pios-types", "crates/pios-risk"]
 default-members = ["daily_grid"]
 resolver = "2"
 
