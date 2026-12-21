@@ -38,7 +38,7 @@ jobs:
       - name: Check grid parity and owner-only sizing
         run: |
           pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long); from engine.daily_grid import require_binary; require_binary()"
-          pipenv run pytest tests/test_daily_grid.py tests/web/test_position_size.py -q
+          pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/web/test_position_size.py -q
 
   test:
     runs-on: ubuntu-latest
