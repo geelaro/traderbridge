@@ -75,6 +75,9 @@ impl FromStr for RiskPercent {
 }
 
 impl RiskPercent {
+    pub fn ppm(self) -> u128 {
+        self.0
+    }
     pub fn budget(self, capital: Money) -> Money {
         // Bound < 10^32. Always floor to avoid spending a fractional unit.
         Money(capital.units() * self.0 / SCALE)
