@@ -50,7 +50,9 @@ def transaction(path, *, write=False, create=False):
                 expected.add("pios_budgets")
             if version >= 5:
                 expected.add("pios_decisions")
-            if version not in (1, 2, 3, 4, 5) or tables != expected:
+            if version >= 6:
+                expected.update(("pios_sim_plans", "pios_sim_checks"))
+            if version not in (1, 2, 3, 4, 5, 6) or tables != expected:
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
@@ -240,3 +242,60 @@ def check_decisions(db):
         for name, lookup in (("wealth_version", wealth_version), ("budget_version", budget_version)):
             if snapshot[name] and not lookup(db, snapshot[name]):
                 raise ValueError("决策引用的估值或预算不存在")
+
+
+def enable_sim_plans(db):
+    enable_decisions(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] == 5:
+        db.execute("""CREATE TABLE pios_sim_plans (
+            id INTEGER PRIMARY KEY, decision_id INTEGER NOT NULL UNIQUE REFERENCES pios_decisions(id),
+            account_id TEXT NOT NULL REFERENCES pios_accounts(id),
+            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE pios_sim_checks (
+            id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES pios_sim_plans(id),
+            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL)""")
+        db.execute("CREATE INDEX pios_sim_history ON pios_sim_checks(plan_id, id)")
+        db.execute("PRAGMA user_version=6")
+
+
+def sim_plans(db, plan_id=None):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+        return []
+    rows = db.execute("SELECT * FROM pios_sim_plans WHERE ? IS NULL OR id=? ORDER BY id DESC",
+                      (plan_id, plan_id))
+    return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
+
+
+def save_sim_plan(db, snapshot, stamp):
+    enable_sim_plans(db)
+    terms = snapshot["terms"]
+    try:
+        return db.execute("""INSERT INTO pios_sim_plans(decision_id, account_id, snapshot, recorded_at)
+            VALUES (?,?,?,?)""", (terms["decision_id"], terms["account_id"],
+                                  json.dumps(snapshot, ensure_ascii=False), stamp)).lastrowid
+    except sqlite3.IntegrityError as exc:
+        raise LedgerConflict("该决策已有模拟计划或账户无效") from exc
+
+
+def save_sim_check(db, plan_id, snapshot, stamp):
+    return db.execute("INSERT INTO pios_sim_checks(plan_id,snapshot,recorded_at) VALUES (?,?,?)",
+                      (plan_id, json.dumps(snapshot, ensure_ascii=False), stamp)).lastrowid
+
+
+def sim_checks(db, plan_id):
+    rows = db.execute("SELECT * FROM pios_sim_checks WHERE plan_id=? ORDER BY id DESC", (plan_id,))
+    return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
+
+
+def check_sim_plans(db):
+    history = {r["id"]: r for r in decisions(db)}
+    for row in sim_plans(db):
+        terms = row["snapshot"]["terms"]
+        decision = history.get(row["decision_id"])
+        if (not decision or decision["snapshot"]["action"]["status"] != "approved"
+                or terms["account_id"] != row["account_id"] or terms["decision_id"] != decision["id"]
+                or terms["asset_id"] != decision["asset"] or terms["horizon"] != decision["horizon"]):
+            raise ValueError("模拟计划与批准决策不一致")
+        for event in sim_checks(db, row["id"]):
+            if event["snapshot"]["status"] not in ("blocked", "waiting", "alert"):
+                raise ValueError("模拟触发记录状态无效")

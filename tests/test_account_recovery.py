@@ -144,3 +144,27 @@ def test_decision_versions_survive_restore_and_reject_forks(book, tmp_path):
         db.execute("UPDATE pios_decisions SET version=3 WHERE version=2")
     with pytest.raises(ValueError, match="决策版本链"):
         backup(book, tmp_path / "bad.vault", PASSWORD, accounts=True)
+
+
+def test_sim_plan_version_and_check_history(book, tmp_path):
+    action = dict(asset_id="research:amazon", horizon="medium", previous=0, status="approved")
+    with ledger.transaction(book, write=True) as db:
+        key = ledger.append_decision(db, dict(action=action, wealth_version=0, budget_version=0), "t1")
+        assert ledger.sim_plans(db) == []
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        account = ledger.accounts(db)[0]["id"]
+        snapshot = dict(terms=dict(action, decision_id=key, account_id=account))
+        plan = ledger.save_sim_plan(db, snapshot, "t2")
+        with pytest.raises(ValueError, match="已有模拟计划"):
+            ledger.save_sim_plan(db, snapshot, "t3")
+        ledger.save_sim_check(db, plan, dict(status="blocked"), "t4")
+        before = ledger.sim_plans(db), ledger.sim_checks(db, plan)
+    vault, restored = tmp_path / "plans.vault", tmp_path / "new.pios.db"
+    backup(book, vault, PASSWORD, accounts=True)
+    restore(vault, restored, PASSWORD, accounts=True)
+    with ledger.transaction(restored) as db:
+        assert (ledger.sim_plans(db), ledger.sim_checks(db, plan)) == before
+    with ledger.transaction(book, write=True) as db:
+        db.execute("UPDATE pios_sim_checks SET snapshot=?", ('{"status":"executed"}',))
+    with pytest.raises(ValueError, match="触发记录"):
+        backup(book, tmp_path / "broken.vault", PASSWORD, accounts=True)
