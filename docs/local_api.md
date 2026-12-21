@@ -440,5 +440,33 @@ pipenv run python scripts/ledger_backup.py restore --accounts $vault $check
 | GET，参数 asset_id 和 horizon | 读取最新机会、可关联证据、在途预算、六关、决策历史及当前有效状态 |
 | POST /preview | 以原决策版本、机会版本、证据编号和版本、预算占用编号、六关判断及原因预览，返回拦截原因和一次性令牌 |
 | POST /confirm | 只传 token 和 approve。仅人工批准传 true。写入前在本机重新核对数据和版本，过期或冲突返回 409 |
+| POST /size | 复核当前有效批准和预算，返回多头仓位上限。只读，不生成计划 |
 
 **备份与兼容性。** 首次确认任一决策时，分户账本在同一事务内升级至版本 5，增加 pios_decisions。查看和预览不升级。旧程序不识别版本 5，升级前建议保留加密备份。使用当前版本的分户备份工具恢复至新文件，核对决策编号、版本链和估值预算引用。决策快照包含引用的机会与证据内容，分户备份不包含完整研究数据库，恢复后仍需原研究库才能重新核验。
+
+### 已批准决策的仓位试算
+
+[安装 pios_core](../native/README.md) 后，以本机 owner 调用 `POST /api/v1/accounts/decisions/size`，沿用同源 Origin 和 `X-TraderBridge-Action: confirm`。用决策历史最新记录的 id 填写 decision_id。下例的价格为手工模拟假设。
+
+```json
+{
+  "asset_id": "research:alphabet-a", "horizon": "medium", "decision_id": 1,
+  "risk_pct": "1", "entry": "20", "exit_price": "18", "cost": "0", "lot": 1
+}
+```
+
+当前仅支持美元标的与美元预算。风险比例用百分数表示，最多四位小数，范围为 (0, 100]。金额用十进制字符串，最多六位小数。每股往返费用 cost 默认 0，每手股数 lot 默认 1。退出价须大于零且低于入场价。
+
+服务端取可投资资产和批准时锁定的在途预算。账本金额超出六位小数时向下截取。风险额度取可投资资产乘风险比例与批准损失上限中的较小值。每股资金占用含往返费用，每股计划损失再减去退出价。股数同时受风险额度、批准投入和可投资资产约束，向下取整手。实际成交滑点和跳空仍可能造成更大损失。
+
+若可投资资产为 1000 美元，批准投入 100 美元、允许损失 10 美元，示例结果如下。
+
+```json
+{
+  "decision_id": 1, "simulation_only": true, "currency": "USD", "api_version": 1,
+  "quantity": 5, "risk_budget": "10.000000", "cash_required": "100.000000",
+  "planned_loss": "10.000000"
+}
+```
+
+审批失效或币种不支持返回 409，参数错误或不足一手返回 422，扩展缺失、契约不兼容或异常输出返回 503。试算不保存、不占用新预算、不连接券商。后续生成计划时必须重新核验。
