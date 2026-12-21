@@ -115,3 +115,44 @@ mod tests {
         assert!(p.size().unwrap_err().contains("整数"));
     }
 }
+
+/// Entry is the worst permitted fill, so sizing at this price bounds the whole band.
+pub fn check_long_band(
+    stop: Money,
+    support: Money,
+    lower: Money,
+    entry: Money,
+    resistance: Money,
+    quote: Money,
+) -> Result<bool, &'static str> {
+    if stop.units() == 0
+        || !(stop < support && support <= lower && lower <= entry && entry < resistance)
+    {
+        return Err("多头计划须满足 0 < 止损 < 支撑 ≤ 入场下限 ≤ 入场上限 < 阻力");
+    }
+    if quote.units() == 0 {
+        return Err("报价须大于零");
+    }
+    Ok((lower..=entry).contains(&quote))
+}
+
+#[test]
+fn band_includes_endpoints_only_with_valid_levels() {
+    let m = |v| Money::from_units(v).unwrap();
+    let check = |price| check_long_band(m(1), m(2), m(2), m(4), m(5), m(price));
+    for price in 1..=5 {
+        assert_eq!(check(price), Ok((2..=4).contains(&price)));
+    }
+    assert!(check(0).is_err());
+    for [stop, support, lower, entry, resistance] in [
+        [0, 2, 3, 4, 5],
+        [2, 2, 3, 4, 5],
+        [1, 3, 2, 4, 5],
+        [1, 2, 4, 3, 5],
+        [1, 2, 3, 4, 4],
+    ] {
+        assert!(
+            check_long_band(m(stop), m(support), m(lower), m(entry), m(resistance), m(3)).is_err()
+        );
+    }
+}

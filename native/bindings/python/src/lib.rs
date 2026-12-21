@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(size_long, module)?)?;
+    module.add_function(wrap_pyfunction!(check_long_band, module)?)?;
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }
@@ -42,4 +43,25 @@ fn size_long(
     out.set_item("cash_required", size.cash_required.to_string())?;
     out.set_item("planned_loss", size.planned_loss.to_string())?;
     Ok(out.unbind())
+}
+
+#[pyfunction]
+#[pyo3(signature = (*, exit_price, support, lower, entry, resistance, quote))]
+fn check_long_band(
+    exit_price: &str,
+    support: &str,
+    lower: &str,
+    entry: &str,
+    resistance: &str,
+    quote: &str,
+) -> PyResult<bool> {
+    pios_risk::check_long_band(
+        exit_price.parse().map_err(PyValueError::new_err)?,
+        support.parse().map_err(PyValueError::new_err)?,
+        lower.parse().map_err(PyValueError::new_err)?,
+        entry.parse().map_err(PyValueError::new_err)?,
+        resistance.parse().map_err(PyValueError::new_err)?,
+        quote.parse().map_err(PyValueError::new_err)?,
+    )
+    .map_err(PyValueError::new_err)
 }
