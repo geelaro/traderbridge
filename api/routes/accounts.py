@@ -15,6 +15,8 @@ from api.services import decisions, position_size, sim_orders, sim_plans
 from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
 from api.schemas.budget import Change
 from api.schemas.wealth import Proposal
+from api.schemas.exposure import Exposure
+from api.services import exposure
 from api.services import accounts, budget, funds, holdings, local_actions, wealth
 from data.holdings import LedgerConflict
 from utils.env import load_toml
@@ -182,3 +184,8 @@ def confirm(account: str, body: local_actions.Confirmation, path=Depends(owner_b
 @router.post("/{account}/undo", dependencies=local)
 def undo(account: str, body: UndoBatch, path=Depends(owner_book)):
     return accounts.undo(path, account, body)
+
+
+@router.post("/wealth/exposure", dependencies=local)
+def exposure_preview(body: Exposure, path=Depends(owner_book)):
+    return exposure.preview(path, body)
