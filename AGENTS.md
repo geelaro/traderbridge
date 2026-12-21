@@ -399,3 +399,11 @@ NO_PROXY=localhost,127.0.0.1
 
 Pipenv loads `.env` automatically.  Git pushes use SSH (`git@github.com`)
 to bypass HTTPS proxy issues.
+
+## Rust First Development Rules
+
+- 开工前按 [PIOS 技术分工](docs/pios/pios-v1.md#rust-plan)确定唯一的生产实现。新增金额、仓位、组合穿透、风险、模拟订单状态机和批量计算核心直接用 Rust。已有 Python 算法按实测需求迁移，勿为新能力先做一套 Python 生产版本。
+- Rust 纯计算放在 native/crates，Python 通过 native/bindings/python 的 PyO3 扩展 pios_core 调用，maturin 构建。已有 daily_grid 保留独立子进程。Python 负责 API、权限、研究、AI、数据接入及持久化，TypeScript 负责交互。
+- 金额使用明确精度的十进制字符串或定标整数，禁止二进制浮点跨越账务边界。校验币种、范围、舍入和溢出。核心不得调用券商或直接写账本。
+- 缺少扩展、版本不符或计算异常时明确报错，禁止放行依赖它的计划。已有路径按原后端回退，新增纯 Rust 功能回退到已验证的 wheel，无可用版本时停用。禁止默默替换计算结果。
+- 运行 Rust 单测、Python 契约与集成测试、黄金样本和相关性能检查，CI 覆盖 Linux 和 Windows。测试可使用独立参考算式。每完成一个可验证的任务单独 commit，保留无关工作区改动。
