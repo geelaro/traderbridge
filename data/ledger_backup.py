@@ -67,6 +67,9 @@ def _check_accounts(db):
         columns_by_table["pios_sim_plans"] = ("id", "decision_id", "account_id", "snapshot", "recorded_at")
         columns_by_table["pios_sim_checks"] = ("id", "plan_id", "snapshot", "recorded_at")
         account_ledger.check_sim_plans(db)
+    if version >= 7:
+        columns_by_table["pios_sim_events"] = ("id", "account_id", "plan_id", "ref", "kind", "snapshot", "recorded_at")
+        account_ledger.check_sim_events(db)
     for table, expected in columns_by_table.items():
         columns = db.execute(f"SELECT * FROM {table} LIMIT 0").description
         if tuple(col[0] for col in columns) != expected:
@@ -145,6 +148,9 @@ def _restore_snapshot(db, snapshot, accounts):
                     if "pios_sim_plans" in snapshot:
                         account_ledger.enable_sim_plans(db)
                         tables += ("pios_sim_plans", "pios_sim_checks")
+                        if "pios_sim_events" in snapshot:
+                            account_ledger.enable_sim_events(db)
+                            tables += ("pios_sim_events",)
     if not accounts and "manual_imports" in snapshot:
         ledger_imports.init_imports(db)
         tables += ("manual_imports",)

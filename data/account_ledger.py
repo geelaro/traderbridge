@@ -52,7 +52,9 @@ def transaction(path, *, write=False, create=False):
                 expected.add("pios_decisions")
             if version >= 6:
                 expected.update(("pios_sim_plans", "pios_sim_checks"))
-            if version not in (1, 2, 3, 4, 5, 6) or tables != expected:
+            if version >= 7:
+                expected.add("pios_sim_events")
+            if version not in (1, 2, 3, 4, 5, 6, 7) or tables != expected:
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
@@ -303,3 +305,64 @@ def check_sim_plans(db):
         for event in sim_checks(db, row["id"]):
             if event["snapshot"]["status"] not in ("blocked", "waiting", "alert"):
                 raise ValueError("模拟触发记录状态无效")
+
+
+def enable_sim_events(db):
+    enable_sim_plans(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] == 6:
+        db.execute("""CREATE TABLE pios_sim_events (
+            id INTEGER PRIMARY KEY,
+            account_id TEXT NOT NULL REFERENCES pios_accounts(id),
+            plan_id INTEGER REFERENCES pios_sim_plans(id),
+            ref TEXT NOT NULL, kind TEXT NOT NULL,
+            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
+            UNIQUE(account_id,ref),
+            CHECK ((kind='unmatched' AND plan_id IS NULL)
+                OR (kind IN ('open','fill','cancel') AND plan_id IS NOT NULL)))""")
+        db.execute("CREATE UNIQUE INDEX pios_sim_one_order ON pios_sim_events(plan_id) WHERE kind='open'")
+        db.execute("CREATE INDEX pios_sim_by_plan ON pios_sim_events(plan_id,id)")
+        db.execute("PRAGMA user_version=7")
+
+
+def sim_events(db, *, plan_id=None, key=None):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 7:
+        return []
+    query = "SELECT * FROM pios_sim_events"
+    params = ()
+    if key is not None:
+        query += " WHERE account_id=? AND ref=?"
+        params = key
+    elif plan_id is not None:
+        query += " WHERE plan_id=?"
+        params = (plan_id,)
+    return [dict(row, snapshot=json.loads(row["snapshot"])) for row in db.execute(query+" ORDER BY id", params)]
+
+
+def append_sim_event(db, snapshot, stamp):
+    enable_sim_events(db)
+    item = snapshot["event"]
+    return db.execute("""INSERT INTO pios_sim_events(account_id,plan_id,ref,kind,snapshot,recorded_at)
+        VALUES (?,?,?,?,?,?)""", (item["account_id"], item.get("plan_id"), item["ref"], item["kind"],
+                                  json.dumps(snapshot, ensure_ascii=False), stamp)).lastrowid
+
+
+def check_sim_events(db):
+    plans = {row["id"]: row for row in sim_plans(db)}
+    last = {}
+    for row in sim_events(db):
+        snapshot = row["snapshot"]
+        event = snapshot["event"]
+        plan_id = row["plan_id"]
+        if any(event.get(k) != row[k] for k in ("account_id", "plan_id", "ref", "kind")):
+            raise ValueError("模拟回执与索引不一致")
+        if row["kind"] == "unmatched":
+            if plan_id is not None or snapshot["report"] is not None:
+                raise ValueError("待核对成交不能关联计划")
+            continue
+        plan = plans.get(plan_id)
+        if (not plan or plan["account_id"] != row["account_id"]
+                or plan["snapshot"]["symbol"] != snapshot["symbol"]
+                or (row["kind"] == "open") != (plan_id not in last)
+                or snapshot["previous"] != last.get(plan_id, 0)):
+            raise ValueError("模拟回执计划或版本链不一致")
+        last[plan_id] = row["id"]

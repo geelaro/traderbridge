@@ -168,3 +168,26 @@ def test_sim_plan_version_and_check_history(book, tmp_path):
         db.execute("UPDATE pios_sim_checks SET snapshot=?", ('{"status":"executed"}',))
     with pytest.raises(ValueError, match="触发记录"):
         backup(book, tmp_path / "broken.vault", PASSWORD, accounts=True)
+
+
+def test_sim_receipts_are_account_scoped_and_restored(book, tmp_path):
+    with ledger.transaction(book, write=True) as db:
+        assert ledger.sim_events(db) == []
+        accounts = ledger.accounts(db)
+        for a in accounts[:2]:
+            event = dict(account_id=a["id"], kind="unmatched", ref="same", symbol="GOOGL")
+            snap = dict(event=event, report=None)
+            ledger.append_sim_event(db, snap, "t1")
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.append_sim_event(db, snap, "t2")
+        before = ledger.sim_events(db)
+    vault, restored = tmp_path / "sim.vault", tmp_path / "restore.pios.db"
+    backup(book, vault, PASSWORD, accounts=True)
+    restore(vault, restored, PASSWORD, accounts=True)
+    with ledger.transaction(restored) as db:
+        assert ledger.sim_events(db) == before
+        assert len(ledger.sim_events(db, key=(a["id"], "same"))) == 1
+    with ledger.transaction(book, write=True) as db:
+        db.execute("UPDATE pios_sim_events SET ref='other' WHERE id=1")
+    with pytest.raises(ValueError, match="回执与索引"):
+        backup(book, tmp_path / "bad.vault", PASSWORD, accounts=True)
