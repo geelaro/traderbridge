@@ -1,0 +1,39 @@
+"""Append-only research snapshots keyed by instrument and investment horizon."""
+from contextlib import closing
+import json
+import sqlite3
+
+
+class Conflict(Exception):
+    pass
+
+
+def history(path, cutoff):
+    if not path.exists():
+        return []
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='opportunities'").fetchone():
+            return []
+        return [dict(json.loads(payload), version=version, recorded_at=stamp)
+                for payload, version, stamp in db.execute(
+                    """SELECT payload,version,recorded_at FROM opportunities WHERE recorded_at<=?
+                       ORDER BY recorded_at DESC,version DESC""", (cutoff,))]
+
+
+def append(path, snapshot, clock):
+    item = snapshot["item"]
+    key = item["asset_id"], item["horizon"]
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS opportunities (
+            asset_id TEXT NOT NULL, horizon TEXT NOT NULL, version INTEGER NOT NULL,
+            recorded_at TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(asset_id,horizon,version))""")
+        latest = db.execute("""SELECT version,recorded_at FROM opportunities WHERE asset_id=? AND horizon=?
+                               ORDER BY version DESC LIMIT 1""", key).fetchone()
+        stamp = clock()
+        if (latest[0] if latest else 0) != item["previous"] or (latest and latest[1] > stamp):
+            raise Conflict
+        version = item["previous"] + 1
+        db.execute("INSERT INTO opportunities VALUES (?,?,?,?,?)",
+                   (*key, version, stamp, json.dumps(snapshot, ensure_ascii=False)))
+        return dict(version=version, recorded_at=stamp)

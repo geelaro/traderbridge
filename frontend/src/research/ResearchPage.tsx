@@ -11,6 +11,7 @@ import DecisionCards from "./DecisionCards";
 import ResearchCatalog from "./ResearchCatalog";
 import Briefings from "./Briefings";
 import Evidence from "./Evidence";
+import Opportunities from "./Opportunities";
 import Brinson from "./Brinson";
 import Factors from "./Factors";
 import MonteCarlo from "./MonteCarlo";
@@ -149,6 +150,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/catalog","研究目录",ResearchCatalog],
     ["/research/briefings","每日简报",Briefings],
     ["/research/evidence","研究证据",Evidence],
+    ["/research/opportunities","机会池",Opportunities],
     ["/research","单标回测",SingleResearch],
     ["/research/portfolio","组合回测",PortfolioResearch],
     ["/research/signals","历史信号",SignalHistory],

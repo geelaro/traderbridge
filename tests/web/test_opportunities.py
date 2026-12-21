@@ -1,0 +1,65 @@
+from datetime import datetime
+from decimal import Decimal
+
+
+from api.services import opportunities
+from .test_briefings import client, READER
+
+URL = "/api/v1/research/opportunities"
+DAY = "2026-01-05"
+ITEM = dict(asset_id="research:alphabet-a", horizon="medium", previous=0,
+            as_of=DAY, due="2026-07-05", thesis="需求增长", uncertainty="成本波动")
+
+
+def case(target, probability):
+    return dict(target=target, probability_pct=probability, assumption="需求假设", basis="样本频率")
+
+
+MODEL = dict(current="100", source="收盘价", dividend="2", fees="0.5",
+             bear=case(80, 20), base=case(110, 50), bull=case(140, 30))
+
+
+def test_preview_history_and_permissions(client, monkeypatch):
+    now = "2026-01-05T15:00:00+08:00"
+    monkeypatch.setattr(opportunities, "_now", lambda: datetime.fromisoformat(now))
+    c = client
+    proposal = dict(ITEM, estimate=MODEL)
+    assert c.post(URL+"/preview", json=proposal, auth=READER).status_code == 403
+    assert c.post(URL+"/preview", json=proposal, headers={"Origin": ""}).status_code == 403
+    assert not c.get(URL, params=dict(day=DAY), auth=READER).json()["can_edit"]
+    first, stale = [c.post(URL+"/preview", json=proposal).json() for _ in range(2)]
+    assert not c.path.exists()
+    assert Decimal(first["result"]["weighted"]) == 113
+    assert Decimal(first["result"]["price_pct"]) == 13
+    assert Decimal(first["result"]["net_pct"]) == Decimal("14.5")
+
+    def save(p):
+        return c.post(URL+"/confirm", json=dict(token=p["token"]))
+
+    assert save(first).json()["version"] == 1
+    assert save(first).status_code == save(stale).status_code == 409
+    now = "2026-01-06T09:00:00+08:00"
+    for horizon in ("short", "medium", "core"):
+        item = dict(ITEM, horizon=horizon, previous=int(horizon == "medium"))
+        preview = c.post(URL+"/preview", json=item).json()
+        assert preview["result"] is None
+        assert save(preview).json()["version"] == item["previous"] + 1
+    old = c.get(URL, params=dict(day=DAY))
+    assert "no-store" in old.headers["Cache-Control"]
+    assert not old.json()["can_edit"] and len(old.json()["rows"]) == 1
+    assert old.json()["rows"][0]["result"] == first["result"]
+    assert len(c.get(URL, params=dict(day="2026-01-06")).json()["rows"]) == 4
+
+
+def test_validation_and_missing_costs(client, monkeypatch):
+    monkeypatch.setattr(opportunities, "_now", lambda: datetime.fromisoformat("2026-01-05T12:00:00+08:00"))
+    for change in [dict(current=0), dict(bear=case(80, "19.9999")), dict(base=case(200, 50)),
+                   dict(fees=-1), dict(bull=case(140, 101)), dict(base=dict(MODEL["base"], basis=" ")),
+                   dict(bear=dict(MODEL["bear"], due=DAY))]:
+        assert client.post(URL+"/preview", json=dict(ITEM, estimate=dict(MODEL, **change))).status_code == 422
+    for change in [dict(due=DAY), dict(asset_id="unknown"), dict(as_of="2026-01-06")]:
+        assert client.post(URL+"/preview", json=dict(ITEM, **change)).status_code == 422
+    model = dict(MODEL, fees=None, bear=case(80, "33.3333"),
+                 base=case(110, "33.3334"), bull=case(140, "33.3333"))
+    out = client.post(URL+"/preview", json=dict(ITEM, estimate=model)).json()["result"]
+    assert Decimal(out["weighted"]) == 110 and out["net_pct"] is None

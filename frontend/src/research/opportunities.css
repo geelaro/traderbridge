@@ -1,0 +1,22 @@
+.opportunities article {border-top:1px solid var(--line);padding:18px 0}
+.opportunities .ev-heading {margin-bottom:10px}
+.opportunities .ev-tools button[aria-pressed=true] {border-color:var(--accent);color:var(--accent);background:var(--wash);font-weight:600}
+.opportunities summary {color:var(--accent);padding:8px 0}
+.opportunities .ev-editor fieldset[hidden] {display:none}
+.opp-case {display:grid;grid-template-columns:52px 1fr 1fr 2fr 2fr;align-items:end;gap:12px}
+.opp-case strong {padding-bottom:10px}
+.opp-result {display:flex;flex-wrap:wrap;gap:4px 24px;margin:10px 0;color:var(--muted);font-variant-numeric:tabular-nums}
+.opp-result b {color:var(--ink)}
+.opp-line {display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.opportunities .ev-editor small {display:block;margin:14px 0}
+@media(max-width:720px) {
+  .opp-case {grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px;border-top:1px solid var(--line);margin-top:16px}
+  .opp-case strong {grid-column:1/-1;padding:12px 0 0}
+  .opp-line {grid-template-columns:1fr;gap:4px}
+  .opportunities .ev-tools {gap:6px}
+  .opportunities .ev-tools small {flex-basis:100%;order:1}
+}
+.opportunities h3 {scroll-margin-top:96px}
+@media(min-width:721px) {
+  .opportunities .opp-price {grid-template-columns:1fr 2fr 1fr 1fr}
+}

@@ -7,6 +7,8 @@ from typing import Literal
 from fastapi import Request, Response, APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
+from api.schemas.opportunities import Opportunity
+from api.services import opportunities
 from api.dependencies import get_cache, get_config, get_provider
 from api.schemas.research import (
     ResearchCatalog,
@@ -339,3 +341,19 @@ def decision_card_file(format: Literal["html", "pdf", "zip"]) -> FileResponse:
         path, media_type=_CARD_MIME[format], filename=path.name,
         content_disposition_type="inline" if format == "html" else "attachment",
     )
+
+
+@router.get("/research/opportunities", dependencies=[Depends(private_research)])
+def opportunity_board(request: Request, day: date, cache=Depends(get_cache)):
+    writable = getattr(request.state, "dashboard_role", None) != "reader"
+    return opportunities.board(cache.db_path, day, writable)
+
+
+@router.post("/research/opportunities/preview", dependencies=_research_write)
+def preview_opportunity(body: Opportunity, cache=Depends(get_cache)):
+    return opportunities.preview(cache.db_path, body)
+
+
+@router.post("/research/opportunities/confirm", dependencies=_research_write)
+def confirm_opportunity(body: local_actions.Confirmation, cache=Depends(get_cache)):
+    return opportunities.confirm(cache.db_path, body.token)
