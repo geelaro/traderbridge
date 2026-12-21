@@ -1,3 +1,4 @@
+import DecisionReview from "./DecisionReview";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postLocal, useApiResource } from "../api";
 import { ErrorBlock, LoadingBlock } from "../components/Shared";
@@ -18,7 +19,7 @@ type Snapshot = {
   result:{weighted:string; price_pct:string; net_pct:string|null}|null;
 };
 type Revision = Snapshot & {version:number; recorded_at:string};
-type Board = {can_edit:boolean; assets:Record<string,string>; rows:Revision[]};
+type Board = {can_edit:boolean; can_decide:boolean; assets:Record<string,string>; rows:Revision[]};
 type Props = {targetDate:string; refreshKey:number; onRetry:()=>void};
 
 function Returns({result}:Pick<Snapshot,"result">) {
@@ -169,6 +170,7 @@ function Pool({targetDate,refreshKey,onRetry}:Props) {
               <Detail {...row}/>
             </section>)}
           </details>
+          {data.can_decide && <DecisionReview key={latest.version} asset={id} horizon={horizon} version={latest.version} onRetry={onRetry}/>}
         </article>;
       })}
     </>}

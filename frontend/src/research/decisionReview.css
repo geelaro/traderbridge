@@ -1,0 +1,16 @@
+.decision-review {border-top:1px solid var(--line);margin-top:8px;padding:12px 0}
+.decision-form fieldset {min-width:0;border:0;padding:0}
+.decision-form label {margin-top:10px}
+.decision-form .decision-ref {display:flex;align-items:baseline;gap:10px;color:var(--ink)}
+.decision-ref input {accent-color:var(--accent);flex-shrink:0}
+.decision-gate,.decision-line {display:grid;gap:16px;grid-template-columns:175px minmax(0,1fr)}
+.decision-line {grid-template-columns:110px 75px minmax(0,1fr);border-bottom:1px solid var(--line);padding:8px 0}
+.decision-record {background:var(--wash);padding:16px}
+.decision-record p {margin:6px 0}
+.decision-review .decision-warning {color:var(--red);margin-top:10px}
+@media(max-width:650px) {
+  .decision-gate {grid-template-columns:1fr;gap:0;border-bottom:1px solid var(--line);padding-bottom:12px}
+  .decision-line {grid-template-columns:1fr auto;gap:4px}
+  .decision-line span:last-child {grid-column:1/-1}
+}
+.decision-form {scroll-margin-top:105px}
