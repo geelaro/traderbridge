@@ -35,3 +35,14 @@ class Decision(Strict):
 class Confirm(Strict):
     token: str = Field(min_length=1, max_length=100)
     approve: StrictBool = False
+
+
+class SizeRequest(Strict):
+    asset_id: Note
+    horizon: Horizon
+    decision_id: int = Field(strict=True, ge=1)
+    risk_pct: str = Field(strict=True, min_length=1, max_length=25)
+    entry: str = Field(strict=True, min_length=1, max_length=27)
+    exit_price: str = Field(strict=True, min_length=1, max_length=27)
+    cost: str = Field(default="0", strict=True, min_length=1, max_length=27)
+    lot: int = Field(default=1, strict=True, ge=1, le=4294967295)

@@ -23,7 +23,8 @@ def _context(db, source, asset, horizon, *, latest_only=False):
     refs = research_evidence.read(source, cutoff)
     history = ledger.decisions(db, asset, horizon, latest_only=latest_only)
     occupied = ledger.occupied_reservations(db, asset, horizon, now.date().isoformat())
-    return dict(today=now.date().isoformat(), opportunity=opportunity, evidence=refs, gates=GATES,
+    return dict(sizing=(state["report"]["investable"], state["symbols"].get(symbol)),
+                today=now.date().isoformat(), opportunity=opportunity, evidence=refs, gates=GATES,
                 symbol=symbol, history=history, budget_version=state["version"],
                 wealth_version=state["wealth_version"], revision=state["revision"],
                 issues=state["report"]["issues"], listed=symbol in state["symbols"],
@@ -78,7 +79,12 @@ def _read(path, source, asset, horizon, *, latest_only=False):
 
 
 def board(path, source, asset, horizon):
-    ctx = _read(path, source, asset, horizon)
+    ctx = _effective(_read(path, source, asset, horizon))
+    del ctx["sizing"]
+    return ctx
+
+
+def _effective(ctx):
     ctx["effective"] = "watch"
     ctx["invalid_reasons"] = []
     if ctx["history"]:
@@ -130,3 +136,14 @@ def confirm(path, source, body):
             stamp = datetime.now(SGT).isoformat(timespec="microseconds")
             key = ledger.append_decision(db, current, stamp)
     return dict(id=key, version=action["previous"] + 1, recorded_at=stamp)
+
+
+def approved_budget(path, source, body):
+    ctx = _effective(_read(path, source, body.asset_id, body.horizon, latest_only=True))
+    if ctx["effective"] != "approved" or ctx["history"][0]["id"] != body.decision_id:
+        raise HTTPException(409, "请使用当前有效的已批准决策")
+    plan = ctx["history"][0]["snapshot"]["reservation"]
+    capital, currency = ctx["sizing"]
+    if capital is None or currency != "USD" or plan["base"] != currency:
+        raise HTTPException(409, "试算需要有效的美元可投资资产和同币种预算")
+    return capital, plan

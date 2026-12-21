@@ -5,8 +5,8 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from api.dependencies import get_cache
-from api.schemas.decisions import Confirm, Decision, Horizon
-from api.services import decisions
+from api.schemas.decisions import Confirm, Decision, Horizon, SizeRequest
+from api.services import decisions, position_size
 from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
 from api.schemas.budget import Change
 from api.schemas.wealth import Proposal
@@ -97,6 +97,11 @@ def budget_confirm(body: local_actions.Confirmation, path=Depends(owner_book)):
 @router.get("/decisions")
 def decision_board(asset_id: str, horizon: Horizon, path=Depends(owner_book), cache=Depends(get_cache)):
     return decisions.board(path, cache.db_path, asset_id, horizon)
+
+
+@router.post("/decisions/size", dependencies=local)
+def size_decision(body: SizeRequest, path=Depends(owner_book), cache=Depends(get_cache)):
+    return position_size.preview(path, cache.db_path, body)
 
 
 @router.post("/decisions/preview", dependencies=local)
