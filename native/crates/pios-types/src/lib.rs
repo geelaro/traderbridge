@@ -128,3 +128,22 @@ mod tests {
         assert_eq!(full.budget(max), max);
     }
 }
+
+/// Original-currency mark before FX. Ledger quantities have six fractional
+/// digits and valuation prices have ten. Do not round either input to cents.
+pub fn original_value(quantity: &str, price: &str) -> Result<String, &'static str> {
+    let units = fixed(quantity, 6)?
+        .checked_mul(fixed(price, 10)?)
+        .ok_or("原币市值超过范围")?;
+    let scale = 10_u128.pow(16);
+    Ok(format!("{}.{:016}", units / scale, units % scale))
+}
+
+#[test]
+fn original_value_keeps_quote_precision() {
+    assert_eq!(
+        original_value("0.000001", "0.0000000001").unwrap(),
+        "0.0000000000000001"
+    );
+    assert!(original_value("99999999999999999999", "99999999999999999999").is_err());
+}

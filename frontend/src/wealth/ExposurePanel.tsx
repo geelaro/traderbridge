@@ -9,7 +9,7 @@ type Fund = {name:string;exchange:string;identifier:string;source:string;
 type Report = {version:number;day:string;base:string;net:string|null;issues:string[];
   coverage_pct:string|null;unknown:string;fund_value:string;residuals:Record<string,string>;
   selected:Record<string,Fund>;groups:Record<Dimension,Row[]>;
-  unpriced:{symbol:string;currency:string;quantity:string;price:string|null}[]};
+  unpriced:{symbol:string;currency:string;quantity:string;original:string|null}[]};
 const pretty = (v:string|null)=>v==null?"—":v.replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,"");
 const pct = (v:string|null)=>v==null?"—":pretty(v)+"%";
 const example = {stocks:{NVDA:{industry:"芯片",region:"美国",currency:"USD",ai:"算力",factors:["科技","成长"]}},
@@ -54,13 +54,13 @@ export default function ExposurePanel({version,back}:{version:number;back:()=>vo
           </select>
         </div>
         <div className="w-grid">
-          <div>账户合计净值<strong>{pretty(report.net)}</strong></div>
+          <div>组合净值<strong>{pretty(report.net)}</strong></div>
           <div>已计价 ETF 覆盖率<strong>{pct(report.coverage_pct)}</strong></div>
           <div>待穿透金额<strong>{pretty(report.unknown)}</strong></div>
         </div>
         {report.issues.map(t=><p className="w-warning" key={t}>{t}</p>)}
-        {report.unpriced.map((r,i)=><p key={i}>未折算 · {r.symbol}　{r.quantity}{r.price && " × "+r.price} {r.currency}</p>)}
-        <p>仅统计已计价证券。未知项包括未披露余额及缺少分类的部分。{dim==="factor"?"因子可重叠，请勿相加。":""}</p>
+        {report.unpriced.map((r,i)=><p key={i}>未折算 · {r.symbol}　{r.original===null?r.quantity+" 份，缺少报价，市值未知":pretty(r.original)+" "+r.currency}</p>)}
+        <p>仅统计已计价证券。未披露时，已知敞口仅为下限。未知项包括未披露余额及缺少分类的部分。{dim==="factor"?"因子可重叠，请勿相加。":""}</p>
         <div className="ex-row budget-head"><span>{dimensions[dim]}</span><span>直接</span><span>间接</span><span>合计</span><span>占净值</span></div>
         {rows?.map(r=><div className="ex-row" key={JSON.stringify(r.label)}>
           <b className={r.label===null?"w-warning":""}>{r.label??"未知"}</b>

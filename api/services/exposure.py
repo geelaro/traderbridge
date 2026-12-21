@@ -45,7 +45,8 @@ def preview(path, request):
     for row in result["lines"]:
         if row["value"] is None:
             mark = saved["plan"]["prices"].get(row["name"]) if row["kind"] == "security" else None
-            unpriced.append(dict(symbol=row["name"], currency=row["currency"], quantity=row["quantity"],
+            unpriced.append(dict(symbol=row["name"], currency=row["currency"], kind=row["kind"],
+                                 quantity=row["quantity"],
                                  price=mark["value"] if mark and mark["day"] == result["day"] else None))
         elif row["kind"] == "security":
             positions.append((row["name"], _amount(row["value"])))
@@ -64,6 +65,10 @@ def preview(path, request):
         core = import_module("pios_core")
         if core.API_VERSION != 1:
             raise RuntimeError
+        for line in unpriced:
+            line["original"] = line["quantity"] if line["kind"] != "security" else None
+            if line["price"]:
+                line["original"] = core.original_value(_amount(line["quantity"]), _amount(line["price"]))
         report = core.look_through(net=_amount(net) if net and Decimal(net) > 0 else None,
                                    positions=positions, funds=weights, tags=tags)
     except ValueError as exc:

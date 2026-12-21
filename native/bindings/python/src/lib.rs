@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(look_through, module)?)?;
+    module.add_function(wrap_pyfunction!(original_value, module)?)?;
     module.add_function(wrap_pyfunction!(size_long, module)?)?;
     module.add_function(wrap_pyfunction!(check_long_band, module)?)?;
     module.add_function(wrap_pyfunction!(replay_long_order, module)?)?;
@@ -208,4 +209,9 @@ fn look_through(
     }
     out.set_item("groups", groups)?;
     Ok(out.unbind())
+}
+
+#[pyfunction]
+fn original_value(quantity: &str, price: &str) -> PyResult<String> {
+    pios_types::original_value(quantity, price).map_err(PyValueError::new_err)
 }

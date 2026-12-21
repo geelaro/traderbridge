@@ -57,6 +57,8 @@ def test_disclosure_replay(book):
         assert result["selected"]["TESTA"]["edition"]["revision"] == 2
         assert "no-store" in r.headers["cache-control"]
         fx = c.post(URL, json=dict(data, version=2)).json()
+        assert {r["symbol"]: r["original"] for r in fx["unpriced"] if r["kind"] == "security"} == {
+            "NVDA": "1000.0000000000000000", "TESTA": "5000.0000000000000000"}
         assert fx["net"] is None and len(fx["unpriced"]) == 3 and fx["issues"]
     with connect() as c:
         editions = data["funds"]["TESTA"]["editions"]
@@ -68,3 +70,24 @@ def test_disclosure_replay(book):
         missing = c.post(URL, json=data).json()
         assert missing["unknown"] == "5000.000000"
         assert missing["groups"]["symbol"][1]["total"] == "1000.000000"
+
+
+def test_incomplete_marks_and_invalid_weights(book):
+    pytest.importorskip("pios_core")
+    with connect() as c:
+        seed(c)
+        plan = c.get(WEALTH, params={"version": 1}).json()["plan"]
+        del plan["prices"]["NVDA"]
+        save(c, WEALTH, dict(revision=c.get(WEALTH).json()["revision"], plan=plan))
+        data = dict(sample(), version=3)
+        result = c.post(URL, json=data).json()
+        assert result["net"] is None and result["unpriced"][0]["original"] is None
+        assert all(r["pct"] is None for r in result["groups"]["symbol"])
+        fund = data["funds"]["TESTA"]
+        fund["editions"] = [fund["editions"][1]]
+        components = fund["editions"][0]["components"]
+        components.append(dict(symbol="INTC", weight_pct="93"))
+        assert c.post(URL, json=data).status_code == 422
+        components.pop()
+        fund["valid_until"] = "2025-02-28"
+        assert c.post(URL, json=data).status_code == 422
