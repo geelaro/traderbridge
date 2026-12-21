@@ -53,6 +53,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pios-execution"
+version = "0.1.0"
+dependencies = [
+ "pios-types",
+]
+
+[[package]]
 name = "pios-risk"
 version = "0.1.0"
 dependencies = [
