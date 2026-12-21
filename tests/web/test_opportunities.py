@@ -63,3 +63,17 @@ def test_validation_and_missing_costs(client, monkeypatch):
                  base=case(110, "33.3334"), bull=case(140, "33.3333"))
     out = client.post(URL+"/preview", json=dict(ITEM, estimate=model)).json()["result"]
     assert Decimal(out["weighted"]) == 110 and out["net_pct"] is None
+
+
+def test_latest_query_filters_by_pair_and_cutoff_before_limit(tmp_path):
+    from data.opportunities import append, history
+
+    path = tmp_path / "research.db"
+    pair = (ITEM["asset_id"], ITEM["horizon"])
+    for i, stamp in enumerate(["2026-01-01", "2026-01-01", "2026-01-02"]):
+        append(path, dict(item=dict(ITEM, previous=i)), lambda: stamp)
+    append(path, dict(item=dict(ITEM, horizon="short")), lambda: "2026-01-03")
+    assert history(path, "2025-12-31", latest_for=pair) == []
+    assert history(path, "2026-01-01", latest_for=pair) == history(path, "2026-01-01")[:1]
+    assert history(path, "2026-01-03", latest_for=pair)[0]["version"] == 3
+    assert len(history(path, "2026-01-03")) == 4

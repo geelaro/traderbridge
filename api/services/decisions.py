@@ -11,29 +11,18 @@ from api.services import budget, local_actions, opportunities
 from data import account_ledger as ledger, opportunities as pool, research_evidence
 
 
-def _context(db, source, asset, horizon):
+def _context(db, source, asset, horizon, *, latest_only=False):
     now = datetime.now(SGT)
     cutoff = now.isoformat(timespec="microseconds")
-    opportunity = next((r for r in pool.history(source, cutoff)
-                        if r["item"]["asset_id"] == asset and r["item"]["horizon"] == horizon), None)
+    matches = pool.history(source, cutoff, latest_for=(asset, horizon))
+    opportunity = matches[0] if matches else None
     if not opportunity or asset not in opportunities.ASSETS:
         raise HTTPException(404, "请先保存该期限的研究机会")
     symbol = opportunities.ASSETS[asset]
     state = budget._state(db)
     refs = research_evidence.read(source, cutoff)
-    records = ledger.decisions(db)
-    history = [r for r in records if (r["asset"], r["horizon"]) == (asset, horizon)]
-    # One reservation cannot support two concurrent approvals across horizons.
-    occupied = set()
-    seen = set()
-    for row in records:
-        key = row["asset"], row["horizon"]
-        if key in seen or key == (asset, horizon):
-            continue
-        seen.add(key)
-        action = row["snapshot"]["action"]
-        if action["status"] == "approved" and action["expires"] >= now.date().isoformat():
-            occupied.add(action["reservation"])
+    history = ledger.decisions(db, asset, horizon, latest_only=latest_only)
+    occupied = ledger.occupied_reservations(db, asset, horizon, now.date().isoformat())
     return dict(today=now.date().isoformat(), opportunity=opportunity, evidence=refs, gates=GATES,
                 symbol=symbol, history=history, budget_version=state["version"],
                 wealth_version=state["wealth_version"], revision=state["revision"],
@@ -81,11 +70,11 @@ def _snapshot(ctx, action):
                 ("budget_version", "wealth_version", "revision", "today", "symbol")})
 
 
-def _read(path, source, asset, horizon):
+def _read(path, source, asset, horizon, *, latest_only=False):
     if not path.exists():
         raise HTTPException(409, "请先在真实持仓登记券商账户")
     with ledger.transaction(path) as db:
-        return _context(db, source, asset, horizon)
+        return _context(db, source, asset, horizon, latest_only=latest_only)
 
 
 def board(path, source, asset, horizon):
@@ -116,7 +105,7 @@ def _review(ctx, action):
 
 
 def preview(path, source, body):
-    ctx = _read(path, source, body.asset_id, body.horizon)
+    ctx = _read(path, source, body.asset_id, body.horizon, latest_only=True)
     snapshot = _review(ctx, body.model_dump(mode="json"))
     token = local_actions.remember(("decision", path, source), snapshot)
     return dict(token=token, **snapshot)
@@ -132,7 +121,7 @@ def confirm(path, source, body):
     with local_actions.config_lock, closing(sqlite3.connect(source.as_uri() + "?mode=rw", uri=True)) as guard:
         guard.execute("BEGIN IMMEDIATE")
         with ledger.transaction(path, write=True) as db:
-            ctx = _context(db, source, action["asset_id"], action["horizon"])
+            ctx = _context(db, source, action["asset_id"], action["horizon"], latest_only=True)
             current = _review(ctx, action)
             if current != saved:
                 raise HTTPException(409, "关联数据已变化，请重新预览")

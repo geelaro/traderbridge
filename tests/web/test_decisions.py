@@ -132,3 +132,19 @@ def test_budget_changes_after_preview_and_stale_evidence(ready):
     ref = save(c, EVIDENCE, dict(item=dict(FACT, review_day="2026-01-06")))
     assert approve(c, dict(item, evidence={ref["id"]:1})).status_code == 409
     assert not board(c, item)["history"]
+
+
+def test_latest_other_decision_releases_approval_without_losing_history(ready):
+    c, item = ready
+    opportunity = board(c, item)["opportunity"]["item"]
+    save(c, POOL, dict(opportunity, horizon="core"))
+    other = dict(item, horizon="core")
+    assert approve(c, item).status_code == 200
+    assert not board(c, other)["reservations"]
+    save(c, URL, dict(item, previous=1, status="invalid"))
+    assert approve(c, other).status_code == 200
+    state = board(c, item)
+    assert not state["reservations"]
+    assert [r["version"] for r in state["history"]] == [2, 1]
+    save(c, URL, dict(item, previous=2, status="watch"))
+    assert [r["version"] for r in board(c, item)["history"]] == [3, 2, 1]

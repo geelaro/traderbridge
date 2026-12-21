@@ -188,13 +188,32 @@ def enable_decisions(db):
         db.execute("PRAGMA user_version=5")
 
 
-def decisions(db, asset=None, horizon=None):
+def decisions(db, asset=None, horizon=None, *, latest_only=False):
     if db.execute("PRAGMA user_version").fetchone()[0] < 5:
         return []
-    rows = db.execute("""SELECT * FROM pios_decisions WHERE (? IS NULL OR asset=?)
-                         AND (? IS NULL OR horizon=?) ORDER BY id DESC""",
-                      (asset, asset, horizon, horizon))
-    return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
+    query = "SELECT * FROM pios_decisions WHERE 1=1"
+    params = []
+    if asset is not None:
+        query += " AND asset=?"
+        params.append(asset)
+    if horizon is not None:
+        query += " AND horizon=?"
+        params.append(horizon)
+    query += " ORDER BY id DESC"
+    if latest_only:
+        query += " LIMIT 1"
+    return [dict(row, snapshot=json.loads(row["snapshot"])) for row in db.execute(query, params)]
+
+
+def occupied_reservations(db, asset, horizon, today):
+    """Only the newest decision in each other chain can hold a reservation."""
+    if db.execute("PRAGMA user_version").fetchone()[0] < 5:
+        return set()
+    rows = db.execute("""SELECT snapshot FROM pios_decisions WHERE id IN (
+        SELECT max(id) FROM pios_decisions WHERE NOT (asset=? AND horizon=?)
+        GROUP BY asset, horizon)""", (asset, horizon))
+    actions = (json.loads(row[0])["action"] for row in rows)
+    return {a["reservation"] for a in actions if a["status"] == "approved" and a["expires"] >= today}
 
 
 def append_decision(db, snapshot, stamp):

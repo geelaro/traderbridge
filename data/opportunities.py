@@ -8,16 +8,23 @@ class Conflict(Exception):
     pass
 
 
-def history(path, cutoff):
+def history(path, cutoff, *, latest_for=None):
     if not path.exists():
         return []
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='opportunities'").fetchone():
             return []
+        query = "SELECT payload,version,recorded_at FROM opportunities WHERE recorded_at<=?"
+        params = (cutoff,)
+        if latest_for is not None:
+            # Apply the cutoff before selecting the latest revision.
+            query += " AND asset_id=? AND horizon=?"
+            params += latest_for
+        query += " ORDER BY recorded_at DESC,version DESC"
+        if latest_for is not None:
+            query += " LIMIT 1"
         return [dict(json.loads(payload), version=version, recorded_at=stamp)
-                for payload, version, stamp in db.execute(
-                    """SELECT payload,version,recorded_at FROM opportunities WHERE recorded_at<=?
-                       ORDER BY recorded_at DESC,version DESC""", (cutoff,))]
+                for payload, version, stamp in db.execute(query, params)]
 
 
 def append(path, snapshot, clock):
