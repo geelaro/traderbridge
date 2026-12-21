@@ -138,13 +138,13 @@ function Editor({subject,history,today,done}:{subject:Case;history:Row[];today:s
   </>;
 }
 
-function Panel() {
+function Panel({refreshKey=0}:{refreshKey?:number}) {
   const [week,setWeek] = useState("");
   const [weekly,setWeekly] = useState(false);
   const [selected,select] = useState("");
   const [count,reload] = useState(0);
   const [saved,notify] = useState(false);
-  const {data,loading,error} = useApiResource<Board>("/api/v1/"+root+(week?"?day="+week:""),count);
+  const {data,loading,error} = useApiResource<Board>("/api/v1/"+root+(week?"?day="+week:""),count+refreshKey);
   if (loading) return <LoadingBlock rows={1}/>;
   if (!data) return <ErrorBlock message={error ?? "复盘不可用"} onRetry={()=>reload(n=>n+1)}/>;
   const subject = data.cases.find(c=>keyOf(c)===selected) ?? data.cases[0];
@@ -188,5 +188,38 @@ export default function OpportunityReviews() {
   return <section className="sim-plan learning">
     <button aria-expanded={open} onClick={()=>toggle(!open)}>{open?"收起机会复盘":"机会复盘与周报"}</button>
     {open && <Panel/>}
+  </section>;
+}
+
+export function ReviewPage({refreshKey}:{refreshKey:number}) {
+  return <section className="evidence">
+    <div className="ev-heading"><h2>认知复盘</h2><a href="/wealth">返回投资总览</a></div>
+    <div className="sim-plan learning"><Panel refreshKey={refreshKey}/></div>
+  </section>;
+}
+
+export function KnowledgePage({refreshKey,onRetry}:{refreshKey:number;onRetry:()=>void}) {
+  const [query,setQuery] = useState("");
+  const {data,loading,error} = useApiResource<Board>("/api/v1/"+root,refreshKey);
+  if (loading) return <LoadingBlock rows={2}/>;
+  if (!data) return <ErrorBlock message={error ?? "无法读取复盘记录"} onRetry={onRetry}/>;
+  const term = query.trim().toLowerCase();
+  const rows = data.history.filter(({snapshot:s}) =>
+    [label(s.case),s.case.opportunity.item.thesis,s.note.lesson,s.note.reasoning,s.note.proposal]
+      .some(value=>value?.toLowerCase().includes(term)));
+  return <section className="evidence learning">
+    <div className="ev-heading"><h2>个人知识库</h2><a href="/wealth">返回投资总览</a></div>
+    <p>按保存版本查阅复盘经验，展开可核对当时的判断与成交记录。</p>
+    <div className="ev-tools">
+      <label>检索复盘<input type="search" placeholder="标的、判断、经验或提案"
+        value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <small aria-live="polite">{rows.length} 条记录</small>
+    </div>
+    {!data.history.length ? <p>还没有保存的记录。<a href="/research/reviews">开始复盘</a></p>
+      : !rows.length && <p>没有匹配的复盘，请尝试其他关键词。</p>}
+    {rows.map(({id,version,snapshot:s})=><details className="learning-entry" key={id}>
+      <summary>{label(s.case)} · {s.day} · 复盘 V{version}<strong>{s.note.lesson}</strong></summary>
+      <ReviewNote snapshot={s}/>
+    </details>)}
   </section>;
 }

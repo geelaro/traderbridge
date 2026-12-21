@@ -14,3 +14,7 @@
   .learning-note dt {margin-top:6px}
   .learning .ev-tools button {flex:1 0 auto}
 }
+.learning-entry {border-top:1px solid var(--line)}
+.learning-entry summary {padding:14px 0;color:var(--muted);font-size:13px}
+.learning-entry summary strong {display:block;color:var(--ink);font-size:16px;margin-top:4px}
+.learning-entry summary:hover strong {color:var(--accent)}

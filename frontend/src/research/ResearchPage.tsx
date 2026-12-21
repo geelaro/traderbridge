@@ -1,3 +1,4 @@
+import {ReviewPage, KnowledgePage} from "./OpportunityReviews";
 import { lazy, Suspense, useState } from "react";
 import type { FormEvent } from "react";
 import { BarChart3, Play, Search } from "lucide-react";
@@ -151,6 +152,8 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/briefings","每日简报",Briefings],
     ["/research/evidence","研究证据",Evidence],
     ["/research/opportunities","机会池",Opportunities],
+    ["/research/reviews","认知复盘",ReviewPage],
+    ["/research/knowledge","个人知识库",KnowledgePage],
     ["/research","单标回测",SingleResearch],
     ["/research/portfolio","组合回测",PortfolioResearch],
     ["/research/signals","历史信号",SignalHistory],
