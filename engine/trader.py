@@ -349,14 +349,18 @@ class BacktestEngine:
         if not self.equity_history:
             raise ValueError("No equity history recorded")
         eq_df = pd.DataFrame(self.equity_history, columns=['date', 'equity']).set_index('date')
-        curve = eq_df['equity']
+        return self.result_from_curve(eq_df['equity'], benchmark_returns)
+
+    def result_from_curve(self, curve: pd.Series, benchmark_returns=None):
+        """Summarize an already indexed equity curve using the normal trade rules."""
         rets = curve.pct_change(fill_method=None).dropna()
 
         final = curve.iloc[-1]
         total_ret = (final / self.initial_capital - 1) * 100
         days = (curve.index[-1] - curve.index[0]).days
         cagr = ((final / self.initial_capital) ** (365.25 / days) - 1) * 100 if days > 0 else 0
-        sharpe = np.sqrt(252) * rets.mean() / rets.std() if rets.std() > 0 else 0
+        volatility = rets.std()
+        sharpe = np.sqrt(252) * rets.mean() / volatility if volatility > 0 else 0
 
         rolling_max = curve.expanding().max()
         dd = (curve - rolling_max) / rolling_max * 100

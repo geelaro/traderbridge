@@ -70,3 +70,19 @@ def test_ranking_with_warmup_ties_and_missing_bars(monkeypatch, size):
 def test_reject_unsupported_rules(ohlcv):
     with pytest.raises(ValueError, match="Unsupported"):
         list(native.daily_grid(ohlcv, [{"use_atr_stop": False}], 10000))
+
+
+@requires_binary
+def test_window_index_and_independent_curves():
+    bars = make_ohlcv(300, 17).iloc[::2].copy()
+    bars.index = bars.index.tz_localize("America/New_York").rename("session")
+    params = {"macd_slow": 31}
+    results = list(native.daily_grid(bars, [params, {}, params], 10000))
+    first, last = results[0][1].equity_curve, results[2][1].equity_curve
+    strategy = DailyMACD_KDJ(**params)
+    engine = BacktestEngine(initial_capital=10000)
+    engine.run(strategy, strategy.calculate_indicators(bars))
+    expected = engine.get_result().equity_curve
+    pd.testing.assert_series_equal(first, expected, check_exact=True)
+    first.iloc[0] = -1
+    pd.testing.assert_series_equal(last, expected, check_exact=True)

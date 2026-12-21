@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import numpy as np
+import pandas as pd
 
 from engine.trader import BacktestEngine, Trade
 from strategy.base import compute_atr, compute_kdj, compute_macd
@@ -78,6 +79,8 @@ def daily_grid(df, combinations, capital):
         raise RuntimeError("Incompatible Rust grid binary")
     offset = len(_MAGIC)
     dates = list(df.index)
+    # Match the Python engine's inferred date dtype, name and frequency once.
+    date_index = pd.Index(dates, name="date")
     benchmark = prices["Close"].pct_change(fill_method=None).dropna()
     for params, start in cases:
         curve = np.frombuffer(data, dtype="<f8", count=len(df) - start, offset=offset)
@@ -85,13 +88,14 @@ def daily_grid(df, combinations, capital):
         count, = struct.unpack_from("<I", data, offset)
         offset += 4
         engine.reset()
-        engine.equity_history = list(zip(dates[start:], curve.tolist()))
+        # Own only this curve, so keeping one result doesn't pin the whole subprocess output.
+        equity = pd.Series(curve, index=date_index[start:], name="equity", dtype=float, copy=True)
         for _ in range(count):
             entry, exit_idx, qty, buy, sell, reason = _TRADE.unpack_from(data, offset)
             offset += _TRADE.size
             engine.trades.append(Trade(dates[entry], dates[exit_idx], buy, sell, qty,
                                        (sell - buy) * qty, (sell / buy - 1) * 100,
                                        _REASONS[reason]))
-        yield params, engine.get_result(benchmark)
+        yield params, engine.result_from_curve(equity, benchmark)
     if offset != len(data):
         raise RuntimeError("Unexpected Rust grid output length")
