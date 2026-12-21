@@ -1,3 +1,4 @@
+import { OpenOrder } from "./SimulationOrders";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postLocal, useApiResource } from "../api";
 import { ErrorBlock, LoadingBlock } from "../components/Shared";
@@ -15,7 +16,7 @@ type Snapshot = {
   terms:Terms; symbol:string; expires:string; budget_version:number;
   sizing:{quantity:number; cash_required:string; risk_budget:string; planned_loss:string};
 };
-type Plan = {id:number; snapshot:Snapshot; recorded_at:string; checks:Check[]};
+type Plan = {order_ref:string|null;id:number; snapshot:Snapshot; recorded_at:string; checks:Check[]};
 type Check = {recorded_at:string; snapshot:{
   status:"waiting"|"alert"|"blocked"; reason:string;
   observation:{price:string; observed_at:string; source:string};
@@ -147,6 +148,8 @@ function Panel(props:Props) {
     {latest && <p className="sim-note" role={latest.status==="blocked" ? "alert" : "status"}>
       最近检查{statusText[latest.status]} · {latest.observation.price} 美元 · {latest.reason}
     </p>}
+    {plan.order_ref ? <p role="status">已登记委托 {plan.order_ref}，请在机会池上方「模拟订单与成交」核对。</p>
+      : props.active && latest?.status==="alert" && <OpenOrder planId={plan.id} refresh={refresh}/>}
     {props.active ? <Quote plan={plan} refresh={refresh}/> : <p>该批准已失效或被替代，只可查看记录。</p>}
     <h4>检查历史（{plan.checks.length}）<small>新加坡时间</small></h4>
     {plan.checks.map(({snapshot:s,recorded_at})=><div className="sim-row" key={recorded_at}>

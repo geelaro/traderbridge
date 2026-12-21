@@ -1,3 +1,4 @@
+import SimulationOrders from "./SimulationOrders";
 import DecisionReview from "./DecisionReview";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postLocal, useApiResource } from "../api";
@@ -154,6 +155,7 @@ function Pool({targetDate,refreshKey,onRetry}:Props) {
         {data.can_edit && ids.length<Object.keys(data.assets).length && <button className="primary-button"
           onClick={()=>{setEdit({}); notify("");}}>新增机会</button>}
       </div>
+      {data.can_decide && <SimulationOrders/>}
       {!ids.length && <div className="ev-empty">截至 {targetDate}，暂无{pools[horizon]}机会</div>}
       {ids.map(id=>{
         const [latest,...past] = rows.filter(r=>r.item.asset_id===id);

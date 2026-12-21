@@ -22,3 +22,13 @@
   .sim-plan .sim-grid:not(.sim-levels) label:last-child {grid-column:1/-1}
   .sim-plan input[type=datetime-local] {appearance:none}
 }
+.sim-orders > button {margin-bottom:10px}
+.sim-orders article:last-child {padding-bottom:0}
+.sim-entry .sim-grid {align-items:end}
+.sim-entry .sim-date {grid-column:span 2}
+.sim-entry fieldset[hidden] {display:none}
+.sim-plan .sim-warning {color:var(--red)}
+@media(max-width:650px) {
+  .sim-entry .sim-grid {grid-template-columns:minmax(0,1fr)}
+  .sim-entry .sim-date {grid-column:auto}
+}
