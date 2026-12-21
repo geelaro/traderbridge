@@ -346,7 +346,10 @@ def decision_card_file(format: Literal["html", "pdf", "zip"]) -> FileResponse:
 @router.get("/research/opportunities", dependencies=[Depends(private_research)])
 def opportunity_board(request: Request, day: date, cache=Depends(get_cache)):
     writable = getattr(request.state, "dashboard_role", None) != "reader"
-    return opportunities.board(cache.db_path, day, writable)
+    result = opportunities.board(cache.db_path, day, writable)
+    result["can_decide"] = (result["can_edit"] and getattr(request.state, "dashboard_role", None) == "owner"
+                            and hasattr(request.app.state, "accounts_db"))
+    return result
 
 
 @router.post("/research/opportunities/preview", dependencies=_research_write)
