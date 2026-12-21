@@ -23,6 +23,7 @@ import pytest
 
 # API test clients must not start live market scans.
 os.environ["TRADERBRIDGE_DAILY_ARCHIVE"] = "0"
+os.environ["TRADERBRIDGE_TODAY_WARMUP"] = "0"
 os.environ.pop("TRADERBRIDGE_OWNER_PASSWORD", None)
 os.environ.pop("TRADERBRIDGE_READER_PASSWORD", None)
 os.environ.pop("TRADERBRIDGE_ACCOUNTS_DB", None)

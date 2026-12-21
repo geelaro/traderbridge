@@ -11,6 +11,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.today-cache/
 .mypy_cache/
 
 # Logs

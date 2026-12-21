@@ -81,6 +81,8 @@ def compute_hypothetical_positions(
     provider,
     symbols: Optional[Iterable[str]] = None,
     include_closed: bool = False,
+    *,
+    replay_cache=None,
 ) -> List[dict]:
     """For each watchlist symbol with an active single-strategy, return a
     hypothetical-position dict including Chandelier trailing stop.
@@ -177,7 +179,8 @@ def compute_hypothetical_positions(
             strategy = STRATEGY_MAP[strat_name](**params)
             df_sig = strategy.calculate_indicators(df)
             df_sig = df_sig.loc[df_sig.index <= pd.Timestamp(end)]
-            action_state = replay_actions(strategy, df_sig).iloc[-1]
+            action_state = (replay_actions(strategy, df_sig).iloc[-1] if replay_cache is None
+                            else replay_cache.latest(("positions", symbol, strat_name), strategy, df_sig))
         except Exception as exc:
             logger.debug("position stops indicators failed for %s/%s: %s",
                          symbol, strat_name, exc)

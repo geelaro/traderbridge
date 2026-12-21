@@ -9,6 +9,7 @@ from math import isfinite
 
 import pandas as pd
 
+from api.services.today_load import TodayLoad
 from analysis.hypothetical_positions import compute_hypothetical_positions
 from analysis.proximity import proximity_summary_by_symbol
 from analysis.strategy_alerts import LEVELS, strategy_alerts
@@ -219,6 +220,8 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
         preview=strategy_alerts,
         lookback_years=int(config.get("scanner", {}).get("lookback_years", 3)),
     )
+    if isinstance(provider, TodayLoad):
+        scanner.replay_cache = provider.history.replay
     try:
         results = scanner.scan(config, target_date=end)
     except Exception as exc:
@@ -317,15 +320,26 @@ def build_signals(config: dict, target_date: date, provider) -> dict:
     }
 
 
+def position_rows(config, target_date, provider):
+    def compute():
+        return compute_hypothetical_positions(
+            config, target_date, provider, include_closed=True, replay_cache=provider.history.replay,
+        )
+
+    if not isinstance(provider, TodayLoad):
+        return compute_hypothetical_positions(config, target_date, provider, include_closed=True)
+    return provider.calculated("positions", compute, lambda rows: all(
+        row.get("direction") != "UNKNOWN" for row in rows
+    ))
+
+
 def build_positions(config: dict, target_date: date, provider) -> dict:
     """Build a simulated watchlist only; no broker position is consulted."""
     end = target_date.isoformat()
     start = _start_date(config, target_date)
     errors = []
     try:
-        rows = compute_hypothetical_positions(
-            config, target_date, provider, include_closed=True,
-        )
+        rows = position_rows(config, target_date, provider)
     except Exception as exc:
         logger.warning("Today position watch failed: %s", exc)
         errors.append("策略持仓计算不可用")

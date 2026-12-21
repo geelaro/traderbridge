@@ -48,6 +48,7 @@ class SignalScanner:
         self.lookback_years = lookback_years
         self.weekly_anchor = weekly_anchor
         self.preview = preview
+        self.replay_cache = None
         self._data_cache: Dict[str, Optional[pd.DataFrame]] = {}  # symbol → daily df
         self._weekly_cache: Dict[str, pd.DataFrame] = {}  # symbol → weekly df
         self._spy_history: Dict[str, pd.DataFrame] = {}
@@ -192,7 +193,10 @@ class SignalScanner:
                 df_sig = df_sig.loc[df_sig.index <= pd.Timestamp(target_date)]
                 if df_sig.empty:
                     continue
-                action_state = replay_actions(strategy, df_sig).iloc[-1].to_dict()
+                if self.replay_cache is None:
+                    action_state = replay_actions(strategy, df_sig).iloc[-1].to_dict()
+                else:
+                    action_state = self.replay_cache.latest(("signals", symbol, strat_name), strategy, df_sig)
             except Exception:
                 logger.exception("策略计算失败: %s %s", symbol, strat_name)
                 continue

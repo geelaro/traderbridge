@@ -58,7 +58,7 @@ def test_signals_are_research_only_and_do_not_persist(monkeypatch):
 
     class FakeScanner:
         def __init__(self, provider_arg, cache, lookback_years, preview):
-            assert provider_arg is provider
+            assert provider_arg.source is provider
             assert preview is today.strategy_alerts
             assert cache is None
             assert lookback_years == 3

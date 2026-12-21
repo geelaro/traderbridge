@@ -6,6 +6,8 @@ Run with: pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 from __future__ import annotations
 
 import logging
+import asyncio
+from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 
@@ -19,13 +21,28 @@ from fastapi.staticfiles import StaticFiles
 
 from utils.logging import AccessLogFilter
 from api.access import DashboardAccess
-from api.archive_scheduler import lifespan
+from api.archive_scheduler import lifespan as archive_lifespan
+from api.today_warmup import warm_today
 from api.dependencies import get_cache, get_config, get_provider
 from api.routes import holdings, performance, research, risk, settings, today
 
 __all__ = ["app", "create_app", "get_cache", "get_config", "get_provider", "mount_dashboard"]
 
 logging.getLogger("uvicorn.access").addFilter(AccessLogFilter())
+
+
+@asynccontextmanager
+async def lifespan(application):
+    async with archive_lifespan(application):
+        task = None
+        if (os.getenv("TRADERBRIDGE_TODAY_WARMUP", "1") != "0"
+                and os.getenv("TRADERBRIDGE_SANDBOX") != "1"):
+            task = asyncio.create_task(asyncio.to_thread(warm_today))
+        try:
+            yield
+        finally:
+            if task:
+                await task
 
 
 def health() -> dict[str, str]:

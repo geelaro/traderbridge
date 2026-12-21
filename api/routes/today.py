@@ -12,7 +12,8 @@ from api.schemas.today import (
     ContextResponse,
     DecisionSummaryResponse,
 )
-from api.services.decision_summary import build_decision_summary
+from api.services.decision_summary import summarize_scan
+from api.services.today_load import today_load
 from api.services import local_actions as actions
 from api.services.today import (
     build_context,
@@ -39,8 +40,9 @@ def market_state(
     provider: DataProvider = Depends(get_provider),
 ) -> dict:
     day = target_date or date.today()
-    market = build_market_state(config, day, provider)
-    return {**market, "fear_greed": cnn_fear_greed(day)}
+    with today_load("market", config, day, provider) as load:
+        market = load.once("market", lambda: build_market_state(config, day, load))
+        return {**market, "fear_greed": load.once("cnn", lambda: cnn_fear_greed(day))}
 
 
 @router.get("/signals", response_model=SignalsResponse)
@@ -49,7 +51,9 @@ def signals(
     config: dict = Depends(get_config),
     provider: DataProvider = Depends(get_provider),
 ) -> dict:
-    return build_signals(config, target_date or date.today(), provider)
+    day = target_date or date.today()
+    with today_load("signals", config, day, provider) as load:
+        return load.signals(config, build_signals)
 
 
 @router.get("/position-watch", response_model=PositionsResponse)
@@ -58,7 +62,9 @@ def position_watch(
     config: dict = Depends(get_config),
     provider: DataProvider = Depends(get_provider),
 ) -> dict:
-    return build_positions(config, target_date or date.today(), provider)
+    day = target_date or date.today()
+    with today_load("positions", config, day, provider) as load:
+        return build_positions(config, day, load)
 
 
 @router.get("/decision-summary", response_model=DecisionSummaryResponse)
@@ -68,7 +74,11 @@ def decision_summary(
     provider: DataProvider = Depends(get_provider),
     cache: CacheManager = Depends(get_cache),
 ) -> dict:
-    summary = build_decision_summary(config, target_date or date.today(), provider, cache)
+    day = target_date or date.today()
+    with today_load("summary", config, day, provider) as load:
+        market = load.once("market", lambda: build_market_state(config, day, load))
+        scan = load.signals(config, build_signals)
+        summary = summarize_scan(config, day, load, cache, market, scan)
     if summary.get("risk_snapshot"):
         summary["snapshot_token"] = actions.remember(
             "snapshot", (summary["target_date"], summary["risk_snapshot"]),

@@ -19,6 +19,8 @@ from analysis.var_coverage import coverage_backtest
 from analysis.what_if import apply_rebalance, compare_portfolios
 from api.services.json_values import json_value
 from api.services.market_data import fetch_closes
+from api.services.today import position_rows
+from api.services.today_load import TodayLoad
 from utils.sectors import DEFAULT_SECTORS
 
 logger = logging.getLogger(__name__)
@@ -36,7 +38,13 @@ def _symbols(config: dict, source: str, target_date: date, provider) -> tuple[li
         raise RiskDataUnavailable("风险分析最多支持 30 个标的")
     if source == "watchlist":
         return watchlist, [], False
-    rows = compute_hypothetical_positions(config, target_date, provider) or []
+    if isinstance(provider, TodayLoad):
+        # include_closed also reports unpriced positions with no entry date.
+        # Exclude those just as the original open-only calculation does.
+        rows = [row for row in position_rows(config, target_date, provider)
+                if row.get("entry_date") is not None]
+    else:
+        rows = compute_hypothetical_positions(config, target_date, provider) or []
     if not rows:
         return watchlist, [], True
     longs = list(dict.fromkeys(r["symbol"] for r in rows if r.get("direction") == "LONG"))
