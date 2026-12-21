@@ -37,8 +37,8 @@ jobs:
           pipenv run python -m pip install --no-index --find-links native/target/wheels pios-core
       - name: Check grid parity and owner-only sizing
         run: |
-          pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band); from engine.daily_grid import require_binary; require_binary()"
-          pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/web/test_position_size.py tests/web/test_sim_plans.py -q
+          pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order); from engine.daily_grid import require_binary; require_binary()"
+          pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/web/test_position_size.py tests/web/test_sim_plans.py -q
 
   test:
     runs-on: ubuntu-latest

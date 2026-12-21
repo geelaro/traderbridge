@@ -6,12 +6,28 @@
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.2.0
-pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band); print(m.__version__)"
-pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/web/test_position_size.py tests/web/test_sim_plans.py -q
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.3.0
+pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order); print(m.__version__)"
+pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/web/test_position_size.py tests/web/test_sim_plans.py -q
 ```
 
 - `daily_grid` 是默认构建目标。它沿用独立进程和 TBG1，默认回测仍走 Python。
 - `crates/pios-types` 和 `crates/pios-risk` 只做纯计算。`bindings/python` 提供 `pios_core`。新增计算先定义输入、精度、错误、独立样本和验收条件，再写 Rust 实现。禁止在绑定或 API 中复制算法。
 - 安装后重启 API，使用[仓位试算](../docs/local_api.md#已批准决策的仓位试算)核对。交易日测试应让账本本地日期与新加坡日期一致。CI 先检查实际导入，避免未安装导致原生测试跳过。
 - 发布时保存 wheel、平台、提交号、散列与测试结果。包版本跟踪构建，破坏性契约变更需同步升级 API_VERSION 和调用端。回退时停止 API，在项目环境用 `pipenv run python -m pip install --no-index --force-reinstall <已验证的兼容wheel路径>` 恢复，重跑导入检查和测试后重启。首版暂无旧版可退，缺包时试算返回 503，其他业务无需加载扩展。
+
+## 模拟委托回放
+
+0.3.0 增加 `replay_long_order`，契约版本仍为 1。输入单笔多头委托及按登记顺序排列的回执。金额为美元十进制字符串。cost 是计划每股往返费用，fill 的最后一项为该笔成交的费用总额。
+
+```python
+from pios_core import replay_long_order
+
+result = replay_long_order(
+    quantity=5, lower="19.5", entry="20", cost="0.10",
+    receipts=[("f1", "fill", 2, "19.5", "0.12"), ("c1", "cancel", None, None, None)],
+)
+assert result["spent"] == "39.120000" and result["released"] == "60.300000"
+```
+
+回执编号在同一委托内去重，重复内容忽略，冲突、超量和终态后新增事件须人工核对。outside_band 记录区间外成交编号，over_budget 表示已成交部分总支出高于对应股数的计划金额。reserved 和 released 分别表示尚未成交与已取消部分按计划上限计的金额。所有结果仅用于模拟核对，不操作任何账本。

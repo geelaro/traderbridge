@@ -1,6 +1,6 @@
 [package]
 name = "pios-core"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 publish.workspace = true
 
@@ -11,3 +11,4 @@ crate-type = ["cdylib"]
 [dependencies]
 pyo3 = { version = "0.27", features = ["abi3-py310"] }
 pios-risk = { path = "../../crates/pios-risk" }
+pios-execution = { path = "../../crates/pios-execution" }
