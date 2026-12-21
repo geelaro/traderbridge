@@ -1,0 +1,16 @@
+.learning fieldset[hidden] {display:none}
+.learning-basis {background:var(--wash);margin:14px 0;padding:14px 16px}
+.learning-basis p {margin-top:4px}
+.learning-link {border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.learning-fields {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:12px 0}
+.learning-text {grid-template-columns:repeat(2,minmax(0,1fr))}
+.learning textarea {min-height:78px}
+.learning-note {display:grid;grid-template-columns:105px minmax(0,1fr);gap:10px 16px;white-space:pre-wrap}
+.learning-note dt {font-weight:600}
+.learning-date {width:210px;margin-bottom:16px}
+.learning article h4 {margin-top:0}
+@media(max-width:650px) {
+  .learning-fields,.learning-note {grid-template-columns:minmax(0,1fr);gap:8px}
+  .learning-note dt {margin-top:6px}
+  .learning .ev-tools button {flex:1 0 auto}
+}
