@@ -1,3 +1,4 @@
+import SimulationPlan from "./SimulationPlan";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postLocal, useApiResource } from "../api";
 import { ErrorBlock, LoadingBlock } from "../components/Shared";
@@ -144,9 +145,13 @@ export default function DecisionReview(props:Props) {
     {!!count && <p role="status">已保存决策 #{data.history[0]?.id} · V{data.history[0]?.version}</p>}
     {!!data.invalid_reasons.length && <p className="decision-warning">{data.invalid_reasons.join("，")}</p>}
     {editing && <ReviewForm {...props} data={data} done={()=>{edit(false);reload(n=>n+1);}}/>}
+    {data.effective==="approved" && !editing && <SimulationPlan key={data.history[0].id} active decisionId={data.history[0].id}
+      asset={props.asset} horizon={props.horizon} wealthVersion={data.history[0].snapshot.wealth_version}/>}
     {data.history.map(r=><details key={r.id}>
       <summary>决策 #{r.id} · V{r.version} · {statuses[r.snapshot.action.status]} · {r.recorded_at.slice(0,16).replace("T"," ")}</summary>
       <RecordView snap={r.snapshot} gates={data.gates}/>
+      {r.snapshot.action.status==="approved" && (data.effective!=="approved" || r.id!==data.history[0].id) &&
+        <SimulationPlan active={false} decisionId={r.id} asset={props.asset} horizon={props.horizon} wealthVersion={r.snapshot.wealth_version}/>}
     </details>)}
   </section>;
 }

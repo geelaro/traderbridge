@@ -1,0 +1,24 @@
+.sim-plan {border-block:1px solid var(--line);padding:14px 0;margin:12px 0;font-variant-numeric:tabular-nums}
+.sim-plan .ev-heading {color:var(--muted);font-size:13px;margin:0}
+.sim-plan .ev-heading button {color:var(--accent);font-weight:600}
+.sim-plan form {scroll-margin-top:110px}
+.sim-plan fieldset {border:none;min-width:0;padding:0}
+.sim-plan .sim-grid,.sim-totals {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:14px 0}
+.sim-plan .sim-levels {grid-template-columns:repeat(5,minmax(0,1fr))}
+.sim-plan .sim-quote {grid-template-columns:1fr 1.4fr minmax(252px,1.6fr) auto;align-items:end}
+.sim-plan .sim-totals,.sim-plan .sim-note {background:var(--wash);padding:14px 16px;margin:14px 0}
+.sim-totals dd {font-size:18px;font-weight:600}
+.sim-totals div:first-child dd {color:var(--accent)}
+.sim-plan .ev-heading + :is(p,form) {margin-top:14px}
+.sim-row {display:grid;grid-template-columns:120px 1fr;gap:2px 14px;border-top:1px solid var(--line);padding:10px 0}
+.sim-row small {grid-column:1/-1}
+@media(max-width:900px) {
+  .sim-plan .sim-grid,.sim-totals {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .sim-quote label:nth-child(3) {grid-column:1/-1}
+}
+@media(max-width:560px) {
+  .sim-plan .sim-quote,.sim-row {grid-template-columns:minmax(0,1fr)}
+  .sim-plan .sim-grid:not(.sim-levels) label:first-child {grid-column:1/-1}
+  .sim-plan .sim-grid:not(.sim-levels) label:last-child {grid-column:1/-1}
+  .sim-plan input[type=datetime-local] {appearance:none}
+}

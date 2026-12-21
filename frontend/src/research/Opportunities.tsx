@@ -170,7 +170,7 @@ function Pool({targetDate,refreshKey,onRetry}:Props) {
               <Detail {...row}/>
             </section>)}
           </details>
-          {data.can_decide && <DecisionReview key={latest.version} asset={id} horizon={horizon} version={latest.version} onRetry={onRetry}/>}
+          {data.can_decide && <DecisionReview key={horizon+":"+latest.version} asset={id} horizon={horizon} version={latest.version} onRetry={onRetry}/>}
         </article>;
       })}
     </>}
