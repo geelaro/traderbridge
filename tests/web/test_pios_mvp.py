@@ -1,0 +1,197 @@
+"""R08B. One synthetic GOOGL case, no broker, real Rust wheel and two disposable databases."""
+from contextlib import closing
+from datetime import datetime, timedelta
+import socket
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from api.dependencies import get_cache
+from api.schemas.briefings import SGT
+from api.schemas.decisions import GATES
+from data.ledger_backup import backup, restore
+from .test_accounts import BASE, BUDGET, FUNDS, HEADER, WEALTH, add_fund, book, connect, preview, register
+from .test_briefings import URL as BRIEFS
+from .test_decisions import EVIDENCE, POOL, URL as DECISIONS, approve, board, save
+from .test_opportunities import ITEM, MODEL
+from .test_opportunity_reviews import URL as REVIEWS, note
+from .test_research_evidence import FACT
+from .test_sim_orders import URL as ORDERS, fill
+from .test_sim_plans import URL as PLANS, observation
+
+ASSET = "research:alphabet-a"
+
+
+def _fund(c, day):
+    account = register(c, "测试验收")
+    key = account.split("/")[-1]
+    add_fund(c, account, "opening", 900, "test-cash", debt="0")
+    opening = dict(text=HEADER+"test-opening,GOOGL,2025-02-03,opening,1,90,0\n")
+    batch = save(c, account, opening)
+    assert batch["batch"] and batch["revision"] == 1
+    duplicate = c.post(account+"/preview", json=opening).json()
+    assert duplicate["errors"] and not duplicate["token"]
+    funds = add_fund(c, account, "check", 900, "test-check", debt="0", day=day)
+    assert funds["history"][0]["cash_gap"] == funds["history"][0]["debt_gap"] == "0"
+    mark = dict(value="100", day=day, source="测试报价")
+    plan = dict(base="USD", day=day, complete=True, reserve="0", scope={key:"invest"})
+    revision = c.get(WEALTH).json()["revision"]
+    missing = c.post(WEALTH+"/preview", json=dict(revision=revision, plan=plan)).json()
+    assert missing["result"]["issues"] and missing["result"]["investable"] is None
+    plan["prices"] = {"GOOGL": mark}
+    save(c, WEALTH, dict(revision=revision, plan=plan))
+    tags = dict(bucket="core", industry="测试平台", factors=["测试 AI"])
+    rules = dict(targets=dict(core=55, active=35, reserve=10), basis="测试损失上限",
+                 positions={"GOOGL":dict(tags, stress=10)},
+                 limits=dict(single=2, portfolio=7, symbol=30, industry=70, factor=65, liquidity=10))
+    base = dict(revision=c.get(BUDGET).json()["revision"], rules=rules, checked=True)
+    proposal = dict(tags, symbol="GOOGL", amount=100, loss=10)
+    rejected = preview(c, BUDGET, dict(base, proposal=dict(proposal, loss=60)))
+    assert c.post(BUDGET+"/confirm", json=rejected).status_code == 409
+    assert save(c, BUDGET, dict(base, proposal=proposal))["version"] == 1
+    return key
+
+
+def _research(c, now, due):
+    day = now.date().isoformat()
+    report = dict(day=day, slot="08:00", event_at=now.isoformat(), acquired_at=now.isoformat(),
+                  source="测试资料", content="测试 GOOGL：收入上升，资本开支增加。")
+    assert save(c, BRIEFS, report)["version"] == 1
+    citation = dict(day=day, slot="08:00", version=1)
+    refs = {}
+    for category, statement in [("fact","测试收入上升"), ("fact","测试资本开支增加"),
+                                ("judgment","测试逻辑卡：关注自由现金流")]:
+        claim = dict(FACT, category=category, statement=statement, briefing=citation,
+                     event_at=now.isoformat(), published_at=now.isoformat(), acquired_at=now.isoformat(),
+                     bull="测试变现改善", bear="测试折旧增加", assumption="测试需求稳定",
+                     invalidation="测试现金流持续下降", review_day=due)
+        ref = save(c, EVIDENCE, dict(item=claim))
+        refs[ref["id"]] = ref["version"]
+    opportunity = dict(ITEM, as_of=day, due=due, thesis="测试搜索收入增长",
+                       uncertainty="测试资本开支压力", estimate=dict(MODEL, source="测试报价"))
+    bad = dict(MODEL, bull=dict(MODEL["bull"], probability_pct=31))
+    assert c.post(POOL+"/preview", json=dict(opportunity, estimate=bad)).status_code == 422
+    save(c, POOL, opportunity)
+    save(c, POOL, dict(opportunity, horizon="short", thesis="测试未交易机会"))
+    return dict(asset_id=ASSET, horizon="medium", opportunity_version=1, evidence=refs,
+                reservation=1, expires=due, reason="测试风险收益可接受",
+                gates={k:dict(result="pass", note="测试"+v) for k,v in GATES.items()})
+
+
+def _approve(c, draft, day):
+    for i, status in enumerate(("defer", "reject")):
+        save(c, DECISIONS, dict(draft, status=status, previous=i))
+        assert board(c, draft)["effective"] == status
+    request = dict(draft, previous=2, status="approved")
+    assert approve(c, dict(request, expires="2000-01-01")).status_code == 409
+    assert c.post(DECISIONS+"/confirm", json=preview(c, DECISIONS, request)).status_code == 409
+    result = approve(c, request)
+    assert result.status_code == 200, result.text
+    approved = board(c, draft)["history"][0]
+    snap = approved["snapshot"]
+    assert snap["actor"] == "owner" and snap["today"] == day and not snap["issues"]
+    assert snap["action"] == request and snap["budget_version"] == snap["wealth_version"] == 1
+    assert snap["opportunity"]["result"] == dict(weighted="113", price_pct="13.0000", net_pct="14.5000")
+    assert len(snap["evidence"]) == 3
+    return result.json()["id"]
+
+
+def _execute(c, account, decision):
+    terms = dict(account_id=account, decision_id=decision, asset_id=ASSET, horizon="medium", risk_pct="1",
+                 exit_price="90", support="94", lower="95", entry="100", resistance="110",
+                 invalidation="测试现金流持续下降")
+    plan = save(c, PLANS, terms)
+    assert plan["sizing"]["quantity"] == 1 and plan["sizing"]["risk_budget"] == "10.000000"
+    check = PLANS+f"/{plan['id']}/check"
+    order = dict(plan_id=plan["id"], kind="open", ref="test-order")
+    assert c.post(check, json=observation("101")).json()["status"] == "waiting"
+    assert c.post(ORDERS+"/preview", json=order).status_code == 409
+    assert c.post(check, json=observation("100")).json()["status"] == "alert"
+    save(c, ORDERS, order)
+    trade = fill("test-fill", plan_id=plan["id"], quantity=1, price="100.10")
+    assert not save(c, ORDERS, trade)["duplicate"]
+    assert save(c, ORDERS, trade)["duplicate"]
+    rows = c.get(ORDERS).json()["orders"][0]["events"]
+    assert len(rows) == 2
+    report = rows[-1]["snapshot"]["report"]
+    assert report["spent"] == "100.220000" and report["reserved"] == "0.000000"
+    assert report["over_budget"] and report["outside_band"] == ["test-fill"]
+
+
+def exercise(c):
+    now = datetime.now(SGT)
+    day = now.date().isoformat()
+    due = (now.date()+timedelta(days=10)).isoformat()
+    account = _fund(c, day)
+    draft = _research(c, now, due)
+    decision = _approve(c, draft, day)
+    before = [c.get(url).json() for url in (BASE, FUNDS, WEALTH, BUDGET)]
+    _execute(c, account, decision)
+    review = note(draft, reasoning="测试现金流假设", discipline="测试成交价超限", proposal="测试增加价格复核")
+    save(c, REVIEWS, review)
+    save(c, REVIEWS, dict(review, previous=1, lesson="测试保留成交偏差记录"))
+    save(c, REVIEWS, dict(review, horizon="short", discipline="测试未入场", proposal=None))
+    assert [c.get(url).json() for url in (BASE, FUNDS, WEALTH, BUDGET)] == before
+    return day
+
+
+def audit(c, day):
+    result = c.get(REVIEWS).json()
+    assert result["week"]["traded"] == 1 and result["week"]["pending"] == 2
+    assert result["week"]["proposals"] == 1 and len(result["history"]) == 3
+    untraded, latest, first = result["history"]
+    assert not untraded["snapshot"]["case"]["traded"]
+    assert latest["version"] == 2 and latest["snapshot"]["proposal_status"] == "pending"
+    assert first["snapshot"]["case"] == latest["snapshot"]["case"]
+    link = latest["snapshot"]["case"]["links"][0]
+    decision = link["decision"]
+    snap = decision["snapshot"]
+    edition = c.get(BRIEFS+"/edition", params=dict(day=day, slot="08:00", version=1)).json()
+    assert "测试 GOOGL" in edition["content"]
+    for ref in snap["evidence"]:
+        assert ref["briefing"] == dict(day=day, slot="08:00", version=1)
+        rows = c.get(EVIDENCE, params=dict(day=day, record_id=ref["id"])).json()["rows"]
+        assert rows[0]["version"] == ref["version"] and rows[0]["statement"] == ref["statement"]
+    assert snap["opportunity"] == latest["snapshot"]["case"]["opportunity"]
+    assert snap["reservation"] in c.get(BUDGET, params=dict(version=snap["budget_version"])).json()["pending"]
+    assert c.get(WEALTH, params=dict(version=snap["wealth_version"])).json()["plan"]["base"] == "USD"
+    plan = c.get(PLANS, params=dict(decision_id=decision["id"])).json()[0]
+    assert plan["snapshot"] == link["plan"]["snapshot"]
+    assert plan["checks"][0]["id"] == link["events"][0]["snapshot"]["check_id"]
+    assert c.get(ORDERS).json()["orders"][0]["events"] == link["events"]
+    assert c.get(BASE+"?symbol=GOOGL").json()["accounts"][0]["last_batch"]
+    from api.services.sim_orders import _replay
+    replayed = _replay(plan["snapshot"], [row["snapshot"]["event"] for row in link["events"][1:]])
+    assert replayed == link["events"][-1]["snapshot"]["report"]
+    return result
+
+
+def test_eight_steps_offline_and_restore(book, tmp_path, monkeypatch):
+    pytest.importorskip("pios_core")
+    attempts = []
+
+    def offline(*args, **kwargs):
+        attempts.append(True)
+        pytest.fail("PIOS acceptance attempted an outbound connection")
+
+    monkeypatch.setattr(socket.socket, "connect", offline)
+    monkeypatch.setattr("broker.futu.FutuBroker.__init__", offline)
+    monkeypatch.setattr("broker.mock.MockBroker.__init__", offline)
+    research = tmp_path/"test-research.db"
+    with connect() as c:
+        c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=research)
+        day = exercise(c)
+        baseline = audit(c, day)
+        assert audit(c, day) == baseline
+    vault, restored = tmp_path/"test.vault", tmp_path/"restored.pios.db"
+    backup(book, vault, "test-vault-passphrase", accounts=True)
+    restore(vault, restored, "test-vault-passphrase", accounts=True)
+    copy = tmp_path/"research-copy.db"
+    with closing(sqlite3.connect(research)) as source, closing(sqlite3.connect(copy)) as target:
+        source.backup(target)
+    monkeypatch.setenv("TRADERBRIDGE_ACCOUNTS_DB", str(restored))
+    with connect() as restarted:
+        restarted.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=copy)
+        assert audit(restarted, day) == baseline
+    assert not attempts
