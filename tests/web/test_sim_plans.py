@@ -1,0 +1,78 @@
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from api.schemas.briefings import SGT
+from api.services import sim_plans
+from data import account_ledger as ledger
+from .test_accounts import BASE, BUDGET, READER, book, preview
+from .test_decisions import EVIDENCE, FACT, approve, ready, save
+from .test_position_size import request
+
+URL = BASE + "/sim-plans"
+
+
+@pytest.fixture
+def plan(ready, book):
+    c, item = ready
+    key = approve(c, item).json()["id"]
+    with ledger.transaction(book) as db:
+        account = ledger.accounts(db)[0]["id"]
+    return c, item, dict(request(item, key), account_id=account, support="19", lower="19.5",
+                         resistance="24", invalidation="竞争优势消失")
+
+
+def observation(price="20", minutes=0):
+    return dict(price=price, source="手工测试",
+                observed_at=(datetime.now(SGT) - timedelta(minutes=minutes)).isoformat())
+
+
+def test_access_and_incompatible_extension(plan, monkeypatch):
+    c, item, body = plan
+    assert c.post(URL+"/preview", json=body, auth=READER).status_code == 403
+    assert c.get(URL, params=dict(decision_id=body["decision_id"]), auth=READER).status_code == 403
+    assert c.post(URL+"/preview", json=body, headers={"Origin": ""}).status_code == 403
+    assert c.post(URL+"/preview", json=dict(body, quantity=99)).status_code == 422
+    assert c.post(URL+"/preview", json=dict(body, account_id="0"*32)).status_code == 409
+    monkeypatch.setattr(sim_plans, "import_module", lambda _: SimpleNamespace(API_VERSION=1))
+    assert c.post(URL+"/preview", json=body).status_code == 503
+
+
+def test_confirmation_rechecks_evidence(plan, book):
+    pytest.importorskip("pios_core")
+    c, item, body = plan
+    token = preview(c, URL, body)
+    save(c, EVIDENCE, dict(id=next(iter(item["evidence"])), previous=1,
+                           item=dict(FACT, reason="修订", statement="新证据")))
+    assert c.post(URL+"/confirm", json=token).status_code == 409
+    with ledger.transaction(book) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+
+
+def test_alerts_are_audited_without_trades(plan, monkeypatch):
+    pytest.importorskip("pios_core")
+    c, item, body = plan
+    assert c.post(URL+"/preview", json=dict(body, support="18")).status_code == 422
+    before = c.get(BASE).json(), c.get(BUDGET).json()
+    token = preview(c, URL, body)
+    duplicate = preview(c, URL, body)
+    saved = c.post(URL+"/confirm", json=token).json()
+    assert saved["simulation_only"] and saved["sizing"]["quantity"] == 5
+    assert c.post(URL+"/confirm", json=token).status_code == 409
+    assert c.post(URL+"/confirm", json=duplicate).status_code == 409
+    check = URL + "/" + str(saved["id"]) + "/check"
+    assert c.post(check, json=observation(), auth=READER).status_code == 403
+    assert c.post(check, json=observation("21")).json()["status"] == "waiting"
+    assert c.post(check, json=observation("19.5")).json()["status"] == "alert"
+    for minutes in (16, -1):
+        assert c.post(check, json=observation(minutes=minutes)).json()["status"] == "blocked"
+    with monkeypatch.context() as patch:
+        patch.setattr(sim_plans, "import_module", lambda _: None)
+        assert c.post(check, json=observation()).json()["code"] == 503
+    assert before == (c.get(BASE).json(), c.get(BUDGET).json())
+    save(c, BUDGET, dict(revision=before[1]["revision"], rules=before[1]["rules"], checked=True, release=1))
+    assert c.post(check, json=observation()).json()["status"] == "blocked"
+    history = c.get(URL, params=dict(decision_id=body["decision_id"])).json()
+    assert len(history) == 1
+    assert [e["snapshot"]["status"] for e in history[0]["checks"]] == ["blocked"]*4 + ["alert", "waiting"]

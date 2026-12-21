@@ -32,6 +32,10 @@ def _amount(value):
 
 def preview(path, source, body):
     capital, plan = decisions.approved_budget(path, source, body)
+    return calculate(body, capital, plan)
+
+
+def calculate(body, capital, plan):
     inputs = dict(capital=_amount(capital), amount=_amount(plan["amount"]), loss=_amount(plan["loss"]),
                   risk_pct=body.risk_pct, entry=body.entry, exit_price=body.exit_price,
                   cost=body.cost, lot=body.lot)

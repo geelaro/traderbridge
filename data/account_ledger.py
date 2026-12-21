@@ -258,11 +258,15 @@ def enable_sim_plans(db):
         db.execute("PRAGMA user_version=6")
 
 
-def sim_plans(db, plan_id=None):
+def sim_plans(db, plan_id=None, *, decision_id=None):
     if db.execute("PRAGMA user_version").fetchone()[0] < 6:
         return []
-    rows = db.execute("SELECT * FROM pios_sim_plans WHERE ? IS NULL OR id=? ORDER BY id DESC",
-                      (plan_id, plan_id))
+    if decision_id is not None:
+        rows = db.execute("SELECT * FROM pios_sim_plans WHERE decision_id=?", (decision_id,))
+    elif plan_id is not None:
+        rows = db.execute("SELECT * FROM pios_sim_plans WHERE id=?", (plan_id,))
+    else:
+        rows = db.execute("SELECT * FROM pios_sim_plans ORDER BY id DESC")
     return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
 
 

@@ -1,5 +1,5 @@
 """Owner-only decisions. No budget mutation, order creation or broker access."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime
 import sqlite3
 
@@ -123,23 +123,33 @@ def confirm(path, source, body):
     approving = action["status"] == "approved"
     if approving != body.approve:
         raise HTTPException(409, "批准须由本人明确确认")
+    with guarded_write(path, source) as db:
+        ctx = _context(db, source, action["asset_id"], action["horizon"], latest_only=True)
+        current = _review(ctx, action)
+        if current != saved:
+            raise HTTPException(409, "关联数据已变化，请重新预览")
+        if approving and current["issues"]:
+            raise HTTPException(409, "；".join(current["issues"]))
+        stamp = datetime.now(SGT).isoformat(timespec="microseconds")
+        key = ledger.append_decision(db, current, stamp)
+    return dict(id=key, version=action["previous"] + 1, recorded_at=stamp)
+
+
+@contextmanager
+def guarded_write(path, source):
     # Hold both writers until the decision commits. The research DB is never modified.
     with local_actions.config_lock, closing(sqlite3.connect(source.as_uri() + "?mode=rw", uri=True)) as guard:
         guard.execute("BEGIN IMMEDIATE")
         with ledger.transaction(path, write=True) as db:
-            ctx = _context(db, source, action["asset_id"], action["horizon"], latest_only=True)
-            current = _review(ctx, action)
-            if current != saved:
-                raise HTTPException(409, "关联数据已变化，请重新预览")
-            if approving and current["issues"]:
-                raise HTTPException(409, "；".join(current["issues"]))
-            stamp = datetime.now(SGT).isoformat(timespec="microseconds")
-            key = ledger.append_decision(db, current, stamp)
-    return dict(id=key, version=action["previous"] + 1, recorded_at=stamp)
+            yield db
 
 
 def approved_budget(path, source, body):
-    ctx = _effective(_read(path, source, body.asset_id, body.horizon, latest_only=True))
+    return current_budget(_read(path, source, body.asset_id, body.horizon, latest_only=True), body)
+
+
+def current_budget(ctx, body):
+    _effective(ctx)
     if ctx["effective"] != "approved" or ctx["history"][0]["id"] != body.decision_id:
         raise HTTPException(409, "请使用当前有效的已批准决策")
     plan = ctx["history"][0]["snapshot"]["reservation"]

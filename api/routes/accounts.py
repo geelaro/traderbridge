@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from api.dependencies import get_cache
 from api.schemas.decisions import Confirm, Decision, Horizon, SizeRequest
-from api.services import decisions, position_size
+from api.schemas.sim_plans import Observation, Terms
+from api.services import decisions, position_size, sim_plans
 from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
 from api.schemas.budget import Change
 from api.schemas.wealth import Proposal
@@ -112,6 +113,26 @@ def preview_decision(body: Decision, path=Depends(owner_book), cache=Depends(get
 @router.post("/decisions/confirm", dependencies=local)
 def confirm_decision(body: Confirm, path=Depends(owner_book), cache=Depends(get_cache)):
     return decisions.confirm(path, cache.db_path, body)
+
+
+@router.get("/sim-plans")
+def simulation_history(decision_id: int = Query(ge=1), path=Depends(owner_book)):
+    return sim_plans.history(path, decision_id)
+
+
+@router.post("/sim-plans/preview", dependencies=local)
+def preview_plan(body: Terms, path=Depends(owner_book), cache=Depends(get_cache)):
+    return sim_plans.preview(path, cache.db_path, body)
+
+
+@router.post("/sim-plans/confirm", dependencies=local)
+def confirm_plan(body: local_actions.Confirmation, path=Depends(owner_book), cache=Depends(get_cache)):
+    return sim_plans.confirm(path, cache.db_path, body.token)
+
+
+@router.post("/sim-plans/{plan_id}/check", dependencies=local)
+def check_plan(plan_id: int, body: Observation, path=Depends(owner_book), cache=Depends(get_cache)):
+    return sim_plans.check(path, cache.db_path, plan_id, body)
 
 
 @router.post("/{account}/preview", dependencies=local)
