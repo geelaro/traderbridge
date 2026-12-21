@@ -1,9 +1,11 @@
 from datetime import datetime, timedelta
+import json
 
 import pytest
 
 from api.schemas.briefings import SGT
 from api.services import sim_orders
+from data import account_ledger as ledger
 from data.ledger_backup import backup, restore
 from .test_accounts import BASE, BUDGET, READER, book, preview, register, connect
 from .test_decisions import ready, save, EVIDENCE, FACT
@@ -92,3 +94,27 @@ def test_partial_cancel_recovery_and_version_conflict(scenario, book, tmp_path, 
     backup(book, vault, "test-password-123", accounts=True)
     restore(vault, restored, "test-password-123", accounts=True)
     assert sim_orders.overview(restored) == data
+
+    with ledger.transaction(restored, write=True) as db:
+        snap = dict(events[-1]["snapshot"], check_id=999)
+        db.execute("UPDATE pios_sim_events SET snapshot=? WHERE id=?", (json.dumps(snap), events[-1]["id"]))
+    with pytest.raises(ValueError, match="报价提醒"):
+        backup(restored, tmp_path/"invalid.vault", "test-password-123", accounts=True)
+
+
+def test_full_fill_and_cross_plan_reference_conflict(scenario):
+    c, _, check, order = scenario
+    c.post(check, json=observation())
+    save(c, URL, order)
+    key = order["plan_id"]
+    data = c.get(URL).json()
+    account = data["orders"][0]["plan"]["account_id"]
+    orphan = fill(kind="unmatched", account_id=account, symbol="GOOGL")
+    save(c, URL, orphan)
+    assert c.post(URL+"/preview", json=fill(plan_id=key)).status_code == 409
+    save(c, URL, fill("complete", plan_id=key, quantity=5, price="19.75"))
+    last = c.get(URL).json()["orders"][0]["events"][-1]["snapshot"]["report"]
+    assert last["status"] == "filled" and last["reserved"] == "0.000000"
+    assert last["spent"] == "98.870000" and not last["over_budget"]
+    cancel = dict(plan_id=key, kind="cancel", ref="c1")
+    assert c.post(URL+"/preview", json=cancel).status_code == 422

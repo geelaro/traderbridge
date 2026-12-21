@@ -348,6 +348,9 @@ def append_sim_event(db, snapshot, stamp):
 
 def check_sim_events(db):
     plans = {row["id"]: row for row in sim_plans(db)}
+    alerts = {row["id"]: row["plan_id"] for row in db.execute("SELECT * FROM pios_sim_checks")
+              if json.loads(row["snapshot"])["status"] == "alert"}
+    linked = {}
     last = {}
     for row in sim_events(db):
         snapshot = row["snapshot"]
@@ -365,4 +368,7 @@ def check_sim_events(db):
                 or (row["kind"] == "open") != (plan_id not in last)
                 or snapshot["previous"] != last.get(plan_id, 0)):
             raise ValueError("模拟回执计划或版本链不一致")
+        check_id = snapshot.get("check_id")
+        if alerts.get(check_id) != plan_id or linked.setdefault(plan_id, check_id) != check_id:
+            raise ValueError("模拟回执与报价提醒不一致")
         last[plan_id] = row["id"]
