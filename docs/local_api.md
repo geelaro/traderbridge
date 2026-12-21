@@ -470,3 +470,24 @@ pipenv run python scripts/ledger_backup.py restore --accounts $vault $check
 ```
 
 审批失效或币种不支持返回 409，参数错误或不足一手返回 422，扩展缺失、契约不兼容或异常输出返回 503。试算不保存、不占用新预算、不连接券商。后续生成计划时必须重新核验。
+
+### 手工模拟计划
+
+R07A 后端需要 [pios_core 0.2.0](../native/README.md)。沿用分户账本 owner 权限和本机 POST 请求头。仅支持美元多头，每份批准决策可建立一个模拟计划。创建前备份分户库。首次确认计划时升级到版本 6，新增 pios_sim_plans 和 pios_sim_checks。旧程序无法读取版本 6，回退旧程序须另行恢复升级前的备份，保留新版库和新记录。
+
+1. 向 `POST /api/v1/accounts/sim-plans/preview` 发送下方示例。将账户替换为财富估值范围为 invest 的账户，决策替换为该标的、该期限的最新有效批准。服务端按入场上限计算最大整手股数，并返回一次性 token。账户标识用于记录模拟归属，额度按组合预算计算，未核实券商实时购买力。
+2. 核对计划后向 `POST /api/v1/accounts/sim-plans/confirm` 发送 `{"token":"预览令牌"}`。确认时重新读取研究与账本，校验批准版本、有效期、当日估值、报价、证据及风险预算。保存后的 id 为计划编号。
+3. 向 `POST /api/v1/accounts/sim-plans/{id}/check` 提交手工报价，例如 `{"price":"19.75","source":"手工行情","observed_at":"2026-12-21T15:23:00+08:00"}`。用实际带时区的观测时间替换示例。报价须在计划创建后、同一新加坡自然日、最近 15 分钟内且不在未来。手填价格与来源由本人核实。
+4. 每次检查重算仓位并复核审批。响应中的 status 为 alert（含边界的区间内提醒）、waiting（区间外）或 blocked（拦截）。已记录的拦截也返回 HTTP 200，读取 reason 和 code 判断原因。通过 `GET /api/v1/accounts/sim-plans?decision_id=1` 查询计划与检查历史。无后台轮询、消息推送或下单。逻辑失效说明供人工复核，需本人更新原决策状态。
+
+```json
+{
+  "asset_id": "research:alphabet-a", "horizon": "medium", "decision_id": 1,
+  "account_id": "00000000000000000000000000000000",
+  "risk_pct": "1", "cost": "0", "lot": 1,
+  "exit_price": "18", "support": "19", "lower": "19.5", "entry": "20",
+  "resistance": "24", "invalidation": "核心业务的竞争优势消失"
+}
+```
+
+价格顺序须满足 0 < 止损 < 支撑 ≤ 入场下限 ≤ 入场上限 < 阻力。期限和最晚有效日来自决策，跨日仍需重新审批。模拟计划与检查历史纳入分户备份，恢复后仍需相应研究库。不会写入真实成交流水，也不会增加或释放在途预算。
