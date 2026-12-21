@@ -25,10 +25,15 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=Path("watchlist.toml"))
     parser.add_argument("--date", type=date.fromisoformat, default=date.today())
     parser.add_argument("--opt-threshold", type=float, default=0.3)
+    parser.add_argument("--daily-backend", choices=["python", "rust"], default="python",
+                        help="Search backend for daily_macd_kdj only")
     parser.add_argument("--apply", action="store_true", help="Write proposed changes to the configuration")
     args = parser.parse_args(argv)
     if not 0 <= args.opt_threshold <= 1:
         parser.error("--opt-threshold must be between 0 and 1")
+    if args.daily_backend == "rust":
+        from engine.daily_grid import require_binary
+        require_binary()
     os.chdir(ROOT)
     original = args.config.read_bytes()
     config = tomlkit.parse(original.decode("utf-8"))
@@ -40,7 +45,9 @@ def main(argv=None):
         sym = item["symbol"]
         print(f"滚动优化: {active} @ {sym}")
         try:
-            result = walk_forward(active, sym, end=args.date.isoformat(), metric="sharpe")
+            backend = args.daily_backend if active == "daily_macd_kdj" else "python"
+            result = walk_forward(active, sym, end=args.date.isoformat(), metric="sharpe",
+                                  backend=backend)
         except Exception as exc:
             logger.warning("优化失败 %s/%s: %s", active, sym, exc)
             continue

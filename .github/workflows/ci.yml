@@ -7,6 +7,24 @@ on:
     branches: [master]
 
 jobs:
+  daily-grid:
+    runs-on: ubuntu-latest
+    env:
+      PIP_INDEX_URL: https://pypi.org/simple
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: cargo test --locked --release --manifest-path native/daily_grid/Cargo.toml
+      - run: cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
+      - run: pip install pipenv
+      - run: pipenv install --dev
+      - name: Check Rust against Python
+        run: |
+          test -x native/daily_grid/target/release/tb-daily-grid
+          pipenv run pytest tests/test_daily_grid.py -q
+
   test:
     runs-on: ubuntu-latest
     env:

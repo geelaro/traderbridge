@@ -21,6 +21,15 @@ from .base import (
 )
 
 
+def kdj_cross_up(df):
+    return (df["K"] > df["D"]) & (df["K"].shift(1) <= df["D"].shift(1))
+
+
+def macd_cross_down(df):
+    return ((df["MACD"] < df["MACD_signal"])
+            & (df["MACD"].shift(1) >= df["MACD_signal"].shift(1)))
+
+
 # -- unified params -----------------------------------------------------------
 
 
@@ -129,8 +138,8 @@ class MACDKDJStrategy(ChandelierTrailingExit, BaseStrategy):
                 work = compute_kdj(work, p.kdj_n, p.kdj_k, p.kdj_d)
                 work["ATR"] = compute_atr(work, p.atr_period)
                 work["Signal"] = 0
-                golden = (work["K"] > work["D"]) & (work["K"].shift(1) <= work["D"].shift(1))
-                death = (work["MACD"] < work["MACD_signal"]) & (work["MACD"].shift(1) >= work["MACD_signal"].shift(1))
+                golden = kdj_cross_up(work)
+                death = macd_cross_down(work)
                 work.loc[golden, "Signal"] = 1
                 work.loc[death, "Signal"] = -1
 
@@ -152,14 +161,8 @@ class MACDKDJStrategy(ChandelierTrailingExit, BaseStrategy):
         df["ATR"] = compute_atr(df, p.atr_period)
 
         df["Signal"] = 0
-        golden_kdj = (
-            (df["K"] > df["D"])
-            & (df["K"].shift(1) <= df["D"].shift(1))
-        )
-        death_macd = (
-            (df["MACD"] < df["MACD_signal"])
-            & (df["MACD"].shift(1) >= df["MACD_signal"].shift(1))
-        )
+        golden_kdj = kdj_cross_up(df)
+        death_macd = macd_cross_down(df)
         df.loc[golden_kdj, "Signal"] = 1
         df.loc[death_macd, "Signal"] = -1
         return df
@@ -195,7 +198,7 @@ class MACDKDJStrategy(ChandelierTrailingExit, BaseStrategy):
             )
             if exit_flag:
                 return True, reason
-        if int(df["Signal"].iloc[i]) == -1:
+        if int(df["Signal"].values[i]) == -1:
             return True, "MACD死叉" if self.params.use_atr_stop else "卖出信号"
         return False, ""
 

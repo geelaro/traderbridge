@@ -90,6 +90,7 @@ def grid_search(
     initial_capital: float = 10000,
     metric: str = "sharpe",
     top_n: int = 10,
+    backend: str = "python",
 ) -> list[OptResult]:
     """Exhaustive grid search over the strategy's declared param grid."""
 
@@ -97,7 +98,14 @@ def grid_search(
         raise ValueError(f"Unknown strategy: {strategy_name}")
 
     strategy_cls = _STRATEGY_MAP[strategy_name]
-    params_cls = _get_params_cls(strategy_name)
+    if backend not in ("python", "rust"):
+        raise ValueError(f"Unknown grid backend: {backend}")
+    if backend == "rust":
+        from engine.daily_grid import daily_grid, require_binary
+        from strategy.macd_kdj import DailyMACD_KDJ
+        if strategy_name != "daily_macd_kdj" or strategy_cls is not DailyMACD_KDJ:
+            raise ValueError("Rust grid only supports daily_macd_kdj")
+        require_binary()
     grid = _get_params_grid(strategy_name)
     if not grid:
         raise ValueError(f"No param grid defined for {strategy_name}")
@@ -118,9 +126,32 @@ def grid_search(
     print(f"策略: {strategy_name}  标的: {symbol}  参数组合: {total}")
     print(f"优化指标: {metric}  数据: {len(df)} 根K线\n")
 
+    params_iter = (dict(zip(keys, combo)) for combo in combinations)
+    if backend == "rust":
+        runs = daily_grid(df, params_iter, initial_capital)
+    else:
+        runs = _python_grid(df, strategy_name, strategy_cls, initial_capital,
+                            tqdm(params_iter, total=total, desc="搜索中", unit="组"))
     results = []
-    for combo in tqdm(combinations, desc="搜索中", unit="组"):
-        params = dict(zip(keys, combo))
+    for params, r in runs:
+        opt = OptResult(
+            params=params,
+            total_return=r.total_return_pct,
+            cagr=r.cagr_pct,
+            sharpe=r.sharpe_ratio,
+            max_dd=r.max_drawdown_pct,
+            win_rate=r.win_rate_pct,
+            trades=r.total_trades,
+        )
+        opt.score = _compute_score(opt, metric)
+        results.append(opt)
+
+    results.sort(key=lambda x: x.score, reverse=True)
+    return results[:top_n]
+
+
+def _python_grid(df, strategy_name, strategy_cls, initial_capital, combinations):
+    for params in combinations:
         # Skip invalid combos
         if "short_ma" in params and "long_ma" in params:
             if params["short_ma"] >= params["long_ma"]:
@@ -139,21 +170,7 @@ def grid_search(
             )
             continue
 
-        opt = OptResult(
-            params=params,
-            total_return=r.total_return_pct,
-            cagr=r.cagr_pct,
-            sharpe=r.sharpe_ratio,
-            max_dd=r.max_drawdown_pct,
-            win_rate=r.win_rate_pct,
-            trades=r.total_trades,
-        )
-        # Composite score: penalize low trade count
-        opt.score = _compute_score(opt, metric)
-        results.append(opt)
-
-    results.sort(key=lambda x: x.score, reverse=True)
-    return results[:top_n]
+        yield params, r
 
 
 def _compute_score(r: OptResult, metric: str) -> float:
@@ -184,6 +201,7 @@ def walk_forward(
     test_years: int = 1,
     initial_capital: float = 10000,
     metric: str = "sharpe",
+    backend: str = "python",
 ) -> dict:
     """Rolling walk-forward optimization.
 
@@ -220,7 +238,7 @@ def walk_forward(
             strategy_name, symbol,
             start=train_start, end=train_end,
             initial_capital=current_capital,
-            metric=metric, top_n=1,
+            metric=metric, top_n=1, backend=backend,
         )
         if not best:
             print("  ! 训练窗口无有效结果，跳过")
@@ -365,6 +383,8 @@ def main():
     parser.add_argument("--end", default=None, help="数据截止日")
     parser.add_argument("--metric", default="sharpe", choices=["sharpe", "cagr", "total_return", "composite"])
     parser.add_argument("--top", type=int, default=10, help="显示前N个结果")
+    parser.add_argument("--backend", choices=["python", "rust"], default="python",
+                        help="参数搜索引擎，Rust 仅支持 daily_macd_kdj")
     parser.add_argument("--walk-forward", action="store_true", help="启用 Walk-forward 验证")
     parser.add_argument("--heatmap", action="store_true", help="绘制二维参数热力图")
     args = parser.parse_args()
@@ -376,6 +396,7 @@ def main():
             start=args.start,
             end=args.end,
             metric=args.metric,
+            backend=args.backend,
         )
         return
 
@@ -386,6 +407,7 @@ def main():
         end=args.end,
         metric=args.metric,
         top_n=args.top,
+        backend=args.backend,
     )
     print_grid_results(results, args.strategy)
 

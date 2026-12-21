@@ -21,4 +21,5 @@ htmlcov/
 # Local development tools and generated frontend files
 .agents/
 frontend/node_modules/
+native/daily_grid/target/
 .today-cache/
