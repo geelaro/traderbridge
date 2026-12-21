@@ -117,6 +117,9 @@ def _execute(c, account, decision):
     report = rows[-1]["snapshot"]["report"]
     assert report["spent"] == "100.220000" and report["reserved"] == "0.000000"
     assert report["over_budget"] and report["outside_band"] == ["test-fill"]
+    # Later observations must not replace the alert referenced by the order.
+    stale = dict(observation("100"), observed_at="2020-01-01T00:00:00Z")
+    assert c.post(check, json=stale).json()["status"] == "blocked"
 
 
 def exercise(c):
@@ -158,7 +161,8 @@ def audit(c, day):
     assert c.get(WEALTH, params=dict(version=snap["wealth_version"])).json()["plan"]["base"] == "USD"
     plan = c.get(PLANS, params=dict(decision_id=decision["id"])).json()[0]
     assert plan["snapshot"] == link["plan"]["snapshot"]
-    assert plan["checks"][0]["id"] == link["events"][0]["snapshot"]["check_id"]
+    check_id = link["events"][0]["snapshot"]["check_id"]
+    assert any(row["id"] == check_id and row["snapshot"]["status"] == "alert" for row in plan["checks"])
     assert c.get(ORDERS).json()["orders"][0]["events"] == link["events"]
     assert c.get(BASE+"?symbol=GOOGL").json()["accounts"][0]["last_batch"]
     from api.services.sim_orders import _replay
