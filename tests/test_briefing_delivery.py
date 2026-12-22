@@ -1,0 +1,72 @@
+from contextlib import closing
+import sqlite3
+
+import pytest
+
+from data import briefings as store
+
+
+DAY = "2026-01-05"
+
+
+def save(path, day=DAY, slot="08:00", digest="v1"):
+    stamp = day + "T08:00:00+08:00"
+    item = dict(day=day, slot=slot, digest=digest, source="private source", event_at=stamp,
+                acquired_at=stamp, content="private content")
+    return store.append(path, item, store.inspect_import(path, item), stamp)
+
+
+def test_generated_without_attempt_does_not_create_tables(tmp_path):
+    path = tmp_path / "test.db"
+    with pytest.raises(ValueError):
+        store.delivery_status(path, "fixture")
+    assert not path.exists()
+    save(path)
+    before = path.read_bytes()
+    assert store.delivery_status(path, "fixture") == []
+    assert store.delivery_status(path, "fixture", day=DAY) == [
+        dict(day=DAY, slot="08:00", current_version=1, status="not_attempted", latest_attempt=None)]
+    assert path.read_bytes() == before
+
+
+def test_unresolved_across_days_and_correction(tmp_path):
+    path = tmp_path / "test.db"
+    save(path)
+    save(path, slot="14:00")
+    save(path, "2026-01-06")
+    args = path, DAY, "08:00"
+    first = store.reserve_delivery(*args, 1, "fixture")["attempt"]
+    store.reserve_delivery(path, DAY, "14:00", 1, "other")
+    store.reserve_delivery(path, "2026-01-06", "08:00", 1, "fixture")
+    save(path, digest="v2")
+    before = path.read_bytes()
+    pending = store.delivery_status(path, "fixture")
+    assert [(r["day"], r["slot"]) for r in pending] == [(DAY, "08:00"), ("2026-01-06", "08:00")]
+    assert pending[0]["current_version"] == 2 and pending[0]["latest_attempt"]["version"] == 1
+    assert pending[0]["status"] == "unknown"
+    assert path.read_bytes() == before
+    assert not store.reserve_delivery(*args, 2, "fixture")["reserved"]
+    store.resolve_delivery(path, first, "delivered", "private receipt")
+    assert len(store.delivery_status(path, "fixture")) == 1
+    morning, noon = store.delivery_status(path, "fixture", day=DAY)
+    assert morning["status"] == noon["status"] == "not_attempted"
+    assert morning["latest_attempt"]["result"] == "delivered" and noon["latest_attempt"] is None
+    retry = store.reserve_delivery(*args, 2, "fixture")
+    store.resolve_delivery(path, retry["attempt"], "not_delivered", "private rejection")
+    assert store.delivery_status(path, "fixture", day=DAY)[0]["status"] == "not_delivered"
+    final = store.reserve_delivery(*args, 2, "fixture")
+    store.resolve_delivery(path, final["attempt"], "delivered", "private final")
+    report = store.delivery_status(path, "fixture", day=DAY, history=True)[0]
+    assert report["status"] == "delivered"
+    assert [a["result"] for a in report["attempts"]] == ["delivered", "not_delivered", "delivered"]
+    assert "private" not in str(report)
+
+
+def test_orphaned_pending_record_fails_closed(tmp_path):
+    path = tmp_path / "test.db"
+    save(path)
+    store.reserve_delivery(path, DAY, "08:00", 1, "fixture")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE briefing_attempts SET version=2")
+    with pytest.raises(ValueError, match="不一致"):
+        store.delivery_status(path, "fixture")

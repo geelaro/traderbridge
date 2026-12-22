@@ -88,14 +88,78 @@ def append(path, item, expected, imported_at):
         return state
 
 
+def _check_destination(destination):
+    if not isinstance(destination, str) or not destination.isprintable() or not destination.strip() or (
+            destination != destination.strip()):
+        raise ValueError("缺少有效的投递目标标识")
+
+
+def _delivery_state(recent, version):
+    if recent is None:
+        return "not_attempted"
+    if recent["result"] is None:
+        return "unknown"
+    if recent["version"] != version:
+        return "not_attempted"
+    return recent["result"]
+
+
+def _attempt_info(row):
+    return dict(attempt=row["id"], version=row["version"], result=row["result"] or "unknown",
+                started_at_utc=row["started_at"], resolved_at_utc=row["resolved_at"])
+
+
+def delivery_status(path, destination, *, day=None, history=False):
+    """Inspect one target in a single read snapshot. Without a day, list unresolved slots only."""
+    _check_destination(destination)
+    with _transaction(path) as db:
+        if db is None:
+            raise ValueError("找不到已保存简报的研究库")
+        has_attempts = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_attempts'").fetchone()
+        slots = {}
+        if day is not None:
+            for row in db.execute("""SELECT slot,max(version) FROM research_briefings
+                                     WHERE day=? GROUP BY slot""", (day,)):
+                slots[day, row[0]] = row[1]
+        if has_attempts:
+            for row in db.execute("""SELECT a.day,a.slot,max(b.version)
+                FROM briefing_attempts a LEFT JOIN research_briefings b ON a.day=b.day AND a.slot=b.slot
+                WHERE a.destination=? AND ((? IS NULL AND a.result IS NULL) OR a.day=?)
+                GROUP BY a.day,a.slot""", (destination, day, day)):
+                slots[row[0], row[1]] = row[2]
+        reports = []
+        for (date, slot), version in sorted(slots.items()):
+            recent, attempts = None, []
+            if has_attempts:
+                for row in db.execute("""SELECT a.id,a.version,a.started_at,a.result,a.resolved_at,
+                        a.evidence IS NOT NULL AS has_evidence,b.version AS saved
+                    FROM briefing_attempts a LEFT JOIN research_briefings b
+                    ON a.day=b.day AND a.slot=b.slot AND a.version=b.version
+                    WHERE a.day=? AND a.slot=? AND a.destination=? ORDER BY a.id""", (date, slot, destination)):
+                    resolved = row["result"] is not None
+                    if (row["saved"] is None or resolved != bool(row["has_evidence"])
+                            or resolved != (row["resolved_at"] is not None)
+                            or (recent and recent["result"] is None)):
+                        raise ValueError("简报版本或投递回执记录不一致，请人工核对")
+                    recent = row
+                    if history:
+                        attempts.append(_attempt_info(row))
+            report = dict(day=date, slot=slot, current_version=version, status=_delivery_state(recent, version),
+                          latest_attempt=_attempt_info(recent) if recent else None)
+            if history:
+                report["attempts"] = attempts
+            reports.append(report)
+        return reports
+
+
 def reserve_delivery(path, day, slot, version, destination):
     """Offline delivery rehearsal only. Reserve once before any potential handoff.
 
     An unfinished attempt stays unknown after restart. Only explicit proof of
     non-delivery allows another attempt. No scheduler or sender calls this.
     """
-    if not destination.strip() or destination != destination.strip():
-        raise ValueError("缺少投递目标标识")
+    _check_destination(destination)
     if not path.exists():
         raise ValueError("未生成该版本简报")
     with _transaction(path, write=True) as db:
@@ -115,8 +179,7 @@ def reserve_delivery(path, day, slot, version, destination):
         recent = db.execute("""SELECT * FROM briefing_attempts
             WHERE day=? AND slot=? AND destination=? ORDER BY id DESC LIMIT 1""",
             (day, slot, destination)).fetchone()
-        if recent and (recent["result"] is None or
-                       (recent["version"] == version and recent["result"] == "delivered")):
+        if _delivery_state(recent, version) in ("unknown", "delivered"):
             return dict(attempt=recent["id"], version=recent["version"],
                         status=recent["result"] or "unknown", reserved=False)
         key = db.execute("""INSERT INTO briefing_attempts(day,slot,version,destination)
