@@ -253,6 +253,19 @@ pipenv run python scripts/briefing_preview.py sample.db --day 2026-01-05 --slot 
 
 默认输出引用、状态与缺项。加 `--details` 会包含本版及基线原文、增删行、人工核对内容与证据全文，可能含敏感研究资料，请在私有环境中查看。
 
+#### 证据质量提醒
+
+安装 [pios_core 0.12.0](../native/README.md) 后，可以在人工预览中查询仍存在的问题。基础预览不依赖扩展。以下第二条命令只列出 08:30 之后新出现、截至 15:00 仍存在的问题。
+
+```sh
+pipenv run python scripts/briefing_preview.py sample.db --day 2026-01-05 --slot 14:00 --version 1 --alerts
+pipenv run python scripts/briefing_preview.py sample.db --day 2026-01-05 --slot 14:00 --version 1 --alerts-since 2026-01-05T08:30:00+08:00 --as-of 2026-01-05T15:00:00+08:00
+```
+
+- `alerts.notices` 按证据编号列出当前修订号和问题列表。问题代码 `missing`、`delayed`、`low`、`unverified` 分别表示缺失、延迟、低可信度和未核实。它们取自已录入的状态，不会根据文本推断市场风险或买卖信号。
+- 仅纳入截止时点直接引用该版简报的证据。沿同一编号的历史修订追溯每个问题，`first_version` 和 `recorded_at` 指向本轮首次出现的版本及登记时间。改变简报引用不会重置问题，来源变更或恢复后再次出现会重新计入。不同编号的手工记录不会按文字相似度合并。
+- `--alerts-since` 自动启用提醒，起点不含、截止时间包含。用上次预览的 `cutoff` 作为下次起点可查增量。时间范围相同的查询可以重复回放，不保存已读状态、不投递消息。需要查看全部存量问题时使用 `--alerts`。
+
 #### 重启后查询简报投递记录
 
 R13 离线演练使用本地研究库和投递目标代号。以下命令只读，不预约、不写回执、不连接消息渠道。将 `sample.db` 和 `fixture` 换成演练使用的研究库和目标代号。目标按原文区分大小写，勿传入密钥或 Webhook 地址。
