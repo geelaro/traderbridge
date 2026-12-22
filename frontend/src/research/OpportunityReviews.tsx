@@ -1,7 +1,9 @@
-import {useEffect, useRef, useState, type FormEvent} from "react";
+import {lazy, Suspense, useEffect, useRef, useState, type FormEvent} from "react";
 import {postLocal, useApiResource} from "../api";
 import {ErrorBlock, LoadingBlock} from "../components/Shared";
 import "./opportunityReviews.css";
+const Journal=lazy(()=>import("./Journal"));
+const scenarios={bear:"悲观",base:"基准",bull:"乐观"};
 
 const root = "accounts/opportunity-reviews";
 const horizons = {short:"短线",medium:"中期",core:"长期核心"};
@@ -15,9 +17,9 @@ type Link = {
   events:{id:number;kind:string;snapshot:{event:{ref:string;quantity?:number;price?:string;fee?:string}}}[];
 };
 type Case = {symbol:string;traded:boolean;links:Link[];opportunity:{version:number;item:{
-  asset_id:string;horizon:keyof typeof horizons;as_of:string;due:string;thesis:string;uncertainty:string;
+  estimate?:unknown;asset_id:string;horizon:keyof typeof horizons;as_of:string;due:string;thesis:string;uncertainty:string;
 }}};
-type Note = {judgment:keyof typeof judgments;reasoning:string;discipline:string;outcome:keyof typeof results;
+type Note = {realized_scenario?:keyof typeof scenarios|null;judgment:keyof typeof judgments;reasoning:string;discipline:string;outcome:keyof typeof results;
   evidence:string;cause:keyof typeof causes;lesson:string;proposal:string|null};
 type Snapshot = {case:Case;note:Note;day:string};
 type Row = {id:number;version:number;snapshot:Snapshot};
@@ -60,7 +62,8 @@ function ReviewNote({snapshot}:{snapshot:Snapshot}) {
       <dt>{results[n.outcome]}</dt><dd>{n.evidence}</dd>
       <dt>主要归因</dt><dd>{causes[n.cause]}</dd>
       <dt>经验</dt><dd>{n.lesson}</dd>
-      {n.proposal && <><dt>提案待审批</dt><dd>{n.proposal}</dd></>}
+      {n.realized_scenario && <><dt>实际情景</dt><dd>{scenarios[n.realized_scenario]}</dd></>}
+      {n.proposal && <><dt>原始提案</dt><dd>{n.proposal}</dd></>}
     </dl>
   </>;
 }
@@ -86,6 +89,7 @@ function Editor({subject,history,today,done}:{subject:Case;history:Row[];today:s
         setPreview(await postLocal<Snapshot & {token:string}>(root+"/preview",{
           ...Object.fromEntries(fields),asset_id:item.asset_id,horizon:item.horizon,opportunity_version:version,
           previous:history[0]?.version ?? 0,proposal:String(fields.get("proposal")).trim() || null,
+          realized_scenario:fields.get("realized_scenario")||null,
           outcome:early ? "pending" : fields.get("outcome"),
         }));
       }
@@ -110,6 +114,10 @@ function Editor({subject,history,today,done}:{subject:Case;history:Row[];today:s
             {Object.entries(results).map(([k,v])=><option key={k} value={k}>{v}</option>)}
           </select></label>
         </div>
+        {!early && !!item.estimate && <label>核实的实际情景（选填）<select name="realized_scenario" defaultValue={prior?.realized_scenario??""}>
+          <option value="">尚未分类</option>
+          {Object.entries(scenarios).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+        </select></label>}
         {early && <p>目标日 {item.due} 前，结果保持待验证。</p>}
         <div className="learning-fields learning-text">
           <label>判断依据<textarea name="reasoning" defaultValue={prior?.reasoning} required maxLength={600}/></label>
@@ -203,12 +211,21 @@ export function KnowledgePage({refreshKey,onRetry}:{refreshKey:number;onRetry:()
   const {data,loading,error} = useApiResource<Board>("/api/v1/"+root,refreshKey);
   if (loading) return <LoadingBlock rows={2}/>;
   if (!data) return <ErrorBlock message={error ?? "无法读取复盘记录"} onRetry={onRetry}/>;
+  const seen=new Set<string>();
+  const sources=data.history.map(r=>{
+    const key=keyOf(r.snapshot.case);
+    const latest=!seen.has(key);
+    seen.add(key);
+    return {id:r.id,title:"#"+r.id+" · "+label(r.snapshot.case),proposal:r.snapshot.note.proposal,latest};
+  });
   const term = query.trim().toLowerCase();
   const rows = data.history.filter(({snapshot:s}) =>
     [label(s.case),s.case.opportunity.item.thesis,s.note.lesson,s.note.reasoning,s.note.proposal]
       .some(value=>value?.toLowerCase().includes(term)));
   return <section className="evidence learning">
     <div className="ev-heading"><h2>个人知识库</h2><a href="/wealth">返回投资总览</a></div>
+    <Suspense fallback={<LoadingBlock rows={1}/>}><Journal sources={sources} refreshKey={refreshKey}/></Suspense>
+    <h3>复盘案例</h3>
     <p>按保存版本查阅复盘经验，展开可核对当时的判断与成交记录。</p>
     <div className="ev-tools">
       <label>检索复盘<input type="search" placeholder="标的、判断、经验或提案"
@@ -218,7 +235,7 @@ export function KnowledgePage({refreshKey,onRetry}:{refreshKey:number;onRetry:()
     {!data.history.length ? <p>还没有保存的记录。<a href="/research/reviews">开始复盘</a></p>
       : !rows.length && <p>没有匹配的复盘，请尝试其他关键词。</p>}
     {rows.map(({id,version,snapshot:s})=><details className="learning-entry" key={id}>
-      <summary>{label(s.case)} · {s.day} · 复盘 V{version}<strong>{s.note.lesson}</strong></summary>
+      <summary>#{id} · {label(s.case)} · {s.day} · 复盘 V{version}<strong>{s.note.lesson}</strong></summary>
       <ReviewNote snapshot={s}/>
     </details>)}
   </section>;

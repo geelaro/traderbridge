@@ -18,3 +18,19 @@
 .learning-entry summary {padding:14px 0;color:var(--muted);font-size:13px}
 .learning-entry summary strong {display:block;color:var(--ink);font-size:16px;margin-top:4px}
 .learning-entry summary:hover strong {color:var(--accent)}
+.journal {margin:18px 0 26px;border-bottom:1px solid var(--line);padding-bottom:18px;overflow-wrap:anywhere}
+.journal fieldset {min-width:0;border:0;margin:0;padding:0}
+.journal :is(input:not([type=checkbox]),select,textarea) {min-width:0;max-width:100%}
+.journal label {margin-block:10px}
+.journal input[type=checkbox] {width:auto;min-height:auto}
+.journal .learning-entry summary {cursor:pointer}
+.journal .learning-entry summary strong {white-space:pre-wrap}
+.journal .ev-tools button[aria-pressed=true] {border-color:var(--accent);color:var(--accent);background:var(--wash);font-weight:600}
+.journal article {padding:16px 0;max-width:76ch}
+.journal article h4 {margin:20px 0 6px}
+.journal article p {margin-block:6px}
+.journal article .ev-heading {margin-top:20px}
+.journal article .ev-heading h4 {margin:0}
+.journal article select {width:auto}
+.journal details>summary {min-height:44px}
+.journal form {max-width:76ch;margin-bottom:18px}
