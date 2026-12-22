@@ -208,10 +208,16 @@ def advance(path, scope, authorized, read_page, clock, max_age):
     """One complete batch per attempt. The caller supplies a revocable read-only grant."""
     _check(scope, authorized)
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=rw", uri=True)) as db:
-        stored, since, opening = _origin(db)
-        if stored != scope:
-            raise PermissionError("核对文件与授权范围不符")
-        previous, last = _checkpoint(db)
+        # Verify one consistent snapshot before reading the source. Release the
+        # read lock during I/O and reject intervening commits, even at the same cursor.
+        with db:
+            db.execute("BEGIN")
+            version = db.execute("PRAGMA data_version").fetchone()
+            stored, _, _ = _origin(db)
+            if stored != scope:
+                raise PermissionError("核对文件与授权范围不符")
+            replay = _verified(db)
+            previous, last = _checkpoint(db)
         try:
             _check(scope, authorized)
             page = read_page(scope, previous)
@@ -219,12 +225,10 @@ def advance(path, scope, authorized, read_page, clock, max_age):
             _validate(page, scope, previous, last, clock(), max_age)
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                if _checkpoint(db) != (previous, last):
+                if db.execute("PRAGMA data_version").fetchone() != version or _checkpoint(db) != (previous, last):
                     raise ValueError("核对进度已变化，请重试")
-                rows = db.execute("SELECT accepted FROM pages ORDER BY id")
-                history = [tuple(fill) for row in rows for fill in json.loads(row[0])]
                 accepted, duplicates, gaps = _core().reconcile_fills(
-                    opening, list(page.positions), history, list(page.fills), since, page.as_of)
+                    replay.opening, list(page.positions), replay.history, list(page.fills), replay.since, page.as_of)
                 _check(scope, authorized)
                 _validate(page, scope, previous, last, clock(), max_age)
                 if gaps:

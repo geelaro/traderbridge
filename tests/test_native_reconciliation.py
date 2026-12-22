@@ -118,3 +118,32 @@ def test_compare_contract():
     assert core.compare_fills([row], []) == [(0, None, [])]
     with pytest.raises(ValueError):
         core.compare_positions([("A", "0.0000001")], [])
+
+
+def test_advance_rejects_corrupt_history_before_read_and_concurrent_edit(tmp_path):
+    pytest.importorskip("pios_core")
+    from contextlib import closing
+    import sqlite3
+    from data import reconciliation as sync
+
+    path = tmp_path/"staged.db"
+    scope = sync.Scope("fixture", "A", "USD")
+    sync.initialize(path, scope, 100, [("A", "1")])
+
+    def run(read):
+        return sync.advance(path, scope, lambda _: True, read, lambda: 110, 10)
+
+    run(lambda *_: sync.Page(scope, "", "a", 101, True, (("A", "1"),), ()))
+
+    def change_prior(*_):
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE pages SET positions='[]' WHERE cursor='a'")
+        return sync.Page(scope, "a", "b", 102, True, (("A", "1"),), ())
+
+    with pytest.raises(ValueError, match="进度已变化"):
+        run(change_prior)
+    assert sync.status(path)["cursor"] == "a"
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="第 1 批"):
+        run(lambda *_: pytest.fail("read before verifying history"))
+    assert before == path.read_bytes()
