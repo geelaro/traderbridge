@@ -19,6 +19,7 @@ def _summary(report):
 
     morning = report["morning"]
     selected = report["review"]
+    extra = {"alerts": report["alerts"]} if "alerts" in report else {}
     return dict(mode=report["mode"], cutoff=report["cutoff"], edition=ref(report["edition"]),
                 review_revision=revision(selected),
                 outcome=selected["assessment"]["outcome"] if selected else None,
@@ -27,7 +28,7 @@ def _summary(report):
                 text_delta=report["text_delta"]["state"] if report["text_delta"] else None,
                 evidence=[{k: row[k] for k in ("id", "version", "category", "status", "reliability")}
                           for row in report["evidence"]],
-                pending_spcx=report["pending_spcx"], issues=report["issues"])
+                pending_spcx=report["pending_spcx"], issues=report["issues"], **extra)
 
 
 def main(argv=None):
@@ -38,9 +39,12 @@ def main(argv=None):
     parser.add_argument("--version", type=int, required=True, help="简报原文版本")
     parser.add_argument("--as-of", type=datetime.fromisoformat, help="带时区的截止时间，默认当前时间")
     parser.add_argument("--details", action="store_true", help="包含原文、来源、证据全文及人工核对内容")
+    parser.add_argument("--alerts", action="store_true", help="列出仍存在的证据质量提醒，需 pios_core 0.12.0")
+    parser.add_argument("--alerts-since", type=datetime.fromisoformat, help="仅列出此带时区时点后新出现的活跃提醒")
     args = parser.parse_args(argv)
     try:
-        report = preview(args.db.resolve(), args.day.isoformat(), args.slot, args.version, as_of=args.as_of)
+        report = preview(args.db.resolve(), args.day.isoformat(), args.slot, args.version, as_of=args.as_of,
+                         alerts=args.alerts, alerts_since=args.alerts_since)
     except PreviewUnavailable as exc:
         parser.error(str(exc))
     except (OSError, sqlite3.Error, ValueError, KeyError, RecursionError,

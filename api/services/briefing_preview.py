@@ -35,12 +35,41 @@ def _assessment(review, row, baseline=None):
                 assessment=Assessment.model_validate(review["assessment"]).model_dump(mode="json"))
 
 
-def preview(path, day, slot, version, *, as_of=None):
+def _alerts(db, stamp, claims, since):
+    try:
+        import pios_core as core
+    except ImportError:
+        core = None
+    if getattr(core, "API_VERSION", None) != 1 or not callable(getattr(core, "evidence_notices", None)):
+        raise PreviewUnavailable("证据提醒需要 pios_core 0.12.0 或更新版本")
+    ids = [item["id"] for item in claims]
+    revisions = list(research_evidence.visible_revisions(db, stamp, ids))
+    fields = ("id", "asset_id", "source", "version", "status", "reliability")
+    rows = [tuple(item[key] for key in fields) for item in revisions]
+    notices = []
+    for index, active in core.evidence_notices(rows):
+        latest = revisions[index]
+        issues = []
+        for kind, start in active:
+            first = revisions[start]
+            if since is None or first["recorded_at"] > since:
+                issues.append(dict(kind=kind, first_version=first["version"], recorded_at=first["recorded_at"]))
+        if issues:
+            notices.append(dict(id=latest["id"], version=latest["version"], issues=issues))
+    return dict(since=since, notices=notices)
+
+
+def preview(path, day, slot, version, *, as_of=None, alerts=False, alerts_since=None):
     now = datetime.now(SGT)
     if as_of is not None and (as_of.utcoffset() is None or as_of > now):
         raise PreviewUnavailable("截止时间须带时区且不能晚于当前时间")
     cutoff = (as_of or now).astimezone(SGT)
     stamp = cutoff.isoformat(timespec="microseconds")
+    since = None
+    if alerts_since is not None:
+        if alerts_since.utcoffset() is None or alerts_since > cutoff:
+            raise PreviewUnavailable("提醒起点须带时区且不能晚于截止时间")
+        since = alerts_since.astimezone(SGT).isoformat(timespec="microseconds")
     ref = dict(day=day, slot=slot, version=version)
     with reviews.transaction(path) as db:
         row = _edition(db, day, slot, version, cutoff)
@@ -66,6 +95,9 @@ def preview(path, day, slot, version, *, as_of=None):
                     claim.acquired_at, claim.published_at, claim.recorded_at) > cutoff:
                 raise PreviewUnavailable("引用证据的时间与简报或截止时间不一致")
             claims.append(claim.model_dump(mode="json"))
+        extra = {}
+        if alerts or since is not None:
+            extra["alerts"] = _alerts(db, stamp, claims, since)
     issues = []
     if slot == "14:00" and not base:
         issues.append("缺少晨报基线")
@@ -77,4 +109,4 @@ def preview(path, day, slot, version, *, as_of=None):
     pending = [key for key in CHECKS if checks.get(key, {}).get("status") != "covered"]
     delta = compare(base and base["content"], row["content"]) if slot == "14:00" else None
     return dict(mode="manual", cutoff=stamp, edition=_citation(row), morning=morning,
-                text_delta=delta, review=selected, evidence=claims, pending_spcx=pending, issues=issues)
+                text_delta=delta, review=selected, evidence=claims, pending_spcx=pending, issues=issues, **extra)

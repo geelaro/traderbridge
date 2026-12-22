@@ -92,3 +92,46 @@ def test_standalone_preview_defaults_to_references(client, tmp_path):
     with closing(sqlite3.connect(c.path)) as db, db:
         db.execute("UPDATE briefing_reviews SET payload='private malformed'")
     run("--details", code=2)
+
+
+def test_evidence_notices_replay_at_cutoff_and_new_issues_only(client):
+    pytest.importorskip("pios_core")
+    c = client
+    confirm(c, preview(c, MORNING))
+    claim = dict(FACT, briefing=AM, status="missing", reliability="high")
+    record = c.post(URL+"/confirm", json=propose(c, claim)).json()
+    start = datetime.fromisoformat(record["recorded_at"])
+
+    def revise(status):
+        item = dict(claim, status=status, reliability="low", reason="review")
+        token = propose(c, item, id=record["id"], previous=record["version"])
+        record.update(c.post(URL+"/confirm", json=token).json())
+        return datetime.fromisoformat(record["recorded_at"])
+
+    second = revise("missing")
+    third = revise("current")
+    revise("missing")
+    before = c.path.read_bytes()
+
+    def issues(**kwargs):
+        report = manual(c.path, **AM, alerts=True, **kwargs)
+        return [(n["version"], item["kind"], item["first_version"])
+                for n in report["alerts"]["notices"] for item in n["issues"]]
+
+    assert issues(as_of=second) == [(2, "low", 2), (2, "missing", 1)]
+    assert issues(as_of=second, alerts_since=start) == [(2, "low", 2)]
+    assert issues(as_of=third, alerts_since=second) == []
+    assert issues(alerts_since=third) == [(4, "missing", 4)]
+    assert issues() == [(4, "low", 2), (4, "missing", 4)]
+    assert before == c.path.read_bytes()
+    with pytest.raises(ValueError, match="提醒起点"):
+        manual(c.path, **AM, alerts_since=third, as_of=second)
+
+
+def test_manual_preview_still_works_without_native_notices(client, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "pios_core", None)
+    confirm(client, preview(client, MORNING))
+    assert "alerts" not in manual(client.path, **AM)
+    with pytest.raises(ValueError, match="pios_core"):
+        manual(client.path, **AM, alerts=True)

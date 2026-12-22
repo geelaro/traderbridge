@@ -57,3 +57,15 @@ def append(path, record_id, previous, item, clock):
                    (record_id, previous+1, item["published_at"], item["acquired_at"],
                     now, json.dumps(item, ensure_ascii=False)))
         return dict(id=record_id, version=previous+1, recorded_at=now)
+
+
+def visible_revisions(db, cutoff, record_ids):
+    """Read only the selected evidence histories within the caller's snapshot."""
+    ids = sorted(set(record_ids))
+    for offset in range(0, len(ids), 500):
+        batch = ids[offset:offset + 500]
+        placeholders = ",".join("?" for _ in batch)
+        for row in db.execute(f"""SELECT * FROM research_evidence WHERE id IN ({placeholders})
+                AND published_at<=? AND acquired_at<=? AND recorded_at<=? ORDER BY id,version""",
+                              (*batch, cutoff, cutoff, cutoff)):
+            yield _decode(row)
