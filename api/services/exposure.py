@@ -78,5 +78,7 @@ def calculate(saved, request):
         raise HTTPException(422, str(exc)) from exc
     except (ImportError, AttributeError, RuntimeError, TypeError, OSError) as exc:
         raise HTTPException(503, "ETF 穿透需要兼容的 pios_core 0.4.0 或更新版本") from exc
-    return dict(version=request.version, day=day, base=result["base"], net=net, issues=result["issues"],
+    adjustable = sorted({r["name"] for r in result["lines"]
+                         if r["kind"] == "security" and r["eligible"] and r["name"] in stocks})
+    return dict(version=request.version, day=day, adjustable=adjustable, base=result["base"], net=net, issues=result["issues"],
                 unpriced=unpriced, selected=selected, **report)

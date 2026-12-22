@@ -52,6 +52,7 @@ def test_disclosure_replay(book):
         r = c.post(URL, json=data)
         assert r.status_code == 200, r.text
         result = r.json()
+        assert result["adjustable"] == ["NVDA"]
         assert result["net"] == "10000" and result["unknown"] == "4600.000000"
         assert result["groups"]["symbol"][1]["pct"] == "14.0000"
         assert result["selected"]["TESTA"]["edition"]["revision"] == 2

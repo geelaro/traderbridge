@@ -1,3 +1,4 @@
+import StressPanel from "./StressPanel";
 import {useState} from "react";
 import {postLocal} from "../api";
 
@@ -6,7 +7,7 @@ type Dimension = keyof typeof dimensions;
 type Row = {label:string|null;direct:string;indirect:string;total:string;pct:string|null};
 type Fund = {name:string;exchange:string;identifier:string;source:string;
   edition:{disclosed:string;available:string;revision:number}|null};
-type Report = {version:number;day:string;base:string;net:string|null;issues:string[];
+type Report = {version:number;adjustable:string[];day:string;base:string;net:string|null;issues:string[];
   coverage_pct:string|null;unknown:string;fund_value:string;residuals:Record<string,string>;
   selected:Record<string,Fund>;groups:Record<Dimension,Row[]>;
   unpriced:{symbol:string;currency:string;quantity:string;original:string|null}[]};
@@ -17,16 +18,19 @@ const example = {stocks:{NVDA:{industry:"芯片",region:"美国",currency:"USD",
     editions:[{disclosed:"2025-02-25",available:"2025-02-27",revision:1,components:[{symbol:"NVDA",weight_pct:"8"}]}]}}};
 
 export default function ExposurePanel({version,back}:{version:number;back:()=>void}) {
+  const [upload,reset]=useState(0);
+  const [source,setSource]=useState<object|null>(null);
   const [report,setReport] = useState<Report|null>(null);
   const [dim,choose] = useState<Dimension>("symbol");
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   async function load(file:File) {
-    setBusy(true);setError("");setReport(null);
+    setBusy(true);setError("");setReport(null);setSource(null);reset(n=>n+1);
     try {
       const body=JSON.parse(await file.text());
       if (!body?.stocks || !body?.funds || "version" in body) throw new Error("请使用包含 stocks 和 funds 的成分文件，估值版本由页面指定。");
       setReport(await postLocal<Report>("accounts/wealth/exposure",{...body,version}));
+      setSource(body);
     } catch(e) {
       setError(e instanceof SyntaxError?"文件不是有效的 JSON":e instanceof Error?e.message:"读取失败");
     } finally {setBusy(false);}
@@ -74,5 +78,7 @@ export default function ExposurePanel({version,back}:{version:number;back:()=>vo
         <p>{f.edition?"披露 "+f.edition.disclosed+" · 可获知 "+f.edition.available+" · 修订 V"+f.edition.revision:"估值日无可用披露"} · 待穿透 {pretty(report.residuals[symbol])}</p>
       </section>)}
     </>}
+    <StressPanel key={upload} version={version} file={source}
+      symbols={report?.net && Number(report.net)>0?report.adjustable:[]}/>
   </>;
 }

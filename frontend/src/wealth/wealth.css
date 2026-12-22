@@ -95,3 +95,14 @@ html:has(.pios),body:has(.pios) {min-width:0}
   .pios .ex-row small {display:block}
   .pios .ex-row.budget-head {display:none}
 }
+
+.pios .stress-table {width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums;text-align:right}
+.pios .stress-table :is(th,td) {padding:10px 4px;border-bottom:1px solid #395164;white-space:pre-line}
+.pios .stress-table th {font-weight:500;color:#b3c6d4}
+.pios .stress-table th:first-child {width:30%;text-align:left}
+.pios .stress-table tbody+tbody {border-top:2px solid #668093}
+.pios .stress-table td:last-child {color:#9be0e8}
+@media(max-width:520px) {
+  .pios .stress-table {font-size:13px}
+  .pios .stress-table :is(th,td) {padding:9px 2px}
+}
