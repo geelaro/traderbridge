@@ -80,6 +80,26 @@ pub fn reconcile(
             .checked_add(if fill.buy { quantity } else { -quantity })
             .ok_or("持仓溢出")?;
     }
+    Ok(Check {
+        duplicates: batch.len() - accepted.len(),
+        accepted,
+        gaps: differences(expected, actual)?,
+    })
+}
+
+pub type PositionGap = (String, String, String);
+
+pub fn compare_positions(
+    source: Vec<(String, Money)>,
+    ledger: Vec<(String, Money)>,
+) -> Result<Vec<PositionGap>, &'static str> {
+    differences(balances(source)?, balances(ledger)?)
+}
+
+fn differences(
+    mut expected: BTreeMap<String, i128>,
+    actual: BTreeMap<String, i128>,
+) -> Result<Vec<PositionGap>, &'static str> {
     for symbol in actual.keys() {
         expected.entry(symbol.clone()).or_default();
     }
@@ -91,16 +111,101 @@ pub fn reconcile(
             gaps.push((symbol, target.to_string(), observed.to_string()));
         }
     }
-    Ok(Check {
-        duplicates: batch.len() - accepted.len(),
-        accepted,
-        gaps,
-    })
+    Ok(gaps)
+}
+
+pub type FillGap = (Option<usize>, Option<usize>, Vec<&'static str>);
+
+/// Both sides use the same local day ordinal for `at`. Never net offsetting trades.
+pub fn compare_fills(source: &[Fill], ledger: &[Fill]) -> Result<Vec<FillGap>, &'static str> {
+    let mut pairs: BTreeMap<&str, (Option<usize>, Option<usize>)> = BTreeMap::new();
+    let mut revisions = BTreeMap::new();
+    for (i, row) in source.iter().enumerate() {
+        if row.version == 0 || revisions.insert((&row.reference, row.version), i).is_some() {
+            return Err("来源成交版本重复或无效");
+        }
+    }
+    for ((key, version), i) in revisions {
+        let entry = pairs.entry(key).or_default();
+        if entry.0.map_or(0, |index| source[index].version) != version - 1 {
+            return Err("来源成交版本不连续");
+        }
+        entry.0 = Some(i);
+    }
+    for (i, row) in ledger.iter().enumerate() {
+        if pairs
+            .entry(&row.reference)
+            .or_default()
+            .1
+            .replace(i)
+            .is_some()
+        {
+            return Err("账本成交编号重复");
+        }
+    }
+    let mut gaps = Vec::new();
+    for (left, right) in pairs.into_values() {
+        let mut fields = Vec::new();
+        if let (Some(i), Some(j)) = (left, right) {
+            let (a, b) = (&source[i], &ledger[j]);
+            for (different, field) in [
+                (a.symbol != b.symbol, "symbol"),
+                (a.at != b.at, "day"),
+                (a.buy != b.buy, "side"),
+                (a.quantity != b.quantity, "quantity"),
+                (a.price != b.price, "price"),
+                (a.fee != b.fee, "fee"),
+            ] {
+                if different {
+                    fields.push(field);
+                }
+            }
+            if fields.is_empty() {
+                continue;
+            }
+        }
+        gaps.push((left, right, fields));
+    }
+    Ok(gaps)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn comparisons_keep_latest_revision_and_distinguish_missing_rows() {
+        let a = Fill {
+            reference: "x".into(),
+            version: 1,
+            symbol: "A".into(),
+            at: 1,
+            buy: true,
+            quantity: "2".parse().unwrap(),
+            price: "3".parse().unwrap(),
+            fee: "0".parse().unwrap(),
+        };
+        let b = Fill {
+            version: 2,
+            at: 2,
+            fee: "0.1".parse().unwrap(),
+            ..a.clone()
+        };
+        let other = Fill {
+            reference: "z".into(),
+            ..a.clone()
+        };
+        let rows = [b, a.clone()];
+        assert_eq!(
+            compare_fills(&rows, &[a.clone(), other]).unwrap(),
+            vec![
+                (Some(0), Some(0), vec!["day", "fee"]),
+                (None, Some(1), vec![])
+            ]
+        );
+        assert!(compare_fills(&rows[..1], &[]).is_err());
+        assert!(compare_fills(&[], &[a.clone(), a]).is_err());
+    }
+
     #[test]
     fn corrects_instead_of_adding() {
         let fill = Fill {

@@ -104,3 +104,17 @@ def test_offline_status_and_history_replay(tmp_path, monkeypatch):
         db.execute("UPDATE pages SET positions='[]' WHERE id=1")
     with pytest.raises(ValueError, match="第 1 批"):
         sync.verify(path)
+
+
+def test_compare_contract():
+    core = pytest.importorskip("pios_core")
+    assert core.compare_positions([("A", "1.00")], [("A", "1"), ("B", "2")]) == [
+        ("B", "0.000000", "2.000000")]
+    row = ("f", 1, "GOOGL", 1, "buy", "1", "20", "0.01")
+    correction = ("f", 2, "AMZN", 2, "sell", "2", "21", "0")
+    assert core.compare_fills([row], [(*row[:5], "1.000", "20.00", "0.010")]) == []
+    assert core.compare_fills([row, correction], [row]) == [
+        (1, 0, ["symbol", "day", "side", "quantity", "price", "fee"])]
+    assert core.compare_fills([row], []) == [(0, None, [])]
+    with pytest.raises(ValueError):
+        core.compare_positions([("A", "0.0000001")], [])

@@ -4,6 +4,8 @@ use pyo3::prelude::*;
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(reconcile_fills, module)?)?;
+    module.add_function(wrap_pyfunction!(compare_positions, module)?)?;
+    module.add_function(wrap_pyfunction!(compare_fills, module)?)?;
     module.add_function(wrap_pyfunction!(scenario_calibration, module)?)?;
     module.add_function(wrap_pyfunction!(sum_amounts, module)?)?;
     module.add_function(wrap_pyfunction!(return_attribution, module)?)?;
@@ -491,36 +493,7 @@ fn reconcile_fills(
     since: u64,
     as_of: u64,
 ) -> PyResult<MatchResult> {
-    use pios_execution::reconcile::{reconcile, Fill};
-    use pios_types::Money;
-    let marks = |rows: Vec<(String, String)>| {
-        rows.into_iter()
-            .map(|(symbol, value)| Ok((symbol, value.parse::<Money>()?)))
-            .collect::<Result<Vec<_>, &'static str>>()
-            .map_err(PyValueError::new_err)
-    };
-    let parse = |rows: Vec<RawFill>| {
-        rows.into_iter()
-            .map(|(reference, version, symbol, at, side, q, p, f)| {
-                let buy = match side.as_str() {
-                    "buy" => true,
-                    "sell" => false,
-                    _ => return Err("成交方向无效"),
-                };
-                Ok(Fill {
-                    reference,
-                    version,
-                    symbol,
-                    at,
-                    buy,
-                    quantity: q.parse()?,
-                    price: p.parse()?,
-                    fee: f.parse()?,
-                })
-            })
-            .collect::<Result<Vec<_>, &'static str>>()
-            .map_err(PyValueError::new_err)
-    };
+    use pios_execution::reconcile::reconcile;
     let result = reconcile(
         marks(opening)?,
         marks(snapshot)?,
@@ -531,4 +504,50 @@ fn reconcile_fills(
     )
     .map_err(PyValueError::new_err)?;
     Ok((result.accepted, result.duplicates, result.gaps))
+}
+
+use pios_execution::reconcile::{Fill, FillGap, PositionGap};
+use pios_types::Money;
+fn marks(rows: Vec<(String, String)>) -> PyResult<Vec<(String, Money)>> {
+    rows.into_iter()
+        .map(|(symbol, value)| Ok((symbol, value.parse::<Money>()?)))
+        .collect::<Result<Vec<_>, &'static str>>()
+        .map_err(PyValueError::new_err)
+}
+fn parse(rows: Vec<RawFill>) -> PyResult<Vec<Fill>> {
+    rows.into_iter()
+        .map(|(reference, version, symbol, at, side, q, p, f)| {
+            let buy = match side.as_str() {
+                "buy" => true,
+                "sell" => false,
+                _ => return Err("成交方向无效"),
+            };
+            Ok(Fill {
+                reference,
+                version,
+                symbol,
+                at,
+                buy,
+                quantity: q.parse()?,
+                price: p.parse()?,
+                fee: f.parse()?,
+            })
+        })
+        .collect::<Result<Vec<_>, &'static str>>()
+        .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn compare_positions(
+    source: Vec<(String, String)>,
+    ledger: Vec<(String, String)>,
+) -> PyResult<Vec<PositionGap>> {
+    pios_execution::reconcile::compare_positions(marks(source)?, marks(ledger)?)
+        .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn compare_fills(source: Vec<RawFill>, ledger: Vec<RawFill>) -> PyResult<Vec<FillGap>> {
+    pios_execution::reconcile::compare_fills(&parse(source)?, &parse(ledger)?)
+        .map_err(PyValueError::new_err)
 }
