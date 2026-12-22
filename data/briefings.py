@@ -1,5 +1,6 @@
 """Append-only Singapore briefing editions in the local research database."""
 from contextlib import closing, contextmanager
+from datetime import datetime
 import sqlite3
 
 
@@ -109,6 +110,55 @@ def _attempt_info(row):
                 started_at_utc=row["started_at"], resolved_at_utc=row["resolved_at"])
 
 
+def _valid_evidence(value):
+    return isinstance(value, str) and value.isprintable() and bool(value) and value.strip() == value
+
+
+def _timestamp(value):
+    if not isinstance(value, str) or len(value) != 19:
+        return False
+    try:
+        return datetime.fromisoformat(value).isoformat(" ") == value
+    except ValueError:
+        return False
+
+
+def _checked_attempts(db, destination, day=None, slot=None):
+    # Count evidence uses across the whole target, before narrowing to one day.
+    rows = db.execute("""WITH attempts AS (
+        SELECT *,count(*) OVER (PARTITION BY evidence) AS uses
+        FROM briefing_attempts WHERE destination=?)
+        SELECT a.*,b.version AS saved FROM attempts a LEFT JOIN research_briefings b
+        ON a.day=b.day AND a.slot=b.slot AND a.version=b.version
+        WHERE (? IS NULL OR a.day=?) AND (? IS NULL OR a.slot=?)
+        ORDER BY a.day,a.slot,a.id""", (destination, day, day, slot, slot))
+    previous = None
+    for row in rows:
+        result, evidence, resolved = row["result"], row["evidence"], row["resolved_at"]
+        if result is None:
+            valid = evidence is None and resolved is None
+        else:
+            valid = (result in ("delivered", "not_delivered") and _valid_evidence(evidence)
+                     and row["uses"] == 1 and _timestamp(resolved))
+        if (not valid or row["saved"] is None or not _timestamp(row["started_at"])
+                or (resolved is not None and resolved < row["started_at"])):
+            raise ValueError("简报版本或投递回执记录不一致，请人工核对")
+        if previous and (previous["day"], previous["slot"]) == (row["day"], row["slot"]):
+            if (previous["result"] is None or previous["resolved_at"] > row["started_at"]
+                    or previous["version"] > row["version"]
+                    or (previous["version"] == row["version"] and previous["result"] == "delivered")):
+                raise ValueError("投递尝试顺序与回执不一致，请人工核对")
+        previous = row
+        yield row
+
+
+def _checked_latest(db, day, slot, destination):
+    recent = None
+    for recent in _checked_attempts(db, destination, day, slot):
+        pass
+    return recent
+
+
 def delivery_status(path, destination, *, day=None, history=False):
     """Inspect one target in a single read snapshot. Without a day, list unresolved slots only."""
     _check_destination(destination)
@@ -117,38 +167,24 @@ def delivery_status(path, destination, *, day=None, history=False):
             raise ValueError("找不到已保存简报的研究库")
         has_attempts = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_attempts'").fetchone()
-        slots = {}
-        if day is not None:
-            for row in db.execute("""SELECT slot,max(version) FROM research_briefings
-                                     WHERE day=? GROUP BY slot""", (day,)):
-                slots[day, row[0]] = row[1]
+        latest, attempts = {}, {}
         if has_attempts:
-            for row in db.execute("""SELECT a.day,a.slot,max(b.version)
-                FROM briefing_attempts a LEFT JOIN research_briefings b ON a.day=b.day AND a.slot=b.slot
-                WHERE a.destination=? AND ((? IS NULL AND a.result IS NULL) OR a.day=?)
-                GROUP BY a.day,a.slot""", (destination, day, day)):
-                slots[row[0], row[1]] = row[2]
+            for row in _checked_attempts(db, destination, day):
+                key = row["day"], row["slot"]
+                latest[key] = row
+                if history:
+                    attempts.setdefault(key, []).append(_attempt_info(row))
         reports = []
-        for (date, slot), version in sorted(slots.items()):
-            recent, attempts = None, []
-            if has_attempts:
-                for row in db.execute("""SELECT a.id,a.version,a.started_at,a.result,a.resolved_at,
-                        a.evidence IS NOT NULL AS has_evidence,b.version AS saved
-                    FROM briefing_attempts a LEFT JOIN research_briefings b
-                    ON a.day=b.day AND a.slot=b.slot AND a.version=b.version
-                    WHERE a.day=? AND a.slot=? AND a.destination=? ORDER BY a.id""", (date, slot, destination)):
-                    resolved = row["result"] is not None
-                    if (row["saved"] is None or resolved != bool(row["has_evidence"])
-                            or resolved != (row["resolved_at"] is not None)
-                            or (recent and recent["result"] is None)):
-                        raise ValueError("简报版本或投递回执记录不一致，请人工核对")
-                    recent = row
-                    if history:
-                        attempts.append(_attempt_info(row))
-            report = dict(day=date, slot=slot, current_version=version, status=_delivery_state(recent, version),
+        for date, slot, version in db.execute("""SELECT day,slot,max(version) FROM research_briefings
+                WHERE ? IS NULL OR day=? GROUP BY day,slot ORDER BY day,slot""", (day, day)):
+            recent = latest.get((date, slot))
+            status = _delivery_state(recent, version)
+            if day is None and status != "unknown":
+                continue
+            report = dict(day=date, slot=slot, current_version=version, status=status,
                           latest_attempt=_attempt_info(recent) if recent else None)
             if history:
-                report["attempts"] = attempts
+                report["attempts"] = attempts.get((date, slot), [])
             reports.append(report)
         return reports
 
@@ -176,20 +212,19 @@ def reserve_delivery(path, day, slot, version, destination):
         db.execute("""CREATE INDEX IF NOT EXISTS briefing_target
                    ON briefing_attempts(day,slot,destination,id)""")
         # A correction cannot bypass an unknown receipt for the same time slot.
-        recent = db.execute("""SELECT * FROM briefing_attempts
-            WHERE day=? AND slot=? AND destination=? ORDER BY id DESC LIMIT 1""",
-            (day, slot, destination)).fetchone()
+        recent = _checked_latest(db, day, slot, destination)
         if _delivery_state(recent, version) in ("unknown", "delivered"):
             return dict(attempt=recent["id"], version=recent["version"],
                         status=recent["result"] or "unknown", reserved=False)
         key = db.execute("""INSERT INTO briefing_attempts(day,slot,version,destination)
             VALUES (?,?,?,?)""", (day, slot, version, destination)).lastrowid
+        _checked_latest(db, day, slot, destination)
         return dict(attempt=key, version=version, status="unknown", reserved=True)
 
 
 def resolve_delivery(path, attempt, result, evidence):
     """Record a verified receipt reference, never infer success from content generation."""
-    if result not in ("delivered", "not_delivered") or not evidence.strip() or evidence.strip() != evidence:
+    if result not in ("delivered", "not_delivered") or not _valid_evidence(evidence):
         raise ValueError("须核实是否送达并提供回执依据")
     if not path.exists():
         raise ValueError("没有该次投递记录")
@@ -199,6 +234,7 @@ def resolve_delivery(path, attempt, result, evidence):
         row = db.execute("SELECT * FROM briefing_attempts WHERE id=?", (attempt,)).fetchone()
         if row is None:
             raise ValueError("没有该次投递记录")
+        _checked_latest(db, row["day"], row["slot"], row["destination"])
         if row["result"] is not None:
             if row["result"] != result or row["evidence"] != evidence:
                 raise ValueError("回执与已核实结果冲突")
@@ -208,4 +244,5 @@ def resolve_delivery(path, attempt, result, evidence):
             raise ValueError("该回执已经关联另一投递记录")
         db.execute("""UPDATE briefing_attempts SET result=?,evidence=?,resolved_at=CURRENT_TIMESTAMP
                    WHERE id=?""", (result, evidence, attempt))
+        _checked_latest(db, row["day"], row["slot"], row["destination"])
         return True

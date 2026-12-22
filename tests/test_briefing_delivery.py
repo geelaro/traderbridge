@@ -102,3 +102,51 @@ def test_status_in_new_process_does_not_send_or_reserve(tmp_path):
     assert run() == dict(day=None, unknown=0, rows=[])
     assert run("--day", DAY)["rows"][0]["status"] == "not_delivered"
     run("--day", "2026-02-30", expected=2)
+
+
+@pytest.mark.parametrize("damage", [
+    "evidence=NULL",
+    "evidence='   '",
+    "resolved_at=NULL",
+    "resolved_at='2026-02-30 00:00:00'",
+    "started_at='9999-12-31 23:59:59'",
+    "result=NULL,evidence=NULL,resolved_at=NULL",
+    "result='delivered'",
+    "evidence='second'",
+])
+def test_invalid_history_blocks_reads_retries_and_resolution(tmp_path, damage):
+    path = tmp_path / "test.db"
+    save(path)
+    args = path, DAY, "08:00", 1, "fixture"
+    for evidence in ("first", "second"):
+        attempt = store.reserve_delivery(*args)["attempt"]
+        store.resolve_delivery(path, attempt, "not_delivered", evidence)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(f"UPDATE briefing_attempts SET {damage} WHERE id=1")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="不一致"):
+        store.delivery_status(path, "fixture")
+    with pytest.raises(ValueError, match="不一致"):
+        store.reserve_delivery(*args)
+    with pytest.raises(ValueError, match="不一致"):
+        store.resolve_delivery(path, attempt, "not_delivered", "second")
+    assert before == path.read_bytes()
+    assert store.reserve_delivery(*args[:-1], "unrelated")["reserved"]
+
+
+def test_receipt_reuse_across_days_and_clock_rollback(tmp_path):
+    path = tmp_path / "test.db"
+    for day in (DAY, "2026-01-06"):
+        save(path, day)
+        attempt = store.reserve_delivery(path, day, "08:00", 1, "fixture")["attempt"]
+        store.resolve_delivery(path, attempt, "not_delivered", day)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE briefing_attempts SET evidence=? WHERE id=2", (DAY,))
+    with pytest.raises(ValueError, match="不一致"):
+        store.delivery_status(path, "fixture", day=DAY)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE briefing_attempts SET evidence='unique',resolved_at='9999-12-31 23:59:59' WHERE id=2")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="顺序"):
+        store.reserve_delivery(path, "2026-01-06", "08:00", 1, "fixture")
+    assert path.read_bytes() == before
