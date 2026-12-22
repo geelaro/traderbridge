@@ -15,9 +15,12 @@ type Ref = {day:string;slot:string;version:number};
 export type Category = keyof typeof categories;
 export const phases={consensus:"发布前共识",initial:"初值",revision:"修订值",reaction:"市场反应"};
 export const sectors=["AI","设备","DRAM","NAND","HDD"];
+export const companySections={thesis:"商业模式与竞争优势",forecast:"盈利共识",earnings:"财报与每股收益",filing:"SEC 文件",guidance:"管理层指引",valuation:"估值快照"};
+export type Section=keyof typeof companySections;
 export type Phase=keyof typeof phases;
 export type Observation={event_key:string;edition:number} & (
   {kind:"macro";release_at:string;phase:Phase} |
+  {kind:"company";section:Section;basis:"GAAP"|"adjusted"|null;value:string|null} |
   {kind:"industry";sector:string;driver:string;direction:string}
 );
 export type Claim = {
@@ -52,6 +55,8 @@ export function EvidenceDetail({item,assets}:{item:Claim;assets:Assets}) {
     <h3>{assets[item.asset_id]} · {categories[item.category][0]}</h3>
     {item.observation && <p>{item.observation.event_key} · 第 {item.observation.edition} 期 · {item.observation.kind==="macro"?
       phases[item.observation.phase]+" · 首发 "+stamp(item.observation.release_at):
+      item.observation.kind==="company"?companySections[item.observation.section]+(item.observation.value?
+        " · "+item.observation.value+(item.observation.section==="valuation"?" 倍":" 美元/股")+" · "+(item.observation.basis==="GAAP"?"GAAP":"调整后"):""):
       [item.observation.sector,item.observation.driver,item.observation.direction].join(" · ")}</p>}
     <pre>{item.statement}</pre>
     <p>来源 · {item.source}</p>
@@ -66,11 +71,13 @@ export function EvidenceDetail({item,assets}:{item:Claim;assets:Assets}) {
 }
 
 type Preview = {token:string;version:number;item:Claim};
-type Props = {mode?:Phase|"industry";assets:Assets;day:string;asset:string;category:Category;prior?:Revision;
+type Props = {companySection?:Section;period?:string;mode?:Phase|"industry";assets:Assets;day:string;asset:string;category:Category;prior?:Revision;
   done:(asset:string,version:number)=>void;cancel:()=>void};
-export default function EvidenceEditor({assets,day,asset,category,prior,done,cancel,mode}:Props) {
+export default function EvidenceEditor({assets,day,asset,category,prior,done,cancel,mode,companySection,period}:Props) {
   const obs=prior?.observation;
-  const coverage=obs?.kind==="macro"?obs.phase:obs?.kind??mode;
+  const company=obs?.kind==="company"?obs.section:companySection;
+  const metric=company==="forecast"||company==="earnings"||company==="valuation";
+  const coverage=obs?.kind==="macro"?obs.phase:obs?.kind==="industry"?"industry":mode;
   const industry=coverage==="industry";
   const choices=Object.fromEntries(Object.entries(assets).filter(([key])=>key.startsWith("macro:")===Boolean(coverage&&!industry)));
   const [kind,choose]=useState(category);
@@ -98,6 +105,12 @@ export default function EvidenceEditor({assets,day,asset,category,prior,done,can
         const body={...item,briefing:r?{day:r.day,slot:r.slot,version:r.version}:null};
         const fields:Record<string,unknown>={...body};
         delete fields.reference;
+        if(company) {
+          fields.observation={kind:"company",section:company,event_key:values.event_key,edition:Number(values.edition),
+            basis:values.basis??null,value:values.value??null};
+          fields.category=kind;
+          for(const key of ["event_key","edition","basis","value"]) delete fields[key];
+        }
         if(coverage) {
           const common={event_key:values.event_key,edition:Number(values.edition)};
           fields.observation=industry?{...common,kind:"industry",sector:values.sector,driver:values.driver,direction:values.direction}:
@@ -121,9 +134,25 @@ export default function EvidenceEditor({assets,day,asset,category,prior,done,can
         <div className="ev-fields">
           <label>研究对象<select name="asset_id" required disabled={!!prior} defaultValue={prior?.asset_id||asset}>
             <option value="" disabled>请选择</option>{options(choices)}</select></label>
-          <label>证据分类<select name="category" disabled={!!coverage} value={kind} onChange={e=>choose(e.target.value as Category)}>
+          <label>证据分类<select name="category" disabled={!!coverage||!!company} value={kind} onChange={e=>choose(e.target.value as Category)}>
             {keys(categories).map(k=><option value={k} key={k}>{categories[k][0]}</option>)}</select></label>
         </div>
+        {company && <>
+          <h4>{companySections[company]}</h4>
+          <p>同一财期使用相同标识。财报请注明营收、利润率、自由现金流和资本回报，SEC 文件请在来源填写链接或编号。</p>
+          <div className="ev-fields">
+            <label>财期<input required name="event_key" maxLength={100} readOnly={!!obs} defaultValue={obs?.event_key??period} placeholder="例如 2025 Q4"/></label>
+            <label>本财期发布批次<input name="edition" type="number" min="1" max="100000" required readOnly={!!obs} defaultValue={obs?.edition??1}/></label>
+            {metric&&<>
+              <label>每股收益口径<select name="basis" defaultValue={obs?.kind==="company"?obs.basis??"GAAP":"GAAP"}>
+                <option value="GAAP">GAAP</option><option value="adjusted">调整后</option>
+              </select></label>
+              <label>{company==="valuation"?"滚动市盈率（倍）":"每股收益（美元）"}
+                <input required name="value" type="text" inputMode="decimal" defaultValue={obs?.kind==="company"?obs.value??"":""}/>
+              </label>
+            </>}
+          </div>
+        </>}
         {coverage && <>
           <h4>{industry?"行业变化":phases[coverage]}</h4>
           <p>{industry?"填写可核实的变化和比较区间。":"同一事件的各阶段请使用相同标识和首发时间。事件时间填写本次观测时间。"} 更正已存内容请使用修订，新的发布批次请递增期次。</p>

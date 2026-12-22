@@ -21,6 +21,7 @@ import SignalHistory from "./SignalHistory";
 import PortfolioResearch from "./PortfolioResearch";
 
 const Coverage = lazy(() => import("./Coverage"));
+const Company = lazy(() => import("./Company"));
 const Evidence = lazy(() => import("./Evidence"));
 const BacktestChart = lazy(() => import("./BacktestChart"));
 const DEFAULT = { symbol: "AAPL", strategy: "weekly_macd_kdj", years: 4 };
@@ -153,6 +154,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/briefings","每日简报",Briefings],
     ["/research/evidence","研究证据",Evidence],
     ["/research/coverage","宏观与行业",Coverage],
+    ["/research/company","公司深研",Company],
     ["/research/opportunities","机会池",Opportunities],
     ["/research/reviews","认知复盘",ReviewPage],
     ["/research/knowledge","个人知识库",KnowledgePage],

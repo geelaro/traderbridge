@@ -1,0 +1,19 @@
+.company .ev-tools label {max-width:230px}
+.company>h3 {margin:26px 0 10px;padding-top:14px;border-top:2px solid var(--accent)}
+.company-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0;font-variant-numeric:tabular-nums}
+.company-metrics dd {font-size:22px;font-weight:600}
+.company-metrics div:last-child dd {color:var(--accent)}
+.company table {width:100%;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums}
+.company :is(th,td) {padding:12px 5px;border-bottom:1px solid var(--line);text-align:right;white-space:normal}
+.company th:first-child {text-align:left}
+.company :is(th,td,summary) small {display:block;font-weight:400}
+.company-record {display:grid;grid-template-columns:180px minmax(0,1fr);gap:10px;align-items:baseline;border-bottom:1px solid var(--line);padding:10px 0}
+.company summary {padding:8px 0;white-space:pre-wrap}
+.company details[open] {padding:12px;background:var(--wash)}
+@media(max-width:650px){
+  .company .ev-tools label {flex:1 1 120px}
+  .company-metrics {gap:8px}
+  .company-metrics dd {font-size:17px}
+  .company-record {grid-template-columns:minmax(0,1fr);gap:0}
+  .company :is(th,td) {padding:9px 2px;font-size:13px}
+}
