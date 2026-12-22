@@ -14,6 +14,11 @@ from data import funds, holdings
 from data.asset_catalog import describe
 
 
+def ledger_digest(accounts, trades, movements):
+    payload = json.dumps([accounts, trades, movements], sort_keys=True, default=str)
+    return sha256(payload.encode()).hexdigest()
+
+
 def _book(db):
     accounts = ledger.accounts(db) if db else []
     ids = [a["id"] for a in accounts]
@@ -63,7 +68,7 @@ def _book(db):
     last_day = max(last_day, max((r["day"] for r in trades if not r["cancelled"]), default=""))
     latest = ledger.wealth_version(db) if db else None
     version = latest["id"] if latest else 0
-    ledger_revision = sha256(json.dumps([accounts, trades, movements], sort_keys=True, default=str).encode()).hexdigest()
+    ledger_revision = ledger_digest(accounts, trades, movements)
     digest = sha256(f"{ledger_revision}:{version}".encode()).hexdigest()
     # Match prices to the actual split events, including reversals on the same day.
     splits = {}

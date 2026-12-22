@@ -2,6 +2,7 @@
 
 import sqlite3
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
@@ -11,7 +12,7 @@ from api.schemas.sim_plans import Observation, Terms
 from api.schemas.opportunity_reviews import Review
 from api.services import opportunity_reviews
 from api.schemas.sim_orders import Fill, Order, Reduction, Unmatched
-from api.services import comparison, decisions, position_size, sim_orders, sim_plans
+from api.services import portfolio_performance, comparison, decisions, position_size, sim_orders, sim_plans
 from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
 from api.schemas.budget import Change
 from api.schemas.wealth import Proposal
@@ -71,6 +72,12 @@ def fund_confirm(body: local_actions.Confirmation, path=Depends(owner_book)):
 @router.post("/funds/undo", dependencies=local)
 def fund_undo(body: UndoFund, path=Depends(owner_book)):
     return funds.undo(path, body)
+
+
+@router.get("/performance")
+def portfolio_report(benchmark: Literal["SPY", "QQQ", "SMH"] = "SPY", start: date | None = None,
+                     end: date | None = None, path=Depends(owner_book), cache=Depends(get_cache)):
+    return portfolio_performance.report(path, cache.db_path, benchmark, start, end)
 
 
 @router.get("/wealth")
