@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import datetime, timedelta
 import json
 
@@ -124,9 +126,17 @@ def test_split_shared_budget_and_review(plan, book, tmp_path):
     pytest.importorskip("pios_core")
     c, _, terms = plan
     first = dict(terms, planned_quantity=2)
-    stale = preview(c, PLANS, first)
-    key = save(c, PLANS, first)["id"]
-    assert c.post(PLANS+"/confirm", json=stale).status_code == 409
+    tokens = [preview(c, PLANS, first) for _ in range(2)]
+    barrier = Barrier(2)
+
+    def confirm(token):
+        barrier.wait(timeout=5)
+        return c.post(PLANS+"/confirm", json=token)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = sorted(pool.map(confirm, tokens), key=lambda response: response.status_code)
+    assert [r.status_code for r in replies] == [200, 409]
+    key = replies[0].json()["id"]
     for body in (dict(first, planned_quantity=4), dict(first, lot=3)):
         assert c.post(PLANS+"/preview", json=body).status_code == 422
     assert c.post(PLANS+"/preview", json=dict(first, risk_pct="2")).status_code == 409
