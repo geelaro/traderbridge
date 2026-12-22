@@ -360,3 +360,11 @@ def preview_opportunity(body: Opportunity, cache=Depends(get_cache)):
 @router.post("/research/opportunities/confirm", dependencies=_research_write)
 def confirm_opportunity(body: local_actions.Confirmation, cache=Depends(get_cache)):
     return opportunities.confirm(cache.db_path, body.token)
+
+
+@router.get("/research/coverage", dependencies=[Depends(private_research)])
+def research_coverage(request: Request, day: date,
+                      minute: str | None = Query(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$"),
+                      cache=Depends(get_cache)):
+    writable = getattr(request.state, "dashboard_role", None) != "reader"
+    return evidence.coverage(cache.db_path, day, minute, writable)

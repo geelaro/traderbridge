@@ -1,7 +1,8 @@
 """Point-in-time evidence board and server-bound revision previews."""
 from datetime import datetime, time
+import json
 import sqlite3
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
 
@@ -11,6 +12,17 @@ from data import briefings, research_evidence as store
 from data.research_catalog import UNIVERSE
 
 ASSETS = {key: symbol for key, symbol, _, _ in UNIVERSE}
+ASSETS.update({"macro:global": "全球宏观", "macro:us": "美国宏观", "macro:cn": "中国宏观"})
+
+
+def _event_id(item):
+    obs = item["observation"]
+    key = [item["asset_id"], item["source"], obs["kind"], obs["event_key"], obs["edition"]]
+    if obs["kind"] == "macro":
+        key.append(obs["phase"])
+    else:
+        key.extend([obs["sector"], obs["driver"]])
+    return uuid5(NAMESPACE_URL, "pios/evidence/"+json.dumps(key)).hex
 
 
 def _now():
@@ -54,12 +66,24 @@ def preview(path, proposal):
         item[field] = _stamp(getattr(proposal.item, field))
     if item["acquired_at"] > _stamp(now):
         raise HTTPException(422, "获取时间不能晚于当前时间")
+    obs = item.get("observation")
+    if obs and obs["kind"] == "macro":
+        obs["release_at"] = _stamp(proposal.item.observation.release_at)
+    if not obs:
+        item.pop("observation")
+    record_id = _event_id(item) if obs else proposal.id or uuid4().hex
     if proposal.id:
         prior = _query(store.read, path, _stamp(now), proposal.id)
         if not prior or prior[0]["version"] != proposal.previous or prior[0]["asset_id"] != item["asset_id"]:
             raise HTTPException(409, "原版本已变化或研究对象不一致，请刷新")
+        if bool(prior[0].get("observation")) != bool(obs) or record_id != proposal.id:
+            raise HTTPException(409, "修订不能改变来源、事件、阶段或期次，请另建记录")
+    elif obs:
+        prior = _query(store.read, path, _stamp(now), record_id)
+        if prior:
+            raise HTTPException(409, "此来源和事件期次已存在，请在原记录上修订")
     _check_link(path, item)
-    token = local_actions.remember(("evidence", path), (proposal.id or uuid4().hex, proposal.previous, item))
+    token = local_actions.remember(("evidence", path), (record_id, proposal.previous, item))
     return dict(item=item, token=token, version=proposal.previous+1)
 
 
@@ -70,3 +94,28 @@ def confirm(path, token):
         return _query(store.append, path, record_id, previous, item, lambda: _stamp(_now()))
     except store.RevisionConflict as exc:
         raise HTTPException(409, "版本或时间已变化，请刷新后重新核对") from exc
+
+def coverage(path, day, minute, writable):
+    """Only group versions visible at the requested cutoff. Never infer releases."""
+    data = board(path, day, minute, None, writable)
+    calendar = {}
+    sectors = {s: [] for s in ("AI", "设备", "DRAM", "NAND", "HDD")}
+    for row in data.pop("rows"):
+        obs = row.get("observation")
+        if not obs:
+            continue
+        if obs["kind"] == "industry":
+            sectors[obs["sector"]].append(row)
+            continue
+        key = (obs["release_at"], row["asset_id"], obs["event_key"])
+        event = calendar.setdefault(key, dict(release_at=key[0], asset_id=key[1], event_key=key[2],
+                                             consensus=[], initial=[], revision=[], reaction=[]))
+        event[obs["phase"]].append(row)
+    def order(row):
+        return (row["published_at"], row["observation"]["edition"], row["id"])
+    for rows in sectors.values():
+        rows.sort(key=order, reverse=True)
+    for event in calendar.values():
+        for phase in ("consensus", "initial", "revision", "reaction"):
+            event[phase].sort(key=order)
+    return dict(**data, calendar=[calendar[k] for k in sorted(calendar, reverse=True)], sectors=sectors)

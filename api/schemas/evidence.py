@@ -20,7 +20,32 @@ class Citation(Strict):
     version: int = Field(ge=1)
 
 
+class Observation(Strict):
+    event_key: str = Field(min_length=1, max_length=100)
+    edition: int = Field(default=1, ge=1, le=100000)
+
+
+class Macro(Observation):
+    kind: Literal["macro"]
+    release_at: AwareDatetime
+    phase: Literal["consensus", "initial", "revision", "reaction"]
+
+    @model_validator(mode="after")
+    def initial_once(self):
+        if self.phase == "initial" and self.edition != 1:
+            raise ValueError("初值只有一期，后续发布请选择修订值")
+        return self
+
+
+class Industry(Observation):
+    kind: Literal["industry"]
+    sector: Literal["AI", "设备", "DRAM", "NAND", "HDD"]
+    driver: Literal["供需", "库存", "价格", "资本开支", "技术"]
+    direction: Literal["上升", "持平", "下降", "分化", "待核实"]
+
+
 class Claim(Strict):
+    observation: Macro | Industry | None = Field(default=None, discriminator="kind")
     asset_id: str = Field(min_length=1, max_length=80)
     category: Literal["fact", "consensus", "inference", "judgment"]
     statement: str = Field(min_length=1, max_length=4000)
@@ -44,6 +69,24 @@ class Claim(Strict):
     def validate_times(self):
         if self.published_at > self.acquired_at or self.event_at > self.acquired_at:
             raise ValueError("事件和发布时间不得晚于获取时间")
+        obs = self.observation
+        if isinstance(obs, Macro):
+            if not self.asset_id.startswith("macro:"):
+                raise ValueError("宏观记录请选择全球、美国或中国宏观")
+            if obs.phase == "consensus":
+                if self.category != "consensus" or self.acquired_at >= obs.release_at:
+                    raise ValueError("共识须在首次发布前获取并归入市场共识")
+            elif (self.category != "fact" or self.published_at < obs.release_at
+                  or self.event_at < obs.release_at):
+                raise ValueError("发布结果或反应须为首次发布后的事实")
+            elif obs.phase == "initial" and self.published_at != obs.release_at:
+                raise ValueError("初值的发布时间应与首次发布时间一致")
+            elif obs.phase == "revision" and self.published_at <= obs.release_at:
+                raise ValueError("修订值必须晚于首次发布")
+        elif self.asset_id.startswith("macro:"):
+            raise ValueError("宏观对象需要填写发布阶段和首次发布时间")
+        if isinstance(obs, Industry) and self.category != "fact":
+            raise ValueError("行业变化须关联客观事实")
         return self
 
 
