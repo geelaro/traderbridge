@@ -70,3 +70,35 @@ def test_orphaned_pending_record_fails_closed(tmp_path):
         db.execute("UPDATE briefing_attempts SET version=2")
     with pytest.raises(ValueError, match="不一致"):
         store.delivery_status(path, "fixture")
+
+
+def test_status_in_new_process_does_not_send_or_reserve(tmp_path):
+    import json
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    path = tmp_path / "briefing.db"
+    script = Path(__file__).resolve().parents[1] / "scripts" / "briefing_status.py"
+
+    def run(*args, expected=0):
+        before = path.read_bytes() if path.exists() else None
+        proc = subprocess.run([sys.executable, str(script), path.name, "--destination", "fixture", *args],
+                              cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=15)
+        assert proc.returncode == expected, proc.stderr
+        assert (path.read_bytes() if path.exists() else None) == before
+        assert "private" not in proc.stdout + proc.stderr
+        if expected != 2:
+            return json.loads(proc.stdout)
+
+    run(expected=2)
+    save(path)
+    args = path, DAY, "08:00", 1, "fixture"
+    first = store.reserve_delivery(*args)
+    report = run("--history", expected=1)
+    assert report["unknown"] == 1 and report["rows"][0]["attempts"][0]["attempt"] == first["attempt"]
+    assert not store.reserve_delivery(*args)["reserved"]
+    store.resolve_delivery(path, first["attempt"], "not_delivered", "private evidence")
+    assert run() == dict(day=None, unknown=0, rows=[])
+    assert run("--day", DAY)["rows"][0]["status"] == "not_delivered"
+    run("--day", "2026-02-30", expected=2)
