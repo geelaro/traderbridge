@@ -123,8 +123,8 @@ def main(argv=None):
             selection = cmd.add_mutually_exclusive_group()
             selection.add_argument("--cursor", help="只对比指定的成功批次，默认使用最近成功批次")
             selection.add_argument("--history", action="store_true", help="依次对比全部成功批次并标出首次差异")
-            cmd.add_argument("--ledger-at", choices=["current", "snapshot"], default="current",
-                             help="使用当前有效流水（默认）或按每批来源快照时间还原分户账本")
+            cmd.add_argument("--ledger-at", choices=["current", "snapshot", "recorded"], default="current",
+                             help="按当前状态（默认）、来源快照时间或本地核对成功时间读取分户账本")
             cmd.add_argument("book", type=Path, help="只读分户账本文件")
             cmd.add_argument("--alias", required=True, help="账本中的账户别名")
             cmd.add_argument("--timezone", required=True, help="成交日期采用的时区，例如 America/New_York")

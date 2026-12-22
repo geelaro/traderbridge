@@ -25,15 +25,26 @@ def _account_rows(db, alias):
     return account["created_at"], account_ledger.history(db, account["id"])
 
 
-def _utc_second(value):
+def _utc_second(value, field="分户账本登记或撤销"):
     # SQLite CURRENT_TIMESTAMP stores UTC without a zone suffix.
     try:
         stamp = datetime.fromisoformat(value)
         if stamp.isoformat(" ") != value or len(value) != 19:
             raise ValueError
     except (ValueError, TypeError) as exc:
-        raise ValueError("分户账本登记或撤销时间格式无效") from exc
+        raise ValueError(f"{field}时间格式无效") from exc
     return int(stamp.replace(tzinfo=tz.utc).timestamp())
+
+
+def _recorded_cutoffs(replay):
+    cutoffs = {}
+    last = replay.since
+    for page, _ in replay.checkpoints:
+        stamp = _utc_second(replay.recorded_at[page.cursor], "核对成功记录")
+        if stamp < max(last, page.as_of):
+            raise ValueError("核对成功时间早于来源快照或上一批成功时间")
+        cutoffs[page.cursor] = last = stamp
+    return cutoffs
 
 
 class _LedgerTimeline:
@@ -54,7 +65,7 @@ class _LedgerTimeline:
 
     def version(self, cutoff):
         if cutoff < self.registered:
-            raise ValueError("来源快照时该分户尚未登记，无法还原账本")
+            raise ValueError("账本截止时该分户尚未登记，无法还原账本")
         return bisect_right(self.changes, cutoff)
 
     def active(self, cutoff):
@@ -98,7 +109,7 @@ def _describe_fill(rows, index):
 
 
 def compare(path, book, alias, timezone, *, cursor=None, history=False, ledger_at="current"):
-    if ledger_at not in ("current", "snapshot"):
+    if ledger_at not in ("current", "snapshot", "recorded"):
         raise ValueError("未知的账本时间选项")
     try:
         zone = ZoneInfo(timezone)
@@ -119,16 +130,18 @@ def compare(path, book, alias, timezone, *, cursor=None, history=False, ledger_a
             raise ValueError("找不到指定的成功批次，请核对 cursor")
     if replay.scope.currency not in ("USD", "CNY"):
         raise ValueError("当前账本核对仅支持美元或人民币")
+    recorded = _recorded_cutoffs(replay) if ledger_at == "recorded" else {}
     with account_ledger.transaction(book) as db:
         registered, rows = _account_rows(db, alias)
-    timeline = _LedgerTimeline(registered, rows) if ledger_at == "snapshot" else None
+    timeline = _LedgerTimeline(registered, rows) if ledger_at != "current" else None
     source, reports = [], []
     local_key = None
     for page, stop in selected:
         end = datetime.fromtimestamp(page.as_of, zone).date()
-        key = (end, timeline.version(page.as_of) if timeline else None)
+        cutoff = recorded.get(page.cursor, page.as_of) if timeline else None
+        key = (end, timeline.version(cutoff) if timeline else None)
         if local_key != key:
-            active = timeline.active(page.as_of) if timeline else rows
+            active = timeline.active(cutoff) if timeline else rows
             first_day = datetime.fromtimestamp(replay.since+1, zone).date()
             local_rows = _local_rows(active, replay.scope.currency, first_day, end)
             local_key = key
@@ -138,7 +151,9 @@ def compare(path, book, alias, timezone, *, cursor=None, history=False, ledger_a
             if describe(symbol, day)["currency"] != replay.scope.currency:
                 raise ValueError("来源成交标的与核对币种不一致")
             source.append((ref, version, symbol, day.toordinal(), side, qty, price, fee))
-        reports.append(_compare_page(core, replay, page, source, local_rows, alias, zone, ledger_at))
+        report = _compare_page(core, replay, page, source, local_rows, alias, zone, ledger_at)
+        report["ledger_cutoff"] = cutoff
+        reports.append(report)
     if not history:
         return reports[0]
     first_gap = next((r["cursor"] for r in reports if not r["matched"]), None)
@@ -180,14 +195,15 @@ def _compare_page(core, replay, page, source, local_rows, alias, zone, ledger_at
     warnings = []
     if first.time() != time.min or last.time() != time(23, 59, 59):
         warnings.append("来源未覆盖完整自然日，账本按整日核对，请检查边界日成交")
-    if ledger_at == "snapshot":
-        warnings.append("按来源快照所在秒末的登记和撤销记录还原账本，无法区分同秒操作先后")
+    if ledger_at != "current":
+        event = "来源快照" if ledger_at == "snapshot" else "本地核对成功时间"
+        warnings.append(f"按{event}所在秒末的登记和撤销记录还原账本，无法区分同秒操作先后")
     elif page is not replay.latest:
         warnings.append("历史批次与当前账本有效流水对比，未还原当时的账本版本")
     if page is replay.latest and replay.last_result != "matched":
         warnings.append("最近一次核对失败，本次仅比较上次成功批次")
     return dict(matched=not (opening or closing or fills), source=replay.scope.source,
-                ledger_at=ledger_at, ledger_cutoff=page.as_of if ledger_at == "snapshot" else None,
+                ledger_at=ledger_at,
                 account=replay.scope.account, ledger_alias=alias, currency=currency, cursor=page.cursor,
                 since=replay.since, as_of=page.as_of, timezone=zone.key, start=start.isoformat(),
                 end=end.isoformat(), excluded_currency_rows=excluded, warnings=warnings,

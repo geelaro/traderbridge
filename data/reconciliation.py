@@ -93,6 +93,7 @@ class Replay:
     # Each boundary indexes the same append-only list of revisions. No per-page history copies.
     checkpoints: list[tuple[Page, int]]
     last_result: str | None
+    recorded_at: dict[str, str]
 
     @property
     def latest(self):
@@ -134,10 +135,16 @@ def _verified(db):
         history.extend(page.fills)
         checkpoints.append((page, len(history)))
         previous, last = cursor, as_of
-    if db.execute("SELECT count(*) FROM attempts WHERE result='matched'").fetchone()[0] != len(checkpoints):
+    successes = list(db.execute("SELECT previous,recorded_at FROM attempts WHERE result='matched' ORDER BY id"))
+    if len(successes) != len(checkpoints):
         raise ValueError("成功记录与批次数不一致")
+    recorded_at = {}
+    for (page, _), (prior, stamp) in zip(checkpoints, successes):
+        if prior != page.previous:
+            raise ValueError("成功记录与批次前序游标不一致")
+        recorded_at[page.cursor] = stamp
     attempt = db.execute("SELECT result FROM attempts ORDER BY id DESC LIMIT 1").fetchone()
-    return Replay(scope, since, opening, history, checkpoints, attempt[0] if attempt else None)
+    return Replay(scope, since, opening, history, checkpoints, attempt[0] if attempt else None, recorded_at)
 
 
 def _validate_opening(scope, since, positions):

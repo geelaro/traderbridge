@@ -364,3 +364,43 @@ def test_snapshot_ledger_rejects_unavailable_or_inconsistent_history(staged):
         with pytest.raises(ValueError, match=message):
             ledger_comparison.compare(*args, ledger_at="snapshot")
         assert ledger_comparison.compare(*args)["matched"]
+
+
+def test_recorded_ledger_uses_success_time_but_keeps_source_trading_day(staged, capsys):
+    import sqlite3
+    from contextlib import closing
+    from data import account_ledger, ledger_comparison
+
+    db, book, account, source, batch = staged
+    second = dict(batch, previous="p1", cursor="p2", as_of=129, fills=[])
+    for positions, expected in [([], 1), (batch["positions"], 0)]:
+        source.write_text(json.dumps(dict(second, positions=positions)))
+        assert cli.main(["check", str(db), str(source), "--max-age", "10"]) == expected
+    capsys.readouterr()
+    with account_ledger.transaction(book, write=True) as conn:
+        conn.execute("UPDATE pios_accounts SET created_at=datetime(86400,'unixepoch') WHERE id=?", (account,))
+        conn.execute("""UPDATE pios_entries SET
+            created_at=datetime(CASE WHEN undone_at IS NULL THEN 86403 ELSE 86401 END,'unixepoch'),
+            undone_at=CASE WHEN undone_at IS NOT NULL THEN datetime(86403,'unixepoch') END
+            WHERE account_id=?""", (account,))
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE attempts SET recorded_at=datetime(86400+id,'unixepoch')")
+    before = db.read_bytes(), book.read_bytes()
+    args = ["compare", str(db), str(book), "--alias", "A", "--timezone", "UTC", "--ledger-at", "recorded"]
+    assert cli.main(args+["--history"]) == 1
+    first, second = json.loads(capsys.readouterr().out)["batches"]
+    assert first["ledger_cutoff"] == 86401 and first["fill_gaps"][0]["fields"] == ["price"]
+    assert second["ledger_cutoff"] == 86403 and second["matched"]
+    assert second["end"] == "1970-01-01" and second["ledger_at"] == "recorded"
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == second
+    assert before == (db.read_bytes(), book.read_bytes())
+    for stamp, message in [("bad", "格式无效"), ("1970-01-01 01:00:00", "上一批成功时间")]:
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("UPDATE attempts SET recorded_at=? WHERE id=3", (stamp,))
+        with pytest.raises(ValueError, match=message):
+            ledger_comparison.compare(db, book, "A", "UTC", ledger_at="recorded")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE attempts SET previous='' WHERE id=3")
+    with pytest.raises(ValueError, match="前序游标"):
+        sync.verify(db)
