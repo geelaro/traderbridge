@@ -6,6 +6,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(reconcile_fills, module)?)?;
     module.add_function(wrap_pyfunction!(compare_positions, module)?)?;
     module.add_function(wrap_pyfunction!(compare_fills, module)?)?;
+    module.add_function(wrap_pyfunction!(evidence_notices, module)?)?;
     module.add_function(wrap_pyfunction!(scenario_calibration, module)?)?;
     module.add_function(wrap_pyfunction!(sum_amounts, module)?)?;
     module.add_function(wrap_pyfunction!(return_attribution, module)?)?;
@@ -550,4 +551,11 @@ fn compare_positions(
 fn compare_fills(source: Vec<RawFill>, ledger: Vec<RawFill>) -> PyResult<Vec<FillGap>> {
     pios_execution::reconcile::compare_fills(&parse(source)?, &parse(ledger)?)
         .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn evidence_notices(
+    rows: Vec<pios_risk::evidence::Revision>,
+) -> PyResult<Vec<pios_risk::evidence::Notice>> {
+    pios_risk::evidence::notices(&rows).map_err(PyValueError::new_err)
 }
