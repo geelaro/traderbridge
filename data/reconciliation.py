@@ -80,9 +80,17 @@ class Replay:
     since: int
     opening: list
     history: list
-    batches: int
-    latest: Page | None
+    # Each boundary indexes the same append-only list of revisions. No per-page history copies.
+    checkpoints: list[tuple[Page, int]]
     last_result: str | None
+
+    @property
+    def latest(self):
+        return self.checkpoints[-1][0] if self.checkpoints else None
+
+    @property
+    def batches(self):
+        return len(self.checkpoints)
 
 
 def verify(path):
@@ -100,10 +108,10 @@ def verified_replay(path):
 
 def _verified(db):
     core = _core()
-    snapshot = None
+    checkpoints = []
     scope, since, opening = _origin(db)
     _validate_opening(scope, since, opening)
-    last, previous, history, count = since, "", [], 0
+    last, previous, history = since, "", []
     for key, cursor, as_of, positions, accepted in db.execute(
             "SELECT id,cursor,as_of,positions,accepted FROM pages ORDER BY id"):
         page = Page(scope, previous, cursor, as_of, True, tuple(map(tuple, json.loads(positions))),
@@ -113,13 +121,13 @@ def _verified(db):
                                                    list(page.fills), since, as_of)
         if duplicates or gaps:
             raise ValueError(f"第 {key} 批存在重复入账或持仓差异")
-        snapshot = page
         history.extend(page.fills)
-        previous, last, count = cursor, as_of, count+1
-    if db.execute("SELECT count(*) FROM attempts WHERE result='matched'").fetchone()[0] != count:
+        checkpoints.append((page, len(history)))
+        previous, last = cursor, as_of
+    if db.execute("SELECT count(*) FROM attempts WHERE result='matched'").fetchone()[0] != len(checkpoints):
         raise ValueError("成功记录与批次数不一致")
     attempt = db.execute("SELECT result FROM attempts ORDER BY id DESC LIMIT 1").fetchone()
-    return Replay(scope, since, opening, history, count, snapshot, attempt[0] if attempt else None)
+    return Replay(scope, since, opening, history, checkpoints, attempt[0] if attempt else None)
 
 
 def _validate_opening(scope, since, positions):

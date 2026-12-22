@@ -84,7 +84,7 @@ def run(args):
         raise ValueError("独立核对文件须以 .recon.db 结尾")
     if args.action == "compare":
         from data.ledger_comparison import compare
-        return compare(path, args.book, args.alias, args.timezone)
+        return compare(path, args.book, args.alias, args.timezone, cursor=args.cursor, history=args.history)
     if args.action == "verify":
         return sync.verify(path)
     if args.action == "init":
@@ -117,6 +117,9 @@ def main(argv=None):
         if name in ("init", "check"):
             cmd.add_argument("file", type=Path, help="本地 UTF-8 JSON")
         if name == "compare":
+            selection = cmd.add_mutually_exclusive_group()
+            selection.add_argument("--cursor", help="只对比指定的成功批次，默认使用最近成功批次")
+            selection.add_argument("--history", action="store_true", help="依次对比全部成功批次并标出首次差异")
             cmd.add_argument("book", type=Path, help="只读分户账本文件")
             cmd.add_argument("--alias", required=True, help="账本中的账户别名")
             cmd.add_argument("--timezone", required=True, help="成交日期采用的时区，例如 America/New_York")

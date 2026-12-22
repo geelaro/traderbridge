@@ -221,3 +221,32 @@ def test_pre_window_split_preserves_exact_quantity(staged):
     result = compare(db, book, "split", "UTC")
     assert result["opening_gaps"] == [("GOOGL", "0.000000", "2.000000")]
     assert not result["closing_gaps"]
+
+
+def test_history_excludes_later_corrections(staged, capsys):
+    db, book, _, source, batch = staged
+    original = batch["fills"][0]
+    for index, fee in [(2, "1"), (3, "0.10")]:
+        row = dict(original, version=index, fee=fee)
+        source.write_text(json.dumps(dict(batch, previous=f"p{index-1}", cursor=f"p{index}",
+                                          as_of=125+index, fills=[row])))
+        assert cli.main(["check", str(db), str(source), "--max-age", "10"]) == 0
+    capsys.readouterr()
+    before = db.read_bytes(), book.read_bytes()
+    args = ["compare", str(db), str(book), "--alias", "A", "--timezone", "UTC"]
+    assert cli.main(args+["--history"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["first_mismatch"] == "p2" and report["latest_matched"]
+    assert [r["matched"] for r in report["batches"]] == [True, False, True]
+    assert cli.main(args+["--cursor", "p2"]) == 1
+    prior = json.loads(capsys.readouterr().out)
+    assert prior == report["batches"][1]
+    assert prior["fill_gaps"][0]["source_version"] == 2
+    assert prior["fill_gaps"][0]["fields"] == ["fee"]
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == report["batches"][-1]
+    for flags in [["--cursor", "missing"], ["--history", "--cursor", "p1"]]:
+        with pytest.raises(SystemExit) as exc:
+            cli.main(args+flags)
+        assert exc.value.code == 2
+    assert before == (db.read_bytes(), book.read_bytes())
