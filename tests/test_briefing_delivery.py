@@ -198,3 +198,31 @@ def test_manual_receipt_is_bound_to_original_attempt(tmp_path):
     assert store.reserve_delivery(*args, 2, "fixture")["reserved"]
     assert run(version="2", attempt="2", result="not_delivered", evidence="private-no", code=0)["changed"]
     assert store.delivery_status(path, "fixture", day=DAY)[0]["status"] == "not_delivered"
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_simultaneous_manual_receipts_keep_one_result(tmp_path, conflict):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = tmp_path / "test.db"
+    save(path)
+    attempt = store.reserve_delivery(path, DAY, "08:00", 1, "fixture")["attempt"]
+    target = store.DeliveryTarget("fixture", DAY, "08:00", 1)
+    gate = Barrier(2)
+
+    def confirm(result):
+        gate.wait(timeout=5)
+        try:
+            return store.resolve_delivery(path, attempt, result, "receipt", expected=target)
+        except ValueError as exc:
+            assert "冲突" in str(exc)
+            return "conflict"
+
+    results = ["delivered", "not_delivered" if conflict else "delivered"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(confirm, results))
+    assert outcomes.count(True) == 1
+    assert ("conflict" if conflict else False) in outcomes
+    report = store.delivery_status(path, "fixture", day=DAY, history=True)[0]
+    assert len(report["attempts"]) == 1 and report["status"] == results[outcomes.index(True)]
