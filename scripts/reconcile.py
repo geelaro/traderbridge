@@ -92,7 +92,7 @@ def run(args):
         if opening.as_of > _now():
             raise ValueError("期初不能来自未来")
         sync.initialize(path, opening.scope(), opening.as_of, opening.marks())
-    result = sync.status(path)
+    result = sync.status(path, history=args.action == "status" and args.history)
     scope = result.pop("scope")
     if args.action == "check":
         if args.max_age < 0:
@@ -116,6 +116,8 @@ def main(argv=None):
         cmd.add_argument("db", type=Path, help="独立文件，后缀 .recon.db")
         if name in ("init", "check"):
             cmd.add_argument("file", type=Path, help="本地 UTF-8 JSON")
+        if name == "status":
+            cmd.add_argument("--history", action="store_true", help="列出成功批次和核对尝试，不输出持仓和成交明细")
         if name == "compare":
             selection = cmd.add_mutually_exclusive_group()
             selection.add_argument("--cursor", help="只对比指定的成功批次，默认使用最近成功批次")

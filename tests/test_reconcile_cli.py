@@ -292,3 +292,21 @@ def test_history_uses_each_local_day_and_detects_missing_rows(staged, capsys, mo
     assert result["fill_history"] == [dict(reference="later", first="p2", last="p2", absent_from=None)]
     assert cli.main(args+["--cursor", "p1"]) == 0
     assert json.loads(capsys.readouterr().out) == first
+
+
+def test_status_lists_attempts_without_native_extension_or_trade_details(staged, capsys, monkeypatch):
+    db, _, _, source, batch = staged
+    source.write_text(json.dumps(dict(batch, cursor="p2", previous="p1", as_of=126, positions=[])))
+    assert cli.main(["check", str(db), str(source), "--max-age", "10"]) == 1
+    capsys.readouterr()
+    before = db.read_bytes()
+    monkeypatch.setattr(sync, "import_module", lambda _: pytest.fail("status loaded native code"))
+    assert cli.main(["status", str(db), "--history"]) == 0
+    output = capsys.readouterr().out
+    assert "GOOGL" not in output and "f1" not in output
+    result = json.loads(output)
+    assert result["checkpoints"] == [dict(cursor="p1", as_of=125, duplicates=0)]
+    assert [(r["previous"], r["result"]) for r in result["attempts"]] == [("", "matched"), ("p1", "mismatch")]
+    assert cli.main(["status", str(db)]) == 0
+    assert "attempts" not in json.loads(capsys.readouterr().out)
+    assert before == db.read_bytes()

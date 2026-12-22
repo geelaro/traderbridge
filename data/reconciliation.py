@@ -61,7 +61,7 @@ def _reader(path):
         yield db
 
 
-def status(path):
+def status(path, *, history=False):
     """Local metadata remains available with no extension or source connection."""
     with _reader(path) as db:
         scope, since, _ = _origin(db)
@@ -69,7 +69,17 @@ def status(path):
         pages, duplicates = db.execute("SELECT count(*),coalesce(sum(duplicates),0) FROM pages").fetchone()
         last = db.execute("SELECT result,recorded_at FROM attempts ORDER BY id DESC LIMIT 1").fetchone()
         matched = db.execute("SELECT recorded_at FROM attempts WHERE result='matched' ORDER BY id DESC LIMIT 1").fetchone()
-        return dict(scope=scope, since=since, cursor=cursor, as_of=as_of if pages else None,
+        extra = {}
+        if history:
+            extra["checkpoints"] = [
+                dict(cursor=key, as_of=stamp, duplicates=dups)
+                for key, stamp, dups in db.execute("SELECT cursor,as_of,duplicates FROM pages ORDER BY id")
+            ]
+            extra["attempts"] = [
+                dict(previous=prev, result=result, recorded_at_utc=stamp)
+                for prev, result, stamp in db.execute("SELECT previous,result,recorded_at FROM attempts ORDER BY id")
+            ]
+        return dict(scope=scope, since=since, cursor=cursor, as_of=as_of if pages else None, **extra,
                     batches=pages, duplicates=duplicates, last_success_utc=matched[0] if matched else None,
                     last_result=last[0] if last else None, last_attempt_utc=last[1] if last else None)
 
