@@ -1,3 +1,4 @@
+import { ReturnsPanel, useReturns } from "./Returns";
 import { useEffect, useRef, useState } from "react";
 import { postLocal, useApiResource } from "../api";
 import { Account, Book, Item, kinds, Plan, PlanEditor, targets } from "./PlanEditor";
@@ -22,6 +23,7 @@ function Metric({label,value,hint}:{label:string;value:string;hint:string}) {
 }
 
 function Dashboard({r}:{r:Result}) {
+  const returns=useReturns();
   let end=0;
   const groups = Object.entries(r.allocation).filter(([,v])=>Number(v)>0).map(([k,v],i)=>{
     const start=end, share=Number(v)/Number(r.gross);
@@ -31,11 +33,11 @@ function Dashboard({r}:{r:Result}) {
   return <>
     <div className="w-grid">
       <Metric label={"组合资产 · "+(r.base??"待设币种")} value={fmt(r.gross)} hint={r.net==null?"估值待补全":"个人净资产 "+fmt(r.net)}/>
-      <Metric label="组合收益" value="—" hint="年初至今 · 尚无收益序列"/>
+      <Metric label="投资账户 · 时间加权收益" value={returns.data?.metrics?.twr==null?"—":(returns.data.metrics.twr*100).toFixed(2)+"%"} hint={returns.range}/>
       <Metric label="风险敞口" value={Number(r.gross)>0?pct(Number(r.allocation.security??0)/Number(r.gross)):"—"} hint="证券市值 / 总资产"/>
     </div>
     <div className="w-charts">
-      <section><h2>组合绩效与基准</h2><div className="w-empty">暂无同期组合与基准收益序列</div></section>
+      <ReturnsPanel state={returns}/>
       <section><h2>资产配置</h2>{groups.length?<div className="w-donut">
         <div aria-hidden style={{background:"conic-gradient("+groups.map(g=>g.stop).join(",")+")"}}/>
         <div>{groups.map(g=><p key={g.name}><span style={{color:g.color}}>● </span>{g.name}　{pct(g.share)}</p>)}</div>
