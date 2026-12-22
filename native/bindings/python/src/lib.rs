@@ -4,6 +4,9 @@ use pyo3::prelude::*;
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(look_through, module)?)?;
+    module.add_function(wrap_pyfunction!(earnings_gap, module)?)?;
+    module.add_function(wrap_pyfunction!(pe_rank, module)?)?;
+    module.add_function(wrap_pyfunction!(event_returns, module)?)?;
     module.add_function(wrap_pyfunction!(stress_balance, module)?)?;
     module.add_function(wrap_pyfunction!(original_value, module)?)?;
     module.add_function(wrap_pyfunction!(size_long, module)?)?;
@@ -275,4 +278,28 @@ fn stress_balance(
         output.push(row.unbind());
     }
     Ok(output)
+}
+
+#[pyfunction]
+fn earnings_gap(actual: &str, expected: &str) -> PyResult<String> {
+    pios_risk::research::gap(actual, expected).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn pe_rank(current: &str, prior: Vec<String>) -> PyResult<String> {
+    let history = prior
+        .iter()
+        .map(|v| v.parse())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(PyValueError::new_err)?;
+    pios_risk::research::rank(current.parse().map_err(PyValueError::new_err)?, history)
+        .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn event_returns(prices: [String; 4]) -> PyResult<Vec<String>> {
+    let [a, b, c, d] = prices.map(|v| v.parse().map_err(PyValueError::new_err));
+    pios_risk::research::returns([a?, b?, c?, d?])
+        .map(|v| v.to_vec())
+        .map_err(PyValueError::new_err)
 }

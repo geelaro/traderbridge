@@ -6,9 +6,9 @@
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.5.0
-pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance); print(m.__version__)"
-pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.6.0
+pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns')); print(m.__version__)"
+pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
 
 - `daily_grid` 是默认构建目标。它沿用独立进程和 TBG1，默认回测仍走 Python。
@@ -43,3 +43,7 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 0.5.0 增加 stress_balance。输入正净值、扣除预留后的可用现金、可卖直持金额、目标净值占比、可选人工调整后的可卖账户持仓金额，以及五组独立的（冲击基数、跌幅百分数、是否受该股票调整影响）。基数来自同一穿透报告。按单一股票、全市场、利率敏感因子、科技估值因子、全体证券流动性折价分别计算。利率情景的输入是敏感资产假设跌幅，不能直接传入基点。金额沿用六位小数，比例四位，向下取整。以现金等额调整可投资直持金额，不改变净值或 ETF，禁止透支。未知敞口不推算因子和单股损失。
 
 样例净值 10000、现金 4000、直持 1000、间接 400，目标 10%。单股跌幅 30% 下，当前损失 420，建议直持降至 600、现金 4400、损失 300。若手工改为直持 800，则现金 4200、损失 360。
+
+## 财报研究计算契约
+
+0.6.0 增加三个只读函数。earnings_gap 以同一财期、同一口径的美元每股收益实际值减共识值，支持负数。pe_rank 对正市盈率快照计算不高于当前值的样本比例，含当前样本，至少两条。event_returns 接收个股和基准各自的起止收盘价，返回两组价格收益率及差值（百分点）。使用最多六位小数的十进制字符串。收益率及分位四舍五入至四位小数，差值在舍入前计算。零价、溢出、精度越界拒绝。测试样例为 100 到 110 对 200 到 210，超额 5 个百分点。
