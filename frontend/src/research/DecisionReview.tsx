@@ -26,7 +26,7 @@ type Board = {
   evidence:Ref[]; reservations:Plan[]; issues:string[]; effective:string; invalid_reasons:string[];
   history:{id:number;recorded_at:string;version:number;snapshot:Snapshot}[];
 };
-type Props = {asset:string;horizon:string;version:number;onRetry:()=>void};
+type Props = {asset:string;horizon:string;version:number;onRetry:()=>void;onSaved:()=>void};
 
 function planLabel(p:Plan) {
   return "#"+p.id+" · 投入 "+p.amount+" "+p.base+" · 风险 "+p.loss+" "+p.base;
@@ -144,7 +144,7 @@ export default function DecisionReview(props:Props) {
     </div>
     {!!count && <p role="status">已保存决策 #{data.history[0]?.id} · V{data.history[0]?.version}</p>}
     {!!data.invalid_reasons.length && <p className="decision-warning">{data.invalid_reasons.join("，")}</p>}
-    {editing && <ReviewForm {...props} data={data} done={()=>{edit(false);reload(n=>n+1);}}/>}
+    {editing && <ReviewForm {...props} data={data} done={()=>{edit(false);reload(n=>n+1);props.onSaved();}}/>}
     {data.effective==="approved" && !editing && <SimulationPlan key={data.history[0].id} active decisionId={data.history[0].id}
       asset={props.asset} horizon={props.horizon} wealthVersion={data.history[0].snapshot.wealth_version}/>}
     {data.history.map(r=><details key={r.id}>

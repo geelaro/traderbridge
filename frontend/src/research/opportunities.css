@@ -20,3 +20,27 @@
 @media(min-width:721px) {
   .opportunities .opp-price {grid-template-columns:1fr 2fr 1fr 1fr}
 }
+.opp-compare {margin:16px 0 24px; font-variant-numeric:tabular-nums}
+.opp-compare .ev-actions {margin:0}
+.opp-compare .decision-warning {color:var(--red)}
+.opp-compare .compare-edge,.opp-compare .compare-tags {font-size:13px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.opp-compare .compare-edge {grid-column:2/4}
+.opp-compare .compare-tags {grid-column:4/-1}
+.opp-compare details[open] :is(.compare-edge,.compare-tags) {display:none}
+.opp-compare details[open] summary {margin-bottom:10px}
+.opp-compare > p {margin:6px 0}
+.opp-compare details {border-bottom:1px solid var(--line); padding:10px 0}
+.opp-compare summary {display:grid; grid-template-columns:14px repeat(4,minmax(0,1fr)); gap:8px; align-items:center; cursor:pointer; list-style:none}
+.opp-compare summary::before {content:"›"; color:var(--accent); font-size:20px}
+.opp-compare details[open] summary::before {transform:rotate(90deg)}
+.opp-compare .opp-line {grid-template-columns:minmax(80px,18%) minmax(0,1fr)}
+.opp-compare summary:focus-visible {outline:2px solid var(--accent); outline-offset:3px}
+@media(max-width:960px) {
+  .opp-compare .compare-edge,.opp-compare .compare-tags {grid-column:2/-1}
+  .opp-compare summary {grid-template-columns:12px repeat(2,minmax(0,1fr))}
+  .opp-compare summary::before {grid-row:span 2}
+}
+@media(max-width:520px) {
+  .opp-compare summary {grid-template-columns:12px minmax(0,1fr); gap:3px 8px}
+  .opp-compare summary::before {grid-row:span 4}
+}

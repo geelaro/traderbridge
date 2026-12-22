@@ -1,4 +1,5 @@
 import OpportunityReviews from "./OpportunityReviews";
+import Comparison from "./Comparison";
 import SimulationOrders from "./SimulationOrders";
 import DecisionReview from "./DecisionReview";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -134,6 +135,8 @@ function Editor({board,horizon,prior,today,close,saved}:{
 
 function Pool({targetDate,refreshKey,onRetry}:Props) {
   const [horizon,pick] = useState<Horizon>("short");
+  const [compare,toggleCompare] = useState(false);
+  const [decisions,refreshDecisions] = useState(0);
   const [edit,setEdit] = useState<{prior?:Revision}|null>(null);
   const [version,reload] = useState(0);
   const [message,notify] = useState("");
@@ -156,7 +159,13 @@ function Pool({targetDate,refreshKey,onRetry}:Props) {
         {data.can_edit && ids.length<Object.keys(data.assets).length && <button className="primary-button"
           onClick={()=>{setEdit({}); notify("");}}>新增机会</button>}
       </div>
-      {data.can_decide && <SimulationOrders/>}
+      {data.can_decide && <>
+        <button aria-expanded={compare} onClick={()=>toggleCompare(!compare)}>
+          {compare ? "收起机会比较" : "跨期限比较机会"}
+        </button>
+        {compare && <Comparison revision={decisions+refreshKey+version} onRefresh={()=>reload(n=>n+1)}/>}
+        <SimulationOrders/>
+      </>}
       {data.can_decide && <OpportunityReviews/>}
       {!ids.length && <div className="ev-empty">截至 {targetDate}，暂无{pools[horizon]}机会</div>}
       {ids.map(id=>{
@@ -174,7 +183,8 @@ function Pool({targetDate,refreshKey,onRetry}:Props) {
               <Detail {...row}/>
             </section>)}
           </details>
-          {data.can_decide && <DecisionReview key={horizon+":"+latest.version} asset={id} horizon={horizon} version={latest.version} onRetry={onRetry}/>}
+          {data.can_decide && <DecisionReview key={horizon+":"+latest.version} asset={id} horizon={horizon}
+            version={latest.version} onRetry={onRetry} onSaved={()=>refreshDecisions(n=>n+1)}/>}
         </article>;
       })}
     </>}
