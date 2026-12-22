@@ -404,3 +404,69 @@ def test_recorded_ledger_uses_success_time_but_keeps_source_trading_day(staged, 
         conn.execute("UPDATE attempts SET previous='' WHERE id=3")
     with pytest.raises(ValueError, match="前序游标"):
         sync.verify(db)
+
+
+def test_receipt_checks_original_duplicates_without_replaying_write(local, capsys, monkeypatch):
+    db, source, batch = local
+    check = ["check", str(db), str(source), "--max-age", "10"]
+    receipt = ["receipt", str(db), str(source)]
+    original = dict(batch, fills=batch["fills"] * 2)
+    source.write_text(json.dumps(original))
+    capsys.readouterr()
+    assert cli.main(receipt) == 1
+    assert json.loads(capsys.readouterr().out)["result"] == "not_found"
+    assert cli.main(check) == 0
+    source.write_text(json.dumps(dict(batch, previous="p1", cursor="p2", as_of=129, fills=[])))
+    assert cli.main(check) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(cli, "_now", lambda: 100000)
+    before = db.read_bytes()
+    source.write_text(json.dumps(original, indent=2, sort_keys=True))
+    assert cli.main(receipt) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["result"] == "confirmed" and result["cursor"] == "p1"
+    assert result["accepted"] == result["duplicates"] == 1 and result["recorded_at_utc"]
+    for altered in [batch, dict(original, as_of=124), dict(original, positions=[]),
+                    dict(original, fills=batch["fills"]+[dict(batch["fills"][0], price="50.0")])]:
+        source.write_text(json.dumps(altered))
+        assert cli.main(receipt) == 1
+        assert json.loads(capsys.readouterr().out) == dict(cursor="p1", matched=False, result="conflict")
+    source.write_text(json.dumps(dict(original, account="B")))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(receipt)
+    assert exc.value.code == 2
+    assert before == db.read_bytes()
+
+
+def test_receipts_upgrade_legacy_only_on_success(staged, capsys):
+    from contextlib import closing
+    import sqlite3
+
+    db, _, _, source, batch = staged
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE old AS SELECT id,cursor,as_of,positions,accepted,duplicates FROM pages")
+        conn.execute("DROP TABLE pages")
+        conn.execute("CREATE TABLE pages(id INTEGER PRIMARY KEY,cursor TEXT UNIQUE,as_of INTEGER,"
+                     "positions TEXT,accepted TEXT,duplicates INTEGER)")
+        conn.execute("INSERT INTO pages SELECT * FROM old")
+        conn.execute("DROP TABLE old")
+    receipt = ["receipt", str(db), str(source)]
+    check = ["check", str(db), str(source), "--max-age", "10"]
+    before = db.read_bytes()
+    with pytest.raises(SystemExit) as exc:
+        cli.main(receipt)
+    assert exc.value.code == 2 and "人工核对" in capsys.readouterr().err
+    assert before == db.read_bytes()
+    next_batch = dict(batch, previous="p1", cursor="p2", as_of=129, fills=[])
+    source.write_text(json.dumps(dict(next_batch, positions=[])))
+    assert cli.main(check) == 1
+    with closing(sqlite3.connect(db)) as conn:
+        assert not sync._has_receipts(conn)
+    source.write_text(json.dumps(next_batch))
+    assert cli.main(check) == 0
+    assert cli.main(receipt) == 0
+    source.write_text(json.dumps(batch))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(receipt)
+    assert exc.value.code == 2 and "人工核对" in capsys.readouterr().err
+    assert sync.verify(db)["batches"] == 2

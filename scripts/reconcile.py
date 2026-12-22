@@ -86,6 +86,8 @@ def run(args):
         from data.ledger_comparison import compare
         return compare(path, args.book, args.alias, args.timezone, cursor=args.cursor,
                        history=args.history, ledger_at=args.ledger_at)
+    if args.action == "receipt":
+        return sync.receipt(path, _load(args.file, Batch).page())
     if args.action == "verify":
         return sync.verify(path)
     if args.action == "init":
@@ -111,11 +113,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="离线持仓与成交核对，不写入交易账本")
     operations = parser.add_subparsers(dest="action", required=True)
     for name, title in [("init", "建立独立期初"), ("check", "核对下一批成交与持仓"),
-                        ("status", "查询上次尝试与成功位置"),
+                        ("status", "查询上次尝试与成功位置"), ("receipt", "只读确认指定文件是否已成功保存"),
                         ("compare", "对照指定分户的持仓与逐笔成交"), ("verify", "只读复核所有已保存批次")]:
         cmd = operations.add_parser(name, help=title)
         cmd.add_argument("db", type=Path, help="独立文件，后缀 .recon.db")
-        if name in ("init", "check"):
+        if name in ("init", "check", "receipt"):
             cmd.add_argument("file", type=Path, help="本地 UTF-8 JSON")
         if name == "status":
             cmd.add_argument("--history", action="store_true", help="列出成功批次和核对尝试，不输出持仓和成交明细")

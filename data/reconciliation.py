@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from importlib import import_module
+import hashlib
 import json
 import sqlite3
 
@@ -168,9 +169,46 @@ def initialize(path, scope, since, positions):
         db.execute("INSERT INTO origin VALUES (?,?,?,?,?)", (scope.source, scope.account,
                    scope.currency, since, json.dumps(positions)))
         db.execute("""CREATE TABLE pages(id INTEGER PRIMARY KEY,cursor TEXT UNIQUE,
-                   as_of INTEGER,positions TEXT,accepted TEXT,duplicates INTEGER)""")
+                   as_of INTEGER,positions TEXT,accepted TEXT,duplicates INTEGER,receipt TEXT)""")
         db.execute("""CREATE TABLE attempts(id INTEGER PRIMARY KEY,previous TEXT,
                    result TEXT,recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+
+
+def _has_receipts(db):
+    return any(row[1] == "receipt" for row in db.execute("PRAGMA table_info(pages)"))
+
+
+def _receipt_digest(page, accepted, duplicates):
+    # Include the original ordered input (even discarded duplicates) and
+    # the saved projection. Whitespace and JSON object key order are irrelevant.
+    data = ["v1", page.scope.source, page.scope.account, page.scope.currency,
+            page.previous, page.cursor, page.as_of, page.complete, page.positions,
+            page.fills, accepted, duplicates]
+    return hashlib.sha256(json.dumps(data, separators=(",", ":")).encode()).hexdigest()
+
+
+def receipt(path, page):
+    """Resolve an uncertain local commit without submitting the file again."""
+    with _reader(path) as db:
+        replay = _verified(db)
+        if page.scope != replay.scope:
+            raise ValueError("批次来源、账户或币种与期初不一致")
+        if not _identifier(page.cursor) or page.complete is not True:
+            raise ValueError("请提供完整批次和有效的同步位置")
+        saved = next((p for p, _ in replay.checkpoints if p.cursor == page.cursor), None)
+        if saved is None:
+            return dict(cursor=page.cursor, result="not_found", matched=False)
+        digest = None
+        if _has_receipts(db):
+            digest, duplicates = db.execute("SELECT receipt,duplicates FROM pages WHERE cursor=?",
+                                            (page.cursor,)).fetchone()
+        if digest is None:
+            raise ValueError("该批次没有文件回执，无法确认原始内容，请人工核对")
+        if (page.previous, page.as_of, page.positions) != (saved.previous, saved.as_of, saved.positions) or (
+                digest != _receipt_digest(page, saved.fills, duplicates)):
+            return dict(cursor=page.cursor, result="conflict", matched=False)
+        return dict(cursor=page.cursor, result="confirmed", matched=True, accepted=len(saved.fills),
+                    duplicates=duplicates, recorded_at_utc=replay.recorded_at[page.cursor])
 
 
 def _checkpoint(db):
@@ -229,15 +267,18 @@ def advance(path, scope, authorized, read_page, clock, max_age):
                     raise ValueError("核对进度已变化，请重试")
                 accepted, duplicates, gaps = _core().reconcile_fills(
                     replay.opening, list(page.positions), replay.history, list(page.fills), replay.since, page.as_of)
+                payload = [page.fills[i] for i in accepted]
+                digest = _receipt_digest(page, payload, duplicates) if not gaps else None
                 _check(scope, authorized)
                 _validate(page, scope, previous, last, clock(), max_age)
                 if gaps:
                     db.execute("INSERT INTO attempts(previous,result) VALUES (?,'mismatch')", (previous,))
                     return dict(cursor=previous, gaps=gaps, accepted=0, duplicates=duplicates)
-                payload = [page.fills[i] for i in accepted]
-                db.execute("""INSERT INTO pages(cursor,as_of,positions,accepted,duplicates)
-                              VALUES (?,?,?,?,?)""", (page.cursor, page.as_of, json.dumps(page.positions),
-                              json.dumps(payload), duplicates))
+                if not _has_receipts(db):
+                    db.execute("ALTER TABLE pages ADD COLUMN receipt TEXT")
+                db.execute("""INSERT INTO pages(cursor,as_of,positions,accepted,duplicates,receipt)
+                              VALUES (?,?,?,?,?,?)""", (page.cursor, page.as_of, json.dumps(page.positions),
+                              json.dumps(payload), duplicates, digest))
                 db.execute("INSERT INTO attempts(previous,result) VALUES (?,'matched')", (previous,))
             return dict(cursor=page.cursor, gaps=[], accepted=len(payload), duplicates=duplicates)
         except (TimeoutError, ConnectionError, PermissionError, ValueError, TypeError,
