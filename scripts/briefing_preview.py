@@ -1,4 +1,4 @@
-"""Local manual briefing review. Never calls a model or sends a notification."""
+"""Read-only review with optional local model assistance. No delivery."""
 import argparse
 from datetime import date, datetime
 import json
@@ -32,7 +32,7 @@ def _summary(report):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="只读人工复核预览，不调用模型或发送消息")
+    parser = argparse.ArgumentParser(description="只读复核预览，默认不调用模型，不发送消息")
     parser.add_argument("db", type=Path, help="本地研究库")
     parser.add_argument("--day", type=date.fromisoformat, required=True, help="新加坡业务日 YYYY-MM-DD")
     parser.add_argument("--slot", choices=["08:00", "14:00"], required=True)
@@ -41,7 +41,10 @@ def main(argv=None):
     parser.add_argument("--details", action="store_true", help="包含原文、来源、证据全文及人工核对内容")
     parser.add_argument("--alerts", action="store_true", help="列出仍存在的证据质量提醒，需 pios_core 0.12.0")
     parser.add_argument("--alerts-since", type=datetime.fromisoformat, help="仅列出此带时区时点后新出现的活跃提醒")
+    parser.add_argument("--ollama", metavar="MODEL", help="将所引证据摘录提交给本机 Ollama 生成草稿，需 --details")
     args = parser.parse_args(argv)
+    if args.ollama is not None and not args.details:
+        parser.error("模型草稿包含证据原文，请明确指定 --details")
     try:
         report = preview(args.db.resolve(), args.day.isoformat(), args.slot, args.version, as_of=args.as_of,
                          alerts=args.alerts, alerts_since=args.alerts_since)
@@ -50,6 +53,12 @@ def main(argv=None):
     except (OSError, sqlite3.Error, ValueError, KeyError, RecursionError,
             TypeError, AttributeError, OverflowError):
         parser.error("无法生成预览，请检查研究库路径、归档内容与引用格式")
+    if args.ollama is not None:
+        from functools import partial
+        from api.services.briefing_assistant import assist
+        from api.services.briefing_ollama import generate
+
+        report = assist(report, partial(generate, args.ollama))
     print(json.dumps(report if args.details else _summary(report), ensure_ascii=False))
     return 0
 
