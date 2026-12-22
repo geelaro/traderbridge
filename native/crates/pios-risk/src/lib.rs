@@ -4,6 +4,7 @@ pub mod evidence;
 pub mod exposure;
 pub mod performance;
 pub mod research;
+pub mod sim_notices;
 pub mod stress;
 use pios_types::{Money, RiskPercent};
 
