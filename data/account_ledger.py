@@ -58,7 +58,9 @@ def transaction(path, *, write=False, create=False):
                 expected.add("pios_opportunity_reviews")
             if version >= 9:
                 expected.add("pios_stress")
-            if version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10) or tables != expected:
+            if version >= 11:
+                expected.add("pios_journal")
+            if version not in range(1, 12) or tables != expected:
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
@@ -537,3 +539,51 @@ def check_stress(db):
                 or len(item["comparison"]) != 3 or len(item["inputs"]["shocks"]) != 5):
             raise ValueError("压力试算记录与估值版本不一致")
         last[version] = key
+
+
+def enable_journal(db):
+    enable_multi(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] == 10:
+        db.execute("""CREATE TABLE pios_journal (
+            id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('diary','rule')),
+            subject TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>0),
+            review_id INTEGER REFERENCES pios_opportunity_reviews(id),
+            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
+            UNIQUE(kind,subject,version))""")
+        db.execute("PRAGMA user_version=11")
+
+
+def journal(db):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 11:
+        return []
+    return [dict(row, snapshot=json.loads(row["snapshot"]))
+            for row in db.execute("SELECT * FROM pios_journal ORDER BY id DESC")]
+
+
+def append_journal(db, snap, stamp):
+    enable_journal(db)
+    return db.execute("""INSERT INTO pios_journal(kind,subject,version,review_id,snapshot,recorded_at)
+                         VALUES (?,?,?,?,?,?)""", (snap["kind"], snap["subject"], snap["previous"]+1,
+                         snap["review_id"], json.dumps(snap, ensure_ascii=False), stamp)).lastrowid
+
+
+def check_journal(db):
+    history = {}
+    proposals = {r["id"]: r["snapshot"]["note"].get("proposal") for r in opportunity_reviews(db)}
+    for row in reversed(journal(db)):
+        snap = row["snapshot"]
+        revisions = history.setdefault((row["kind"], row["subject"]), [])
+        if (any(row[k] != snap[k] for k in ("kind", "subject", "review_id"))
+                or row["version"] != len(revisions)+1 or snap["previous"] != len(revisions)
+                or snap["effective"] > row["recorded_at"][:10] or not snap["text"].strip()):
+            raise ValueError("知识记录版本或日期不一致")
+        if row["kind"] == "rule":
+            source = snap.get("restore")
+            if (snap["effective"] != row["recorded_at"][:10] or snap.get("approved") is not True
+                    or proposals.get(row["review_id"]) != snap["text"]
+                    or (source is not None and (not 1 <= source <= len(revisions)
+                        or revisions[source-1]["review_id"] != snap["review_id"]))):
+                raise ValueError("原则与原提案不一致")
+        elif (row["subject"] != snap["effective"] or not 0 <= snap["minutes"] <= 1440):
+            raise ValueError("投资日记日期或用时无效")
+        revisions.append(row)

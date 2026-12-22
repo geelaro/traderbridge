@@ -15,6 +15,8 @@ from api.schemas.sim_orders import Fill, Order, Reduction, Unmatched
 from api.services import portfolio_performance, comparison, decisions, position_size, sim_orders, sim_plans
 from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
 from api.schemas.budget import Change
+from api.schemas import journal as journal_schema
+from api.services import journal
 from api.schemas.wealth import Proposal
 from api.schemas.exposure import Exposure
 from api.schemas.stress import Scenario, Decision as StressDecision
@@ -183,6 +185,21 @@ def confirm_plan(body: local_actions.Confirmation, path=Depends(owner_book), cac
 @router.post("/sim-plans/{plan_id}/check", dependencies=local)
 def check_plan(plan_id: int, body: Observation, path=Depends(owner_book), cache=Depends(get_cache)):
     return sim_plans.check(path, cache.db_path, plan_id, body)
+
+
+@router.get("/journal")
+def journal_board(path=Depends(owner_book)):
+    return journal.board(path)
+
+
+@router.post("/journal/preview", dependencies=local)
+def preview_journal(body: journal_schema.Diary | journal_schema.Rule, path=Depends(owner_book)):
+    return journal.preview(path, body)
+
+
+@router.post("/journal/confirm", dependencies=local)
+def confirm_journal(body: journal_schema.Confirmation, path=Depends(owner_book)):
+    return journal.confirm(path, body)
 
 
 @router.post("/{account}/preview", dependencies=local)
