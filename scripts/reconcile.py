@@ -1,0 +1,137 @@
+"""Reconcile explicitly supplied local JSON snapshots. Never contacts a broker."""
+import argparse
+from dataclasses import asdict
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import time
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from data import reconciliation as sync
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Position(Record):
+    symbol: str
+    quantity: str
+
+
+class Snapshot(Record):
+    source: str
+    account: str
+    currency: str = Field(pattern="^[A-Z]{3}$")
+    as_of: int = Field(ge=0, lt=2**63-1)
+    positions: list[Position]
+
+    def scope(self):
+        return sync.Scope(self.source, self.account, self.currency)
+
+    def marks(self):
+        return tuple((p.symbol, p.quantity) for p in self.positions)
+
+
+class Fill(Record):
+    reference: str
+    version: int = Field(gt=0, lt=2**32)
+    symbol: str
+    at: int = Field(ge=0, lt=2**63)
+    side: Literal["buy", "sell"]
+    quantity: str
+    price: str
+    fee: str
+
+
+class Batch(Snapshot):
+    previous: str
+    cursor: str
+    complete: bool
+    fills: list[Fill]
+
+    def page(self):
+        return sync.Page(self.scope(), self.previous, self.cursor, self.as_of, self.complete, self.marks(),
+                         tuple((f.reference, f.version, f.symbol, f.at, f.side, f.quantity, f.price, f.fee)
+                               for f in self.fills))
+
+
+def _unique(items):
+    obj = dict(items)
+    if len(obj) != len(items):
+        raise ValueError("JSON 中存在重复字段")
+    return obj
+
+
+def _load(path, model):
+    if not path.is_file():
+        raise ValueError("请选择本地 JSON 文件")
+    with path.open(encoding="utf-8-sig") as source:
+        return model.model_validate(json.load(source, object_pairs_hook=_unique))
+
+
+def _now():
+    return int(time.time())
+
+
+def run(args):
+    path = args.db
+    if not path.name.endswith(".recon.db"):
+        raise ValueError("独立核对文件须以 .recon.db 结尾")
+    if args.action == "verify":
+        return sync.verify(path)
+    if args.action == "init":
+        opening = _load(args.file, Snapshot)
+        if opening.as_of > _now():
+            raise ValueError("期初不能来自未来")
+        sync.initialize(path, opening.scope(), opening.as_of, opening.marks())
+    result = sync.status(path)
+    scope = result.pop("scope")
+    if args.action == "check":
+        if args.max_age < 0:
+            raise ValueError("快照有效秒数不能为负")
+        # The command grants one local file read only. There is no remote adapter.
+        def read_page(key, previous):
+            return _load(args.file, Batch).page()
+
+        outcome = sync.advance(path, scope, lambda key: key == scope, read_page, _now, args.max_age)
+        return dict(outcome, matched=not outcome["gaps"])
+    return dict(result, scope=asdict(scope))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="离线持仓与成交核对，不写入交易账本")
+    operations = parser.add_subparsers(dest="action", required=True)
+    for name, title in [("init", "建立独立期初"), ("check", "核对下一批成交与持仓"),
+                        ("status", "查询上次尝试与成功位置"), ("verify", "只读复核所有已保存批次")]:
+        cmd = operations.add_parser(name, help=title)
+        cmd.add_argument("db", type=Path, help="独立文件，后缀 .recon.db")
+        if name in ("init", "check"):
+            cmd.add_argument("file", type=Path, help="本地 UTF-8 JSON")
+        if name == "check":
+            cmd.add_argument("--max-age", type=int, required=True, help="允许的最大快照年龄（秒）")
+    args = parser.parse_args(argv)
+    try:
+        result = run(args)
+    except FileExistsError:
+        parser.error("目标已存在，请选择新的核对文件")
+    except ValidationError as exc:
+        error = exc.errors(include_input=False)[0]
+        # Never echo the provided values or unexpected keys.
+        location = ".".join(str(k) for k in error["loc"] if isinstance(k, int) or k in
+                            (Batch.model_fields.keys() | Position.model_fields.keys() | Fill.model_fields.keys()))
+        parser.error(f"请检查 JSON 字段格式（{location or '根对象'}）")
+    except (OSError, sqlite3.Error, UnicodeError, json.JSONDecodeError, TypeError, OverflowError, RecursionError):
+        parser.error("无法读取或保存，请检查文件路径、核对库结构及 JSON 格式")
+    except (ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(result, ensure_ascii=False))
+    return 1 if result.get("gaps") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
