@@ -150,3 +150,51 @@ def test_receipt_reuse_across_days_and_clock_rollback(tmp_path):
     with pytest.raises(ValueError, match="顺序"):
         store.reserve_delivery(path, "2026-01-06", "08:00", 1, "fixture")
     assert path.read_bytes() == before
+
+
+def test_manual_receipt_is_bound_to_original_attempt(tmp_path):
+    import json
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    path = tmp_path / "briefing.db"
+    save(path)
+    args = path, DAY, "08:00"
+    store.reserve_delivery(*args, 1, "fixture")
+    save(path, digest="v2")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "briefing_receipt.py"
+
+    def run(evidence="private-id\n", code=2, **changes):
+        options = dict(destination="fixture", day=DAY, slot="08:00", version="1", attempt="1", result="delivered")
+        options.update(changes)
+        cmd = [sys.executable, str(script), path.name]
+        for key, value in options.items():
+            cmd.extend(["--" + key, value])
+        before = path.read_bytes()
+        proc = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True,
+                              encoding="utf-8", input=evidence, timeout=15)
+        assert proc.returncode == code, proc.stderr
+        assert "private" not in proc.stdout + proc.stderr
+        if code:
+            assert path.read_bytes() == before
+        else:
+            return json.loads(proc.stdout)
+
+    run(destination="other")
+    run(day="2026-01-06")
+    run(slot="14:00")
+    run(version="2")
+    run(attempt="2")
+    run(evidence="private-one\nprivate-two\n")
+    run(evidence="")
+    assert store.delivery_status(path, "fixture")[0]["status"] == "unknown"
+    assert run(code=0)["changed"]
+    assert not run(code=0)["changed"]
+    run(result="not_delivered")
+    run(evidence="private-other")
+    status = store.delivery_status(path, "fixture", day=DAY)[0]
+    assert status["status"] == "not_attempted" and status["latest_attempt"]["result"] == "delivered"
+    assert store.reserve_delivery(*args, 2, "fixture")["reserved"]
+    assert run(version="2", attempt="2", result="not_delivered", evidence="private-no", code=0)["changed"]
+    assert store.delivery_status(path, "fixture", day=DAY)[0]["status"] == "not_delivered"

@@ -1,5 +1,6 @@
 """Append-only Singapore briefing editions in the local research database."""
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 import sqlite3
 
@@ -222,7 +223,15 @@ def reserve_delivery(path, day, slot, version, destination):
         return dict(attempt=key, version=version, status="unknown", reserved=True)
 
 
-def resolve_delivery(path, attempt, result, evidence):
+@dataclass(frozen=True)
+class DeliveryTarget:
+    destination: str
+    day: str
+    slot: str
+    version: int
+
+
+def resolve_delivery(path, attempt, result, evidence, *, expected=None):
     """Record a verified receipt reference, never infer success from content generation."""
     if result not in ("delivered", "not_delivered") or not _valid_evidence(evidence):
         raise ValueError("须核实是否送达并提供回执依据")
@@ -234,6 +243,9 @@ def resolve_delivery(path, attempt, result, evidence):
         row = db.execute("SELECT * FROM briefing_attempts WHERE id=?", (attempt,)).fetchone()
         if row is None:
             raise ValueError("没有该次投递记录")
+        if expected is not None and expected != DeliveryTarget(
+                row["destination"], row["day"], row["slot"], row["version"]):
+            raise ValueError("目标、日期、时段或版本与投递尝试不匹配")
         _checked_latest(db, row["day"], row["slot"], row["destination"])
         if row["result"] is not None:
             if row["result"] != result or row["evidence"] != evidence:
