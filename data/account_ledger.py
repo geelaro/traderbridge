@@ -322,6 +322,42 @@ def sim_notice_history(db, plan_id, through):
     return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
 
 
+def sim_notice_page(db, after, through, limit):
+    """Read a bounded global page plus one predecessor per plan in the same snapshot."""
+    if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+        return None if after or through else (0, 0, {})
+    if through is None:
+        through = db.execute("SELECT coalesce(max(id),0) FROM pios_sim_checks").fetchone()[0]
+    if after > through or any(
+            key and not db.execute("SELECT 1 FROM pios_sim_checks WHERE id=?", (key,)).fetchone()
+            for key in (after, through)):
+        return None
+
+    rows = db.execute("""WITH page AS (
+            SELECT id,plan_id FROM pios_sim_checks
+            WHERE id>:after AND id<=:through ORDER BY id LIMIT :limit
+        ), selected AS (
+            SELECT id FROM page
+            UNION ALL
+            SELECT (SELECT id FROM pios_sim_checks
+                    WHERE plan_id=t.plan_id AND id<=:after ORDER BY id DESC LIMIT 1)
+            FROM (SELECT DISTINCT plan_id FROM page) t
+        )
+        SELECT c.id,c.plan_id,c.snapshot,c.recorded_at,p.decision_id,d.asset
+        FROM selected s JOIN pios_sim_checks c ON c.id=s.id
+        LEFT JOIN pios_sim_plans p ON p.id=c.plan_id
+        LEFT JOIN pios_decisions d ON d.id=p.decision_id
+        ORDER BY c.id""", dict(after=after, through=through, limit=limit))
+    groups = {}
+    cursor = after
+    for row in rows:
+        if not row["asset"]:
+            raise ValueError("模拟检查缺少关联计划或决策")
+        groups.setdefault(row["plan_id"], []).append(dict(row, snapshot=json.loads(row["snapshot"])))
+        cursor = row["id"]
+    return cursor, through, groups
+
+
 def check_sim_plans(db):
     history = {r["id"]: r for r in decisions(db)}
     for row in sim_plans(db):
