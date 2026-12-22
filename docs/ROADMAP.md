@@ -6,7 +6,7 @@
 
 **首个目标**是用一个观察标的走完从账户预算、研究证据、投资判断到模拟成交和复盘的全过程。几个月后仍能解释当时为什么交易或放弃。Watchlist 回放产生的策略持仓仅供交易参考。真实持仓先手工录入，[真实持仓复盘卡](local_api.md#真实持仓复盘卡)只使用有效的手工账本记录，交易决定由用户作出。
 
-**进展（2026-12-22）** [R06A 机会池与三情景分析](pios/pios-progress.md#r06a-机会池验收)与 [R06B 六关决策和人工批准](pios/pios-progress.md#r06b-六关决策验收)通过本机样本验收，[R06C 仓位试算](pios/pios-progress.md#r06c-技术验证)已通过 Linux 本机验证，Windows 待验。[R07A 手工模拟计划](pios/pios-progress.md#r07a-手工模拟计划进展)与 [R07B 模拟订单](pios/pios-progress.md#r07b-模拟订单验收)通过本机样本验收。[R08A 机会复盘与周报](pios/pios-progress.md#r08a-机会复盘验收)与 [R08B 八步验收](pios/r08b-validation.md)通过本机样本验证，MVP 16/16。[R09A ETF 穿透](pios/pios-progress.md#r09a-etf-穿透验收)与 [R09B 压力测试及再平衡](pios/pios-progress.md#r09b-压力测试验收)通过双账户样例，未实账验证。[R10A 宏观与行业](pios/pios-progress.md#r10a-宏观与行业验收)通过本机样本验收，累计 19/28。下一步 R10B 公司深研与财报预期差。
+**进展（2026-12-22）** [R06A 机会池与三情景分析](pios/pios-progress.md#r06a-机会池验收)与 [R06B 六关决策和人工批准](pios/pios-progress.md#r06b-六关决策验收)通过本机样本验收，[R06C 仓位试算](pios/pios-progress.md#r06c-技术验证)已通过 Linux 本机验证，Windows 待验。[R07A 手工模拟计划](pios/pios-progress.md#r07a-手工模拟计划进展)与 [R07B 模拟订单](pios/pios-progress.md#r07b-模拟订单验收)通过本机样本验收。[R08A 机会复盘与周报](pios/pios-progress.md#r08a-机会复盘验收)与 [R08B 八步验收](pios/r08b-validation.md)通过本机样本验证，MVP 16/16。[R09A ETF 穿透](pios/pios-progress.md#r09a-etf-穿透验收)与 [R09B 压力测试及再平衡](pios/pios-progress.md#r09b-压力测试验收)通过双账户样例，未实账验证。[R10A 宏观与行业](pios/pios-progress.md#r10a-宏观与行业验收)与 [R10B 公司深研及财报预期差](pios/pios-progress.md#r10b-公司深研验收)通过本机样本验收，累计 20/28。下一步 R11A 多机会比较与批准复核。
 
 **R06C · Rust First。** 新增仓位、风险、模拟订单及组合穿透核心直接使用 Rust，PyO3/maturin 供现有 FastAPI 共用。新增功能以契约和黄金样本验收，既有 Python 实现按性能证据迁移。R06C 单独核算工时，不改变 28 项业务口径。
 
