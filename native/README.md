@@ -17,7 +17,7 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.9.1
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.10.0
 pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta')); print(m.__version__)"
 pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
@@ -68,3 +68,5 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 0.9.0 增加 `portfolio_returns`。按升序输入日序号、日终净值、当日净外部流入、同日基准收盘价。金额为六位小数十进制字符串，流入为正，流出为负。期初已包含当日现金流。缺外部流量日估值保留盈亏和可解的年化资金加权收益。比率以小数表示。内部收益率按实际天数和 365 日年基准求解，仅接受期间资金余额非负、对数年增长因子在 [-25,25] 内且终值核对通过的解。
 
 0.9.1 增加 `scenario_calibration`。三种情景依次为悲观、基准、乐观。逐例传入合计 100 的百分数字符串和实际分类下标，返回每类平均预测概率、观察频率、95% Wilson 区间下限和上限。无样本返回空列表。
+
+0.10.0 增加 `reconcile_fills`，仅在隔离核对中使用。调用方限定同一来源、账户、币种和标的命名空间。输入期初与期末数量、已存和新增成交、起止时点（UTC 秒，左开右闭）。成交按来源编号及连续修订版本去重，价格、费用或数量同版冲突时报错。仅最新版本参与数量核对，输出新增行下标、重复数和差异，不生成流水。暂不支持空头、公司行动、成交撤销或跨币种对账。

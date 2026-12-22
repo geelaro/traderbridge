@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(reconcile_fills, module)?)?;
     module.add_function(wrap_pyfunction!(scenario_calibration, module)?)?;
     module.add_function(wrap_pyfunction!(sum_amounts, module)?)?;
     module.add_function(wrap_pyfunction!(return_attribution, module)?)?;
@@ -476,4 +477,58 @@ fn scenario_calibration(samples: Vec<([String; 3], usize)>) -> PyResult<Vec<(f64
         .collect::<Result<Vec<_>, &'static str>>()
         .map_err(PyValueError::new_err)?;
     pios_risk::performance::calibration(rows).map_err(PyValueError::new_err)
+}
+
+type RawFill = (String, u32, String, u64, String, String, String, String);
+type MatchResult = (Vec<usize>, usize, Vec<(String, String, String)>);
+
+#[pyfunction]
+fn reconcile_fills(
+    opening: Vec<(String, String)>,
+    snapshot: Vec<(String, String)>,
+    history: Vec<RawFill>,
+    batch: Vec<RawFill>,
+    since: u64,
+    as_of: u64,
+) -> PyResult<MatchResult> {
+    use pios_execution::reconcile::{reconcile, Fill};
+    use pios_types::Money;
+    let marks = |rows: Vec<(String, String)>| {
+        rows.into_iter()
+            .map(|(symbol, value)| Ok((symbol, value.parse::<Money>()?)))
+            .collect::<Result<Vec<_>, &'static str>>()
+            .map_err(PyValueError::new_err)
+    };
+    let parse = |rows: Vec<RawFill>| {
+        rows.into_iter()
+            .map(|(reference, version, symbol, at, side, q, p, f)| {
+                let buy = match side.as_str() {
+                    "buy" => true,
+                    "sell" => false,
+                    _ => return Err("成交方向无效"),
+                };
+                Ok(Fill {
+                    reference,
+                    version,
+                    symbol,
+                    at,
+                    buy,
+                    quantity: q.parse()?,
+                    price: p.parse()?,
+                    fee: f.parse()?,
+                })
+            })
+            .collect::<Result<Vec<_>, &'static str>>()
+            .map_err(PyValueError::new_err)
+    };
+    let result = reconcile(
+        marks(opening)?,
+        marks(snapshot)?,
+        &parse(history)?,
+        &parse(batch)?,
+        since,
+        as_of,
+    )
+    .map_err(PyValueError::new_err)?;
+    Ok((result.accepted, result.duplicates, result.gaps))
 }
