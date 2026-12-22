@@ -103,3 +103,34 @@ def test_validation_and_permissions(client):
                     dict(content="x"*200001), dict(version=1)]:
         assert c.post(URL+"/preview", json=dict(MORNING, **changes)).status_code == 422
     assert not c.path.exists()
+
+
+def test_offline_delivery_restart_and_correction(client):
+    from concurrent.futures import ThreadPoolExecutor
+    from data.briefings import reserve_delivery, resolve_delivery
+
+    c = client
+    confirm(c, preview(c, MORNING))
+    args = (c.path, DAY, "08:00")
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        replies = list(workers.map(lambda _: reserve_delivery(*args, 1, "fixture"), range(2)))
+    assert sum(r["reserved"] for r in replies) == 1
+    assert all(r["status"] == "unknown" and r["attempt"] == 1 for r in replies)
+    confirm(c, preview(c, dict(MORNING, content="更正样例")))
+    assert reserve_delivery(*args, 2, "fixture") == dict(attempt=1, version=1, status="unknown", reserved=False)
+    assert resolve_delivery(c.path, 1, "delivered", "test-1")
+    assert not resolve_delivery(c.path, 1, "delivered", "test-1")
+    with pytest.raises(ValueError):
+        resolve_delivery(c.path, 1, "not_delivered", "conflict")
+    with pytest.raises(ValueError):
+        reserve_delivery(*args, 1, "fixture")
+    assert reserve_delivery(*args, 2, "fixture")["reserved"]
+    assert resolve_delivery(c.path, 2, "not_delivered", "rejected")
+    retry = reserve_delivery(*args, 2, "fixture")
+    assert retry["attempt"] == 3 and retry["reserved"]
+    with pytest.raises(ValueError):
+        resolve_delivery(c.path, 3, "delivered", "test-1")
+    assert resolve_delivery(c.path, 3, "delivered", "test-2")
+    assert not reserve_delivery(*args, 2, "fixture")["reserved"]
+    confirm(c, preview(c, NOON))
+    assert reserve_delivery(c.path, DAY, "14:00", 1, "fixture")["reserved"]
