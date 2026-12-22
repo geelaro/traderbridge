@@ -1,5 +1,6 @@
 //! Single-currency long sizing. No leverage or fractional shares.
 pub mod exposure;
+pub mod stress;
 use pios_types::{Money, RiskPercent};
 
 pub struct LongPlan {

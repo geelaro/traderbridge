@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(look_through, module)?)?;
+    module.add_function(wrap_pyfunction!(stress_balance, module)?)?;
     module.add_function(wrap_pyfunction!(original_value, module)?)?;
     module.add_function(wrap_pyfunction!(size_long, module)?)?;
     module.add_function(wrap_pyfunction!(check_long_band, module)?)?;
@@ -214,4 +215,64 @@ fn look_through(
 #[pyfunction]
 fn original_value(quantity: &str, price: &str) -> PyResult<String> {
     pios_types::original_value(quantity, price).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+#[pyo3(signature=(*, net, cash, adjustable, target, manual, shocks))]
+fn stress_balance(
+    py: Python<'_>,
+    net: &str,
+    cash: &str,
+    adjustable: Vec<String>,
+    target: &str,
+    manual: Option<&str>,
+    shocks: [(String, String, bool); 5],
+) -> PyResult<Vec<Py<PyDict>>> {
+    use pios_risk::stress::{Plan, Shock};
+    let parse = || -> Result<_, &'static str> {
+        let mut inputs = Vec::new();
+        for (base, drop, affected) in shocks {
+            inputs.push(Shock {
+                base: base.parse()?,
+                drop: drop.parse()?,
+                affected,
+            });
+        }
+        Plan {
+            net: net.parse()?,
+            cash: cash.parse()?,
+            adjustable: pios_risk::stress::eligible(adjustable)?,
+            target: if target == "0" {
+                None
+            } else {
+                Some(target.parse()?)
+            },
+            manual: manual.map(str::parse).transpose()?,
+            shocks: inputs.try_into().map_err(|_| "需要五项冲击")?,
+        }
+        .compare()
+    };
+    let mut output = Vec::new();
+    for c in parse().map_err(PyValueError::new_err)? {
+        let row = PyDict::new(py);
+        row.set_item("holding", c.holding.to_string())?;
+        row.set_item("cash", c.cash.to_string())?;
+        row.set_item("weight_pct", c.weight_pct)?;
+        row.set_item("gap", c.gap.to_string())?;
+        row.set_item("direction", c.direction)?;
+        let losses = PyDict::new(py);
+        for (key, (base, loss, pct)) in ["stock", "market", "rates", "tech", "liquidity"]
+            .into_iter()
+            .zip(c.losses)
+        {
+            let item = PyDict::new(py);
+            item.set_item("base", base.to_string())?;
+            item.set_item("loss", loss.to_string())?;
+            item.set_item("pct", pct)?;
+            losses.set_item(key, item)?;
+        }
+        row.set_item("losses", losses)?;
+        output.push(row.unbind());
+    }
+    Ok(output)
 }

@@ -6,9 +6,9 @@
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.4.0
-pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value); print(m.__version__)"
-pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/test_native_exposure.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.5.0
+pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance); print(m.__version__)"
+pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
 
 - `daily_grid` 是默认构建目标。它沿用独立进程和 TBG1，默认回测仍走 Python。
@@ -37,3 +37,9 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 0.4.0 新增 look_through。输入已保存估值版本的正净值（未知或非正时为空）、按账户列出的证券市值、按基金分组的底层权重和按股票提供的分类。仅对已折算的长仓证券做一层替换，现金、负债及其他资产保留在原净值中。金额使用基准币种，精确到百万分之一，超精度拒绝。权重以百分数表示，最多四位小数。按基金先合并市值再按代码顺序对累计权重向下取整，差额归入待穿透，禁止超配或重复成分。多因子可重叠。分类缺失单列未知。净值占比为百分数，保留四位小数，向下取整。
 
 独立样例为 NVDA 1000、ETF 5000（NVDA 8%）、现金 4000。净值 10000，证券合计 6000，NVDA 1400（14%），剩余 4600 未披露。缺失权重时仅确认 1000，待穿透 5000。
+
+## 单股再平衡与压力契约
+
+0.5.0 增加 stress_balance。输入正净值、扣除预留后的可用现金、可卖直持金额、目标净值占比、可选人工调整后的可卖账户持仓金额，以及五组独立的（冲击基数、跌幅百分数、是否受该股票调整影响）。基数来自同一穿透报告。按单一股票、全市场、利率敏感因子、科技估值因子、全体证券流动性折价分别计算。利率情景的输入是敏感资产假设跌幅，不能直接传入基点。金额沿用六位小数，比例四位，向下取整。以现金等额调整可投资直持金额，不改变净值或 ETF，禁止透支。未知敞口不推算因子和单股损失。
+
+样例净值 10000、现金 4000、直持 1000、间接 400，目标 10%。单股跌幅 30% 下，当前损失 420，建议直持降至 600、现金 4400、损失 300。若手工改为直持 800，则现金 4200、损失 360。
