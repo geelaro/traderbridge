@@ -242,3 +242,39 @@ pub fn attribution(
         costs: signed(sum(fees)?)?,
     })
 }
+
+/// Mean stated probability, realized frequency and Wilson 95% interval per scenario.
+pub fn calibration(
+    samples: Vec<([Money; 3], usize)>,
+) -> Result<Vec<(f64, f64, f64, f64)>, &'static str> {
+    if samples.is_empty() {
+        return Ok(vec![]);
+    }
+    let n = samples.len() as f64;
+    let mut totals = [0u128; 3];
+    let mut actual = [0u64; 3];
+    for (probabilities, index) in samples {
+        if index >= 3 || probabilities.iter().map(|p| p.units()).sum::<u128>() != 100_000_000 {
+            return Err("情景概率或实际分类无效");
+        }
+        actual[index] += 1;
+        for (i, p) in probabilities.iter().enumerate() {
+            totals[i] += p.units();
+        }
+    }
+    let z = 1.959963984540054;
+    let adj = z * z / n;
+    Ok((0..3)
+        .map(|i| {
+            let rate = actual[i] as f64 / n;
+            let center = (rate + adj / 2.) / (1. + adj);
+            let half = z * ((rate * (1. - rate) + adj / 4.) / n).sqrt() / (1. + adj);
+            (
+                totals[i] as f64 / (1e8 * n),
+                rate,
+                (center - half).max(0.),
+                (center + half).min(1.),
+            )
+        })
+        .collect())
+}

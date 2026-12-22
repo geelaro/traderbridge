@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(scenario_calibration, module)?)?;
     module.add_function(wrap_pyfunction!(sum_amounts, module)?)?;
     module.add_function(wrap_pyfunction!(return_attribution, module)?)?;
     module.add_function(wrap_pyfunction!(portfolio_returns, module)?)?;
@@ -465,4 +466,14 @@ fn return_attribution(
     result.set_item("residual", a.residual)?;
     result.set_item("costs", a.costs)?;
     Ok(result.unbind())
+}
+
+#[pyfunction]
+fn scenario_calibration(samples: Vec<([String; 3], usize)>) -> PyResult<Vec<(f64, f64, f64, f64)>> {
+    let rows = samples
+        .into_iter()
+        .map(|([a, b, c], i)| Ok(([a.parse()?, b.parse()?, c.parse()?], i)))
+        .collect::<Result<Vec<_>, &'static str>>()
+        .map_err(PyValueError::new_err)?;
+    pios_risk::performance::calibration(rows).map_err(PyValueError::new_err)
 }

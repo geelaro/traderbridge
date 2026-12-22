@@ -34,3 +34,13 @@ def test_attribution_residual_and_turnover():
                                      ["20", "30"], ["100", "150"])
     assert result == dict(sales=3, wins=1, losses=1, avg_win="10.000000", avg_loss="-2.000000",
                           expectancy="2.666667", costs="0.500000", turnover=.2, residual="3.000000")
+
+
+def test_scenario_calibration():
+    core = pytest.importorskip("pios_core")
+    assert core.scenario_calibration([]) == []
+    bear, base, bull = core.scenario_calibration([(["20", "50", "30"], 1)])
+    assert base == pytest.approx((.5, 1, .206549314, 1))
+    assert bear[:2] == (.2, 0) and bull[:2] == (.3, 0)
+    with pytest.raises(ValueError):
+        core.scenario_calibration([(["21", "50", "30"], 2)])
