@@ -43,6 +43,7 @@ def test_offline_cli(local, capsys):
     with pytest.raises(SystemExit) as error:
         cli.main(command)
     assert error.value.code == 2 and source.read_text() == original
+    assert "status" in capsys.readouterr().err
     assert sync.status(db)["batches"] == 1
 
 

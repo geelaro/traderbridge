@@ -134,12 +134,20 @@ def _check(scope, authorized):
 
 
 def _validate(page, scope, previous, last, now, max_age):
-    if page.scope != scope or page.previous != previous or page.complete is not True:
-        raise ValueError("来源、账户、币种、同步位置不符或结果不完整")
+    if page.scope != scope:
+        raise ValueError("批次来源、账户或币种与期初不一致")
+    if page.complete is not True:
+        raise ValueError("批次不完整，请提供完整快照及对应成交")
+    if page.previous != previous:
+        raise ValueError("批次起点与上次成功位置不符，请用 status 核对 cursor，避免重复提交")
     if not _identifier(page.cursor) or page.cursor == previous:
         raise ValueError("缺少新的同步位置")
-    if type(page.as_of) is not int or page.as_of <= last or not 0 <= now-page.as_of <= max_age:
-        raise ValueError("快照过期、乱序或来自未来")
+    if type(page.as_of) is not int or page.as_of <= last:
+        raise ValueError("快照时间须晚于上次成功核对的时点")
+    if page.as_of > now:
+        raise ValueError("快照来自未来，请检查 UTC 秒数")
+    if now-page.as_of > max_age:
+        raise ValueError("快照已过期，请获取符合时效要求的快照")
     _positions(page.positions)
     for ref, version, symbol, at, side, qty, price, fee in page.fills:
         if type(version) is not int or type(at) is not int or not _identifier(ref) or not _identifier(symbol):
