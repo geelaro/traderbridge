@@ -179,11 +179,13 @@ def test_eight_steps_offline_and_restore(book, tmp_path, monkeypatch):
         attempts.append(True)
         pytest.fail("PIOS acceptance attempted an outbound connection")
 
-    monkeypatch.setattr(socket.socket, "connect", offline)
     monkeypatch.setattr("broker.futu.FutuBroker.__init__", offline)
     monkeypatch.setattr("broker.mock.MockBroker.__init__", offline)
     research = tmp_path/"test-research.db"
-    with connect() as c:
+    # Windows asyncio creates a loopback socketpair when TestClient starts.
+    # Keep brokers blocked throughout and deny all connects during API requests.
+    with connect() as c, monkeypatch.context() as network:
+        network.setattr(socket.socket, "connect", offline)
         c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=research)
         day = exercise(c)
         baseline = audit(c, day)
@@ -195,7 +197,8 @@ def test_eight_steps_offline_and_restore(book, tmp_path, monkeypatch):
     with closing(sqlite3.connect(research)) as source, closing(sqlite3.connect(copy)) as target:
         source.backup(target)
     monkeypatch.setenv("TRADERBRIDGE_ACCOUNTS_DB", str(restored))
-    with connect() as restarted:
+    with connect() as restarted, monkeypatch.context() as network:
+        network.setattr(socket.socket, "connect", offline)
         restarted.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=copy)
         assert audit(restarted, day) == baseline
     assert not attempts
