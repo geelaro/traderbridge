@@ -253,6 +253,22 @@ pipenv run python scripts/briefing_preview.py sample.db --day 2026-01-05 --slot 
 
 默认输出引用、状态与缺项。加 `--details` 会包含本版及基线原文、增删行、人工核对内容与证据全文，可能含敏感研究资料，请在私有环境中查看。
 
+#### 本机模型辅助复核
+
+仅在确认本机 Ollama 服务可信且允许其读取所选研究证据后使用。先运行上面的人工预览核对版本和截止时间。以下命令以本机已安装的 GGUF 模型为例，按实际情况替换模型名。程序不下载模型，也不启动 Ollama。
+
+```sh
+pipenv run python scripts/briefing_preview.py sample.db --day 2026-01-05 --slot 14:00 --version 1 --details --ollama qwen3:8b
+```
+
+- 不指定 `--ollama` 时不调用模型。指定后必须同时使用 `--details`，终端输出含完整研究资料。可配合 `--as-of`、`--alerts` 和 `--alerts-since`。
+- 客户端直连 `127.0.0.1:11434`，不走环境代理、不跟随重定向。先用 `/api/show` 核对模型信息，拒绝标为远程或无法确认 GGUF 格式的模型。客户端无法保证本机服务自身的日志留存或转发行为。
+- 送入 `/api/chat` 的研究上下文仅含截止时间及直接引用该版简报的证据序号、修订号、对象、类别、资料状态、可信度、陈述和发布时间。陈述本身可能含敏感内容。来源、记录编号和获取时间由本地程序按引用补回。
+- `mode=assisted` 且 `assistance.status=draft` 表示形成待人工复核的观察、冲突或问题。逐条检查 `note`、`uncertainty` 和 `citations`。程序验证引用版本及引句是否存在于陈述中，不能验证引句是否支持模型的推断。草稿不会覆盖人工判断、改变提醒或触发审批、下单、投递。
+- `mode=manual` 且 `assistance.status=fallback` 表示保留人工预览。原因包括无证据 `no_evidence`、上下文超过 48,000 个 UTF-8 字节 `context_too_large`、套接字超时 `timeout`、模型或协议不可用 `unavailable`、草稿结构或引用校验失败 `invalid_response`。任一条引用失败即丢弃整份草稿。预检和推理的套接字超时分别为 5 秒和 30 秒，不自动重试。
+
+人工预览成功时退出码均为 0，请检查返回字段判断是否获得模型草稿。归档校验失败仍返回 2，不向模型提供数据。
+
 #### 证据质量提醒
 
 安装 [pios_core 0.12.0](../native/README.md) 后，可以在人工预览中查询仍存在的问题。基础预览不依赖扩展。以下第二条命令只列出 08:30 之后新出现、截至 15:00 仍存在的问题。
