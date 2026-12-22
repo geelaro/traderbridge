@@ -130,14 +130,30 @@ def check(path, source, plan_id, observation):
     return dict(id=key, plan_id=plan_id, recorded_at=stamp, **result)
 
 
-def notices(path, plan_id, after=0, through=None):
-    """Replay archived transitions only. Never re-evaluate or authorize a trade."""
+def _notice_core():
     try:
         core = import_module("pios_core")
         if core.API_VERSION != 1 or not callable(core.sim_notice_runs):
             raise AttributeError
     except (ImportError, AttributeError) as exc:
         raise HTTPException(503, "模拟提醒需要 pios_core 0.13.0 或更新版本") from exc
+    return core
+
+
+def _notice_runs(core, rows):
+    checks = []
+    for row in rows:
+        snap = row["snapshot"]
+        if snap["simulation_only"] is not True or datetime.fromisoformat(row["recorded_at"]).tzinfo is None:
+            raise ValueError
+        checks.append((row["id"], snap["status"], snap.get("code"), snap["reason"]))
+    runs = core.sim_notice_runs(checks)
+    return checks, runs
+
+
+def notices(path, plan_id, after=0, through=None):
+    """Replay archived transitions only. Never re-evaluate or authorize a trade."""
+    core = _notice_core()
     try:
         if not path.exists():
             raise HTTPException(404, "模拟计划不存在")
@@ -148,13 +164,7 @@ def notices(path, plan_id, after=0, through=None):
         cursor = rows[-1]["id"] if rows else 0
         if (through is not None and cursor != through) or (after and not any(r["id"] == after for r in rows)):
             raise HTTPException(422, "检查编号不属于该计划或超出查询范围")
-        checks = []
-        for row in rows:
-            snap = row["snapshot"]
-            if snap["simulation_only"] is not True or datetime.fromisoformat(row["recorded_at"]).tzinfo is None:
-                raise ValueError
-            checks.append((row["id"], snap["status"], snap.get("code"), snap["reason"]))
-        runs = core.sim_notice_runs(checks)
+        checks, runs = _notice_runs(core, rows)
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
         raise HTTPException(409, "模拟检查归档异常，请核对检查历史") from exc
 
@@ -169,3 +179,40 @@ def notices(path, plan_id, after=0, through=None):
             ended.append(dict(first_id=first_id, ended_at_id=checks[end][0]))
     return dict(simulation_only=True, historical=True, plan_id=plan_id, after=after,
                 cursor=cursor, started=started, ended=ended)
+
+
+def notice_feed(path, after=0, through=None, limit=100):
+    """Report transitions across plans without loading their complete histories."""
+    core = _notice_core()
+    if not path.exists():
+        raise HTTPException(404, "分户账本不存在")
+    try:
+        with ledger.transaction(path) as db:
+            page = ledger.sim_notice_page(db, after, through, limit)
+        if page is None:
+            raise HTTPException(422, "检查编号不存在或超出查询范围")
+        cursor, through, groups = page
+        events = []
+        for plan_id, rows in groups.items():
+            checks, runs = _notice_runs(core, rows)
+            # One check can end a previous notice and start a different one.
+            changes = {}
+            for start, last, end in runs:
+                if checks[start][0] > after:
+                    changes.setdefault(start, {})["started"] = _notice_ref(checks[start])
+                if end is not None:
+                    changes.setdefault(end, {})["ended"] = _notice_ref(checks[last])
+            for index, change in changes.items():
+                row = rows[index]
+                events.append(dict(check_id=row["id"], plan_id=plan_id, decision_id=row["decision_id"],
+                                   asset_id=row["asset"], recorded_at=row["recorded_at"], **change))
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
+        raise HTTPException(409, "模拟检查归档异常，请核对检查历史") from exc
+    events.sort(key=lambda event: event["check_id"])
+    return dict(simulation_only=True, historical=True, after=after, cursor=cursor,
+                through=through, has_more=cursor < through, events=events)
+
+
+def _notice_ref(check):
+    check_id, status, code, reason = check
+    return dict(check_id=check_id, status=status, code=code, reason=reason)

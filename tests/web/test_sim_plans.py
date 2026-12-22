@@ -127,3 +127,62 @@ def test_bad_notice_data_does_not_change_earlier_history(plan, book):
         ledger.save_sim_check(db, saved["id"], {"simulation_only": False}, check["recorded_at"])
     assert c.get(base+"/notices").status_code == 409
     assert c.get(base+"/notices", params=dict(through=check["id"])).status_code == 200
+
+
+def test_notice_feed_matches_full_replay_across_page_boundaries(plan, book, monkeypatch):
+    pytest.importorskip("pios_core")
+    c, _, body = plan
+    first = c.post(URL+"/confirm", json=preview(c, URL, body)).json()["id"]
+    feed = URL + "/notices"
+    assert c.get(feed, auth=READER).status_code == 403
+    assert c.get(feed).json()["through"] == 0
+    stamp = datetime.now(SGT).isoformat()
+
+    def add(db, key, status, reason):
+        data = dict(simulation_only=True, status=status, reason=reason, observation=observation())
+        if status == "blocked":
+            data["code"] = 409
+        return ledger.save_sim_check(db, key, data, stamp)
+
+    with ledger.transaction(book, write=True) as db:
+        # A second batch for the same decision must keep its own alert state.
+        snapshot = ledger.sim_plans(db, first)[0]["snapshot"]
+        snapshot["terms"]["planned_quantity"] = 1
+        second = ledger.save_sim_plan(db, snapshot, stamp)
+        a = add(db, first, "alert", "hit")
+        b = add(db, second, "alert", "hit")
+        repeated = add(db, first, "alert", "hit")
+        stop = add(db, second, "blocked", "stop")
+        waiting = add(db, first, "waiting", "outside")
+        add(db, second, "blocked", "stop")
+        again = add(db, first, "alert", "hit")
+
+    response = c.get(feed)
+    assert response.status_code == 200 and "no-store" in response.headers["Cache-Control"]
+    assert body["account_id"] not in response.text and "手工测试" not in response.text
+    entire = response.json()
+    assert entire["cursor"] == entire["through"] == again and not entire["has_more"]
+    assert [(r["check_id"], r["plan_id"]) for r in entire["events"]] == [
+        (a, first), (b, second), (stop, second), (waiting, first), (again, first)]
+    change, end = entire["events"][2:4]
+    assert change["ended"]["check_id"] == b and change["started"]["status"] == "blocked"
+    assert end["ended"]["check_id"] == repeated and "started" not in end
+
+    with ledger.transaction(book, write=True) as db:
+        later = add(db, second, "waiting", "outside")
+    before = book.read_bytes()
+    for size in (1, 2, 3, 5, 500):
+        cursor, events = 0, []
+        while cursor < again:
+            page = c.get(feed, params=dict(after=cursor, through=again, limit=size)).json()
+            assert cursor < page["cursor"] <= again and page["has_more"] == (page["cursor"] < again)
+            cursor = page["cursor"]
+            events.extend(page["events"])
+        assert events == entire["events"]
+    assert c.get(feed, params=dict(after=again)).json()["events"][0]["check_id"] == later
+    assert not c.get(feed, params=dict(after=later)).json()["events"]
+    for invalid in [dict(after=again, through=a), dict(through=later+1), dict(limit=0), dict(limit=501)]:
+        assert c.get(feed, params=invalid).status_code == 422
+    monkeypatch.setattr(sim_plans, "import_module", lambda _: None)
+    assert c.get(feed).status_code == 503
+    assert book.read_bytes() == before

@@ -172,6 +172,13 @@ def simulation_history(decision_id: int = Query(ge=1), path=Depends(owner_book))
     return sim_plans.history(path, decision_id)
 
 
+@router.get("/sim-plans/notices")
+def simulation_notice_feed(after: int = Query(0, ge=0, le=2**63-1),
+                           through: int | None = Query(None, ge=0, le=2**63-1),
+                           limit: int = Query(100, ge=1, le=500), path=Depends(owner_book)):
+    return sim_plans.notice_feed(path, after, through, limit)
+
+
 @router.get("/sim-plans/{plan_id}/notices")
 def simulation_notices(plan_id: int = Path(ge=1, le=2**63-1),
                        after: int = Query(0, ge=0, le=2**63-1),
