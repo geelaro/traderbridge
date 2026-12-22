@@ -79,3 +79,96 @@ def test_concurrent_snapshot_keeps_one_checkpoint(local):
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(worker, range(2))) == [0, 1]
     assert sync.verify(db) == dict(cursor="p1", batches=1, revisions=1)
+
+
+def _trade(ref="f1", **changes):
+    return dict(dict(external_id=ref, day="1970-01-01", line=1, symbol="GOOGL",
+                     kind="buy", quantity="2", price="50", fee="0.10"), **changes)
+
+
+@pytest.fixture
+def staged(local, capsys):
+    from data import account_ledger as ledger
+
+    db, source, batch = local
+    source.write_text(json.dumps(batch))
+    assert cli.main(["check", str(db), str(source), "--max-age", "10"]) == 0
+    book = db.with_name("test.pios.db")
+    with ledger.transaction(book, create=True) as conn:
+        account = ledger.register(conn, "manual", "A")
+        other = ledger.register(conn, "manual", "B")
+        ledger.insert(conn, other, [_trade(quantity="999")])
+        cancelled = ledger.insert(conn, account, [_trade(price="100")])
+        ledger.undo(conn, account, cancelled)
+        ledger.insert(conn, account, [_trade(), _trade("cn", symbol="510300", line=2),
+                                      _trade("later", day="1970-01-02", line=3)])
+    capsys.readouterr()
+    return db, book, account, source, batch
+
+
+def test_compare_by_account_day_and_currency(staged, capsys):
+    db, book, _, _, _ = staged
+    before = db.read_bytes(), book.read_bytes()
+    args = ["compare", str(db), str(book), "--alias", "A", "--timezone", "UTC"]
+    assert cli.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["matched"] and result["excluded_currency_rows"] == 1
+    assert result["warnings"] and result["end"] == "1970-01-01"
+    assert cli.main(args[:-1]+["America/New_York"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["end"] == "1969-12-31"
+    assert result["closing_gaps"] == [["GOOGL", "2.000000", "0.000000"]]
+    assert result["fill_gaps"][0]["ledger"] is None
+    assert before == (db.read_bytes(), book.read_bytes())
+
+
+def test_equal_positions_do_not_hide_trade_gaps(staged, capsys):
+    from data import account_ledger as ledger
+    db, book, account, source, batch = staged
+    correction = dict(batch["fills"][0], version=2, fee="0.25", price="51")
+    source.write_text(json.dumps(dict(batch, previous="p1", cursor="p2", as_of=129, fills=[correction])))
+    args = ["check", str(db), str(source), "--max-age", "10"]
+    assert cli.main(args) == 0
+    source.write_text(json.dumps(dict(batch, previous="p2", cursor="p3", as_of=130, positions=[], fills=[])))
+    assert cli.main(args) == 1
+    with ledger.transaction(book, write=True) as conn:
+        ledger.insert(conn, account, [_trade("extra1"), _trade("extra2", kind="sell", line=2)])
+    capsys.readouterr()
+    assert cli.main(["compare", str(db), str(book), "--alias", "A", "--timezone", "UTC"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["cursor"] == "p2" and len(report["warnings"]) == 2
+    assert not report["opening_gaps"] and not report["closing_gaps"]
+    extra1, extra2, changed = report["fill_gaps"]
+    assert extra1["source"] is None and extra2["source"] is None
+    assert changed["source_version"] == 2 and changed["fields"] == ["price", "fee"]
+    assert changed["ledger"]["price"] == "50" and changed["source"]["price"] == "51"
+
+
+def test_compare_rejects_incompatible_inputs(staged, monkeypatch):
+    from data import account_ledger as ledger
+    from data.ledger_comparison import compare
+    db, book, account, _, _ = staged
+    with pytest.raises(ValueError, match="别名"):
+        compare(db, book, "missing", "UTC")
+    with pytest.raises(ValueError, match="时区"):
+        compare(db, book, "A", "Not/A_Timezone")
+    with monkeypatch.context() as patch:
+        patch.setattr(sync, "_core", lambda: object())
+        with pytest.raises(RuntimeError, match="0.11.0"):
+            compare(db, book, "A", "UTC")
+    with ledger.transaction(book, write=True) as conn:
+        ledger.insert(conn, account, [_trade("split", kind="split", price="0", fee="0")])
+    with pytest.raises(ValueError, match="拆股"):
+        compare(db, book, "A", "UTC")
+
+
+def test_opening_gap_even_if_closing_balances_match(staged):
+    from data import account_ledger as ledger
+    from data.ledger_comparison import compare
+    db, book, _, _, _ = staged
+    with ledger.transaction(book, write=True) as conn:
+        key = ledger.register(conn, "manual", "C")
+        ledger.insert(conn, key, [_trade("initial", kind="opening", fee="0")])
+    report = compare(db, book, "C", "UTC")
+    assert not report["matched"] and report["opening_gaps"] == [("GOOGL", "0.000000", "2.000000")]
+    assert not report["closing_gaps"] and report["fill_gaps"][0]["ledger"] is None

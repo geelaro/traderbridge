@@ -74,27 +74,52 @@ def status(path):
                     last_result=last[0] if last else None, last_attempt_utc=last[1] if last else None)
 
 
+@dataclass(frozen=True)
+class Replay:
+    scope: Scope
+    since: int
+    opening: list
+    history: list
+    batches: int
+    latest: Page | None
+    last_result: str | None
+
+
 def verify(path):
     """Replay each checkpoint separately so later corrections cannot hide old discrepancies."""
-    core = _core()
+    replay = verified_replay(path)
+    return dict(batches=replay.batches, revisions=len(replay.history),
+                cursor=replay.latest.cursor if replay.latest else "")
+
+
+def verified_replay(path):
+    """Read all marks, accepted revisions and the latest attempt in one transaction."""
     with _reader(path) as db:
-        scope, since, opening = _origin(db)
-        _validate_opening(scope, since, opening)
-        last, previous, history, count = since, "", [], 0
-        for key, cursor, as_of, positions, accepted in db.execute(
-                "SELECT id,cursor,as_of,positions,accepted FROM pages ORDER BY id"):
-            page = Page(scope, previous, cursor, as_of, True, tuple(map(tuple, json.loads(positions))),
-                        tuple(map(tuple, json.loads(accepted))))
-            _validate(page, scope, previous, last, as_of, 0)
-            _, duplicates, gaps = core.reconcile_fills(opening, list(page.positions), history,
-                                                       list(page.fills), since, as_of)
-            if duplicates or gaps:
-                raise ValueError(f"第 {key} 批存在重复入账或持仓差异")
-            history.extend(page.fills)
-            previous, last, count = cursor, as_of, count+1
-        if db.execute("SELECT count(*) FROM attempts WHERE result='matched'").fetchone()[0] != count:
-            raise ValueError("成功记录与批次数不一致")
-        return dict(batches=count, revisions=len(history), cursor=previous)
+        return _verified(db)
+
+
+def _verified(db):
+    core = _core()
+    snapshot = None
+    scope, since, opening = _origin(db)
+    _validate_opening(scope, since, opening)
+    last, previous, history, count = since, "", [], 0
+    for key, cursor, as_of, positions, accepted in db.execute(
+            "SELECT id,cursor,as_of,positions,accepted FROM pages ORDER BY id"):
+        page = Page(scope, previous, cursor, as_of, True, tuple(map(tuple, json.loads(positions))),
+                    tuple(map(tuple, json.loads(accepted))))
+        _validate(page, scope, previous, last, as_of, 0)
+        _, duplicates, gaps = core.reconcile_fills(opening, list(page.positions), history,
+                                                   list(page.fills), since, as_of)
+        if duplicates or gaps:
+            raise ValueError(f"第 {key} 批存在重复入账或持仓差异")
+        snapshot = page
+        history.extend(page.fills)
+        previous, last, count = cursor, as_of, count+1
+    if db.execute("SELECT count(*) FROM attempts WHERE result='matched'").fetchone()[0] != count:
+        raise ValueError("成功记录与批次数不一致")
+    attempt = db.execute("SELECT result FROM attempts ORDER BY id DESC LIMIT 1").fetchone()
+    return Replay(scope, since, opening, history, count, snapshot, attempt[0] if attempt else None)
 
 
 def _validate_opening(scope, since, positions):
