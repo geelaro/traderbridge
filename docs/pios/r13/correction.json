@@ -1,0 +1,20 @@
+{
+  "source": "synthetic",
+  "account": "sample-A",
+  "currency": "USD",
+  "as_of": 1767628800,
+  "previous": "batch-1",
+  "cursor": "batch-2",
+  "complete": true,
+  "positions": [{"symbol": "GOOGL", "quantity": "13"}],
+  "fills": [
+    {
+      "reference": "fill-1", "version": 1, "symbol": "GOOGL",
+      "at": 1767623400, "side": "buy", "quantity": "2.0", "price": "100.00", "fee": "0.50"
+    },
+    {
+      "reference": "fill-1", "version": 2, "symbol": "GOOGL",
+      "at": 1767623400, "side": "buy", "quantity": "3", "price": "100", "fee": "0.5"
+    }
+  ]
+}

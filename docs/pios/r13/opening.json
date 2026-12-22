@@ -1,0 +1,7 @@
+{
+  "source": "synthetic",
+  "account": "sample-A",
+  "currency": "USD",
+  "as_of": 1767621600,
+  "positions": [{"symbol": "GOOGL", "quantity": "10"}]
+}
