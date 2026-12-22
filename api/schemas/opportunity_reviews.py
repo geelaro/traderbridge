@@ -21,3 +21,4 @@ class Review(Strict):
     cause: Literal["research", "decision", "execution", "external", "unclear"]
     lesson: Note
     proposal: Note | None = None
+    realized_scenario: Literal["bear", "base", "bull"] | None = None

@@ -56,3 +56,31 @@ def test_approved_rules_and_restore(ready, book, tmp_path):
     backup(book, vault, "test-password-123", accounts=True)
     restore(vault, restored, "test-password-123", accounts=True)
     assert journal.board(restored)["history"] == history
+
+
+def test_report_as_of_and_maturity(ready, monkeypatch):
+    from api.services import opportunity_reviews
+    from importlib.util import find_spec
+
+    c, item = ready
+    now = journal._now()
+    day = now.date().isoformat()
+    url = URL+"/report?period=month&day="+day
+    assert c.get(url, auth=READER).status_code == 403
+    assert c.get(URL+"/report?period=bad").status_code == 422
+    entry = dict(kind="diary", day=day, previous=0, minutes=20, text="比较原判断")
+    save(c, URL, entry)
+    save(c, REVIEWS, note(item))
+    assert c.post(REVIEWS+"/preview", json=note(item, previous=1, realized_scenario="base")).status_code == 422
+    prior = c.get(url).json()
+    assert prior["early"] == 1 and not prior["samples"] and prior["minutes"] == 20
+    later = now + timedelta(days=11)
+    monkeypatch.setattr(journal, "_now", lambda: later)
+    monkeypatch.setattr(opportunity_reviews, "_now", lambda: later)
+    save(c, URL, dict(entry, previous=1, minutes=35))
+    save(c, REVIEWS, note(item, previous=1, outcome="poor", realized_scenario="bear"))
+    assert c.get(url).json() == prior
+    report = c.get(URL+"/report?period=week").json()
+    assert report["samples"] == 1 and report["counts"] == {"good_poor": 1}
+    if find_spec("pios_core"):
+        assert report["rates"][0][:2] == [.2, 1.0]

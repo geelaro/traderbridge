@@ -192,6 +192,12 @@ def journal_board(path=Depends(owner_book)):
     return journal.board(path)
 
 
+@router.get("/journal/report")
+def journal_report(period: Literal["week", "month", "quarter", "year"], day: date | None = None,
+                   path=Depends(owner_book)):
+    return journal.report(path, period, day)
+
+
 @router.post("/journal/preview", dependencies=local)
 def preview_journal(body: journal_schema.Diary | journal_schema.Rule, path=Depends(owner_book)):
     return journal.preview(path, body)

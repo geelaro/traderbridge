@@ -83,6 +83,11 @@ def _review(db, source, note, now):
     today = now.date().isoformat()
     if today < case["opportunity"]["item"]["due"] and note["outcome"] != "pending":
         raise HTTPException(422, "未到目标日，结果须保持待验证")
+    if note.get("realized_scenario"):
+        opp = case["opportunity"]
+        if (note["outcome"] == "pending" or not opp["item"].get("estimate")
+                or opp["recorded_at"][:10] >= opp["item"]["due"]):
+            raise HTTPException(422, "仅限到期前已记录三情景且结果已核实的机会")
     return dict(note=note, case=case, actor="owner", day=today,
                 proposal_status="pending" if note["proposal"] else None)
 
