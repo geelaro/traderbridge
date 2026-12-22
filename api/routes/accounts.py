@@ -10,7 +10,7 @@ from api.schemas.decisions import Confirm, Decision, Horizon, SizeRequest
 from api.schemas.sim_plans import Observation, Terms
 from api.schemas.opportunity_reviews import Review
 from api.services import opportunity_reviews
-from api.schemas.sim_orders import Fill, Order, Unmatched
+from api.schemas.sim_orders import Fill, Order, Reduction, Unmatched
 from api.services import comparison, decisions, position_size, sim_orders, sim_plans
 from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
 from api.schemas.budget import Change
@@ -149,7 +149,7 @@ def simulated_orders(path=Depends(owner_book)):
 
 
 @router.post("/sim-orders/preview", dependencies=local)
-def preview_sim_order(body: Order | Fill | Unmatched, path=Depends(owner_book), cache=Depends(get_cache)):
+def preview_sim_order(body: Order | Fill | Reduction | Unmatched, path=Depends(owner_book), cache=Depends(get_cache)):
     return sim_orders.preview(path, cache.db_path, body)
 
 

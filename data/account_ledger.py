@@ -58,7 +58,7 @@ def transaction(path, *, write=False, create=False):
                 expected.add("pios_opportunity_reviews")
             if version >= 9:
                 expected.add("pios_stress")
-            if version not in (1, 2, 3, 4, 5, 6, 7, 8, 9) or tables != expected:
+            if version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10) or tables != expected:
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
@@ -257,28 +257,40 @@ def enable_sim_plans(db):
             id INTEGER PRIMARY KEY, decision_id INTEGER NOT NULL UNIQUE REFERENCES pios_decisions(id),
             account_id TEXT NOT NULL REFERENCES pios_accounts(id),
             snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL)""")
-        db.execute("""CREATE TABLE pios_sim_checks (
-            id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES pios_sim_plans(id),
-            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL)""")
-        db.execute("CREATE INDEX pios_sim_history ON pios_sim_checks(plan_id, id)")
+        _create_checks(db)
         db.execute("PRAGMA user_version=6")
+
+def _create_checks(db):
+    db.execute("""CREATE TABLE pios_sim_checks (
+        id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES pios_sim_plans(id),
+        snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL)""")
+    db.execute("CREATE INDEX pios_sim_history ON pios_sim_checks(plan_id, id)")
 
 
 def sim_plans(db, plan_id=None, *, decision_id=None):
     if db.execute("PRAGMA user_version").fetchone()[0] < 6:
         return []
     if decision_id is not None:
-        rows = db.execute("SELECT * FROM pios_sim_plans WHERE decision_id=?", (decision_id,))
+        rows = db.execute("SELECT * FROM pios_sim_plans WHERE decision_id=? ORDER BY id", (decision_id,))
     elif plan_id is not None:
         rows = db.execute("SELECT * FROM pios_sim_plans WHERE id=?", (plan_id,))
     else:
         rows = db.execute("SELECT * FROM pios_sim_plans ORDER BY id DESC")
-    return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
+    # Keep existing review snapshots comparable after the v10 upgrade.
+    return [dict(id=row["id"], decision_id=row["decision_id"], account_id=row["account_id"],
+                 snapshot=json.loads(row["snapshot"]), recorded_at=row["recorded_at"]) for row in rows]
 
 
 def save_sim_plan(db, snapshot, stamp):
     enable_sim_plans(db)
     terms = snapshot["terms"]
+    if terms.get("planned_quantity") is not None:
+        enable_multi(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 10:
+        return db.execute("""INSERT INTO pios_sim_plans(decision_id,account_id,snapshot,recorded_at,batch)
+            SELECT ?,?,?,?,coalesce(max(batch),0)+1 FROM pios_sim_plans WHERE decision_id=?""",
+            (terms["decision_id"], terms["account_id"], json.dumps(snapshot, ensure_ascii=False),
+             stamp, terms["decision_id"])).lastrowid
     try:
         return db.execute("""INSERT INTO pios_sim_plans(decision_id, account_id, snapshot, recorded_at)
             VALUES (?,?,?,?)""", (terms["decision_id"], terms["account_id"],
@@ -314,18 +326,22 @@ def check_sim_plans(db):
 def enable_sim_events(db):
     enable_sim_plans(db)
     if db.execute("PRAGMA user_version").fetchone()[0] == 6:
-        db.execute("""CREATE TABLE pios_sim_events (
-            id INTEGER PRIMARY KEY,
-            account_id TEXT NOT NULL REFERENCES pios_accounts(id),
-            plan_id INTEGER REFERENCES pios_sim_plans(id),
-            ref TEXT NOT NULL, kind TEXT NOT NULL,
-            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
-            UNIQUE(account_id,ref),
-            CHECK ((kind='unmatched' AND plan_id IS NULL)
-                OR (kind IN ('open','fill','cancel') AND plan_id IS NOT NULL)))""")
-        db.execute("CREATE UNIQUE INDEX pios_sim_one_order ON pios_sim_events(plan_id) WHERE kind='open'")
-        db.execute("CREATE INDEX pios_sim_by_plan ON pios_sim_events(plan_id,id)")
+        _create_events(db)
         db.execute("PRAGMA user_version=7")
+
+def _create_events(db, multi=False):
+    kinds = "'open','fill','cancel','reduce'" if multi else "'open','fill','cancel'"
+    db.execute(f"""CREATE TABLE pios_sim_events (
+        id INTEGER PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES pios_accounts(id),
+        plan_id INTEGER REFERENCES pios_sim_plans(id),
+        ref TEXT NOT NULL, kind TEXT NOT NULL,
+        snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        UNIQUE(account_id,ref),
+        CHECK ((kind='unmatched' AND plan_id IS NULL)
+            OR (kind IN ({kinds}) AND plan_id IS NOT NULL)))""")
+    db.execute("CREATE UNIQUE INDEX pios_sim_one_order ON pios_sim_events(plan_id) WHERE kind='open'")
+    db.execute("CREATE INDEX pios_sim_by_plan ON pios_sim_events(plan_id,id)")
 
 
 def sim_events(db, *, plan_id=None, key=None):
@@ -345,6 +361,8 @@ def sim_events(db, *, plan_id=None, key=None):
 def append_sim_event(db, snapshot, stamp):
     enable_sim_events(db)
     item = snapshot["event"]
+    if item["kind"] == "reduce":
+        enable_multi(db)
     return db.execute("""INSERT INTO pios_sim_events(account_id,plan_id,ref,kind,snapshot,recorded_at)
         VALUES (?,?,?,?,?,?)""", (item["account_id"], item.get("plan_id"), item["ref"], item["kind"],
                                   json.dumps(snapshot, ensure_ascii=False), stamp)).lastrowid
@@ -355,6 +373,7 @@ def check_sim_events(db):
     alerts = {row["id"]: row["plan_id"] for row in db.execute("SELECT * FROM pios_sim_checks")
               if json.loads(row["snapshot"])["status"] == "alert"}
     linked = {}
+    held = {}
     last = {}
     for row in sim_events(db):
         snapshot = row["snapshot"]
@@ -372,6 +391,15 @@ def check_sim_events(db):
                 or (row["kind"] == "open") != (plan_id not in last)
                 or snapshot["previous"] != last.get(plan_id, 0)):
             raise ValueError("模拟回执计划或版本链不一致")
+        if row["kind"] in ("fill", "reduce"):
+            quantity = event["quantity"]
+            if type(quantity) is not int or quantity < 1:
+                raise ValueError("模拟成交数量无效")
+            held[plan_id] = held.get(plan_id, 0) + (quantity if row["kind"] == "fill" else -quantity)
+            if row["kind"] == "reduce" and (held[plan_id] < 0 or
+                    snapshot["execution"]["held"] != held[plan_id] or
+                    event["reason"] not in ("price_stop", "invalidation", "rebalance")):
+                raise ValueError("模拟减仓与持仓不一致")
         check_id = snapshot.get("check_id")
         if alerts.get(check_id) != plan_id or linked.setdefault(plan_id, check_id) != check_id:
             raise ValueError("模拟回执与报价提醒不一致")
@@ -454,6 +482,32 @@ def enable_stress(db):
             id INTEGER PRIMARY KEY, wealth_id INTEGER NOT NULL REFERENCES pios_wealth(id),
             snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         db.execute("PRAGMA user_version=9")
+
+
+def enable_multi(db):
+    """Rebuild both children with the parent in the caller's write transaction."""
+    enable_stress(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] != 9:
+        return
+    for table in ("checks", "events", "plans"):
+        db.execute(f"ALTER TABLE pios_sim_{table} RENAME TO old_{table}")
+    for index in ("history", "one_order", "by_plan"):
+        db.execute(f"DROP INDEX pios_sim_{index}")
+    db.execute("""CREATE TABLE pios_sim_plans (
+        id INTEGER PRIMARY KEY, decision_id INTEGER NOT NULL REFERENCES pios_decisions(id),
+        account_id TEXT NOT NULL REFERENCES pios_accounts(id),
+        snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        batch INTEGER NOT NULL CHECK(batch>0), UNIQUE(decision_id,batch))""")
+    _create_checks(db)
+    _create_events(db, multi=True)
+    db.execute("INSERT INTO pios_sim_plans SELECT *,1 FROM old_plans")
+    for table in ("checks", "events"):
+        db.execute(f"INSERT INTO pios_sim_{table} SELECT * FROM old_{table}")
+        db.execute(f"DROP TABLE old_{table}")
+    db.execute("DROP TABLE old_plans")
+    if db.execute("PRAGMA foreign_key_check").fetchone():
+        raise LedgerConflict("模拟账本升级失败，引用不完整")
+    db.execute("PRAGMA user_version=10")
 
 
 def stress_history(db, version):

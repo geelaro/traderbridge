@@ -76,6 +76,8 @@ def _check_accounts(db):
     if version >= 9:
         columns_by_table["pios_stress"] = ("id", "wealth_id", "snapshot", "recorded_at")
         account_ledger.check_stress(db)
+    if version >= 10:
+        columns_by_table["pios_sim_plans"] += ("batch",)
     for table, expected in columns_by_table.items():
         columns = db.execute(f"SELECT * FROM {table} LIMIT 0").description
         if tuple(col[0] for col in columns) != expected:
@@ -163,6 +165,8 @@ def _restore_snapshot(db, snapshot, accounts):
                                 if "pios_stress" in snapshot:
                                     account_ledger.enable_stress(db)
                                     tables += ("pios_stress",)
+    if accounts and "batch" in snapshot.get("pios_sim_plans", {}).get("columns", []):
+        account_ledger.enable_multi(db)
     if not accounts and "manual_imports" in snapshot:
         ledger_imports.init_imports(db)
         tables += ("manual_imports",)

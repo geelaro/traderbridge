@@ -54,6 +54,38 @@ def _replay(plan, events):
         raise HTTPException(503, "模拟订单需要兼容的 pios_core 0.3.0 或更新版本") from exc
 
 
+class Execution(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    held: int = Field(ge=0)
+    proceeds: Amount
+    sell_fees: Amount
+    price_delta: str = Field(pattern=r"^-?[0-9]{1,20}\.[0-9]{6}$")
+    fee_delta: str = Field(pattern=r"^-?[0-9]{1,20}\.[0-9]{6}$")
+
+
+def _execution(plan, report, receipts, opened):
+    trades = [e for e in receipts if "executed_at" in e]
+    sales = [(e["quantity"], e["price"], e["fee"]) for e in trades if e["kind"] == "reduce"]
+    terms = plan["terms"]
+    try:
+        core = import_module("pios_core")
+        try:
+            result = core.execution_delta(terms["entry"], terms["cost"], report["filled"],
+                                          report["gross"], report["fees"], sales)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        delta = Execution.model_validate(result)
+        if delta.held + sum(q for q, _, _ in sales) != report["filled"]:
+            raise RuntimeError("invalid quantity")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "成交偏差需要 pios_core 0.8.0 或更新版本") from exc
+    elapsed = datetime.fromisoformat(trades[-1]["executed_at"]) - datetime.fromisoformat(opened)
+    return dict(**delta.model_dump(), elapsed_seconds=int(elapsed.total_seconds()),
+                quantity_gap=report["remaining"] + report["cancelled"])
+
+
 def _symbols():
     return sorted(s for s, a in directory(load_toml(local_actions.WATCHLIST), date.today()).items()
                   if a["eligible"] and a["currency"] == "USD")
@@ -77,7 +109,7 @@ def overview(path):
 
 
 def _open(db, source, plan_id, snap, now):
-    if sim_plans._snapshot(db, source, Terms.model_validate(snap["terms"])) != snap:
+    if sim_plans._snapshot(db, source, Terms.model_validate(snap["terms"]), plan_id) != snap:
         raise HTTPException(409, "计划依据已变化")
     checks = ledger.sim_checks(db, plan_id)
     if not checks or checks[0]["snapshot"]["status"] != "alert":
@@ -127,7 +159,16 @@ def _review(db, source, item):
             raise HTTPException(422, "成交时间不能早于模拟委托")
         check_id = rows[0]["snapshot"]["check_id"]
         receipts = [r["snapshot"]["event"] for r in rows[1:]] + [event]
-    return dict(event=event, symbol=plan["symbol"], report=_replay(plan, receipts),
+        if event["kind"] == "reduce":
+            if rows[-1]["snapshot"]["report"]["remaining"]:
+                raise HTTPException(409, "请先完成建仓或撤销剩余委托")
+            if any(executed < datetime.fromisoformat(e["executed_at"]) for e in receipts if "executed_at" in e):
+                raise HTTPException(422, "减仓不能早于此前成交")
+    report = _replay(plan, [e for e in receipts if e["kind"] != "reduce"])
+    extra = {}
+    if report["filled"]:
+        extra["execution"] = _execution(plan, report, receipts, rows[0]["recorded_at"])
+    return dict(event=event, symbol=plan["symbol"], report=report, **extra,
                 check_id=check_id, previous=rows[-1]["id"] if rows else 0, simulation_only=True)
 
 

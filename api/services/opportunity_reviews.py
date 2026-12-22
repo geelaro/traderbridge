@@ -30,7 +30,9 @@ def _cases(db, source, now, target=None):
     for row in ledger.sim_events(db):
         if row["plan_id"] is not None:
             events[row["plan_id"]].append(row)
-    plans = {row["decision_id"]: row for row in ledger.sim_plans(db)}
+    plans = defaultdict(list)
+    for row in ledger.sim_plans(db):
+        plans[row["decision_id"]].append(row)
     for decision in ledger.decisions(db):
         snap = decision["snapshot"]
         case = cases.get(_key(snap["action"]))
@@ -38,10 +40,10 @@ def _cases(db, source, now, target=None):
             continue
         if case["opportunity"] != snap["opportunity"]:
             raise HTTPException(409, "原始机会与决策快照不一致，请核对研究库")
-        plan = plans.get(decision["id"])
-        rows = events[plan["id"]] if plan else []
-        case["traded"] |= any(row["kind"] == "fill" for row in rows)
-        case["links"].append(dict(decision=decision, plan=plan, events=rows))
+        for plan in plans.get(decision["id"], [None]):
+            rows = events[plan["id"]] if plan else []
+            case["traded"] |= any(row["kind"] == "fill" for row in rows)
+            case["links"].append(dict(decision=decision, plan=plan, events=rows))
     return cases
 
 

@@ -35,7 +35,7 @@ def preview(path, source, body):
     return calculate(body, capital, plan)
 
 
-def calculate(body, capital, plan):
+def calculate(body, capital, plan, prior=()):
     inputs = dict(capital=_amount(capital), amount=_amount(plan["amount"]), loss=_amount(plan["loss"]),
                   risk_pct=body.risk_pct, entry=body.entry, exit_price=body.exit_price,
                   cost=body.cost, lot=body.lot)
@@ -44,11 +44,15 @@ def calculate(body, capital, plan):
         if core.API_VERSION != 1:
             raise RuntimeError("unsupported sizing API")
         try:
-            result = core.size_long(**inputs)
+            requested = getattr(body, "planned_quantity", None)
+            if prior or requested is not None:
+                result = core.allocate_long(**inputs, requested=requested, prior=list(prior))
+            else:
+                result = core.size_long(**inputs)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         size = Size.model_validate(result)
-        if (size.quantity % body.lot or
+        if ((requested is not None and requested != size.quantity) or size.quantity % body.lot or
                 not 0 < Decimal(size.cash_required) <= min(Decimal(inputs["amount"]), Decimal(inputs["capital"])) or
                 not 0 < Decimal(size.planned_loss) <= Decimal(size.risk_budget) <= Decimal(inputs["loss"])):
             raise RuntimeError("invalid sizing result")

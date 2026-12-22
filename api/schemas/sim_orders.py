@@ -38,6 +38,12 @@ class Fill(Trade):
     plan_id: PlanId
 
 
+class Reduction(Trade):
+    kind: Literal["reduce"]
+    plan_id: PlanId
+    reason: Literal["price_stop", "invalidation", "rebalance"]
+
+
 class Unmatched(Trade):
     kind: Literal["unmatched"]
     account_id: RecordId
