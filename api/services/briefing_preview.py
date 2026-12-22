@@ -8,12 +8,16 @@ from api.schemas.evidence import Revision
 from data import briefing_reviews as reviews, research_evidence
 
 
+class PreviewUnavailable(ValueError):
+    """User-facing diagnostics without archived content."""
+
+
 def _edition(db, day, slot, version, cutoff):
     row = reviews.edition(db, day, slot, version)
     if not row or any(datetime.fromisoformat(row[k]) > cutoff for k in ("imported_at", "acquired_at")):
-        raise ValueError("指定时点尚无该简报版本")
+        raise PreviewUnavailable("指定时点尚无该简报版本")
     if content_digest(row["content"]) != row["digest"]:
-        raise ValueError("简报原文与归档摘要不一致")
+        raise PreviewUnavailable("简报原文与归档摘要不一致")
     return row
 
 
@@ -26,7 +30,7 @@ def _assessment(review, row, baseline=None):
     if not review:
         return None
     if review["digest"] != row["digest"] or review["baseline_digest"] != (baseline and baseline["digest"]):
-        raise ValueError("人工核对与简报版本不一致")
+        raise PreviewUnavailable("人工核对与简报版本不一致")
     return dict(revision=review["revision"], saved_at=review["saved_at"],
                 assessment=Assessment.model_validate(review["assessment"]).model_dump(mode="json"))
 
@@ -34,7 +38,7 @@ def _assessment(review, row, baseline=None):
 def preview(path, day, slot, version, *, as_of=None):
     now = datetime.now(SGT)
     if as_of is not None and (as_of.utcoffset() is None or as_of > now):
-        raise ValueError("截止时间须带时区且不能晚于当前时间")
+        raise PreviewUnavailable("截止时间须带时区且不能晚于当前时间")
     cutoff = (as_of or now).astimezone(SGT)
     stamp = cutoff.isoformat(timespec="microseconds")
     ref = dict(day=day, slot=slot, version=version)
@@ -49,7 +53,7 @@ def preview(path, day, slot, version, *, as_of=None):
         if review and review["morning_revision"]:
             frozen = reviews.review(db, base, review["morning_revision"], cutoff=review["saved_at"])
             if not frozen:
-                raise ValueError("原核对引用的晨报记录不可用")
+                raise PreviewUnavailable("原核对引用的晨报记录不可用")
             morning["review"] = _assessment(frozen, base)
         # Pick the latest visible revision before filtering citations. A corrected
         # claim may have moved to another edition and must then disappear here.
@@ -60,7 +64,7 @@ def preview(path, day, slot, version, *, as_of=None):
             claim = Revision.model_validate(item)
             if claim.acquired_at < datetime.fromisoformat(row["acquired_at"]) or max(
                     claim.acquired_at, claim.published_at, claim.recorded_at) > cutoff:
-                raise ValueError("引用证据的时间与简报或截止时间不一致")
+                raise PreviewUnavailable("引用证据的时间与简报或截止时间不一致")
             claims.append(claim.model_dump(mode="json"))
     issues = []
     if slot == "14:00" and not base:
