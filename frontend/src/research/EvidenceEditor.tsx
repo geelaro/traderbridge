@@ -13,7 +13,15 @@ const notes = {bull:"多头逻辑",bear:"空头逻辑与最强反证",bias:"潜�
 const times = {event_at:"事件时间",published_at:"发布时间",acquired_at:"获取时间"};
 type Ref = {day:string;slot:string;version:number};
 export type Category = keyof typeof categories;
+export const phases={consensus:"发布前共识",initial:"初值",revision:"修订值",reaction:"市场反应"};
+export const sectors=["AI","设备","DRAM","NAND","HDD"];
+export type Phase=keyof typeof phases;
+export type Observation={event_key:string;edition:number} & (
+  {kind:"macro";release_at:string;phase:Phase} |
+  {kind:"industry";sector:string;driver:string;direction:string}
+);
 export type Claim = {
+  observation?:Observation|null;
   category:Category;asset_id:string;statement:string;source:string;status:keyof typeof states;
   reliability:keyof typeof grades;rationale:string;review_day:string|null;reason:string;briefing:Ref|null;
 } & Record<keyof typeof notes | keyof typeof times,string>;
@@ -42,6 +50,9 @@ function Citation({reference:r}:{reference:Ref}) {
 export function EvidenceDetail({item,assets}:{item:Claim;assets:Assets}) {
   return <div className="ev-detail">
     <h3>{assets[item.asset_id]} · {categories[item.category][0]}</h3>
+    {item.observation && <p>{item.observation.event_key} · 第 {item.observation.edition} 期 · {item.observation.kind==="macro"?
+      phases[item.observation.phase]+" · 首发 "+stamp(item.observation.release_at):
+      [item.observation.sector,item.observation.driver,item.observation.direction].join(" · ")}</p>}
     <pre>{item.statement}</pre>
     <p>来源 · {item.source}</p>
     <p>数据状态 · {states[item.status]}　可靠性 · {grades[item.reliability]}　{item.rationale}</p>
@@ -55,9 +66,13 @@ export function EvidenceDetail({item,assets}:{item:Claim;assets:Assets}) {
 }
 
 type Preview = {token:string;version:number;item:Claim};
-type Props = {assets:Assets;day:string;asset:string;category:Category;prior?:Revision;
+type Props = {mode?:Phase|"industry";assets:Assets;day:string;asset:string;category:Category;prior?:Revision;
   done:(asset:string,version:number)=>void;cancel:()=>void};
-export default function EvidenceEditor({assets,day,asset,category,prior,done,cancel}:Props) {
+export default function EvidenceEditor({assets,day,asset,category,prior,done,cancel,mode}:Props) {
+  const obs=prior?.observation;
+  const coverage=obs?.kind==="macro"?obs.phase:obs?.kind??mode;
+  const industry=coverage==="industry";
+  const choices=Object.fromEntries(Object.entries(assets).filter(([key])=>key.startsWith("macro:")===Boolean(coverage&&!industry)));
   const [kind,choose]=useState(category);
   const [link,attach]=useState(!!prior?.briefing);
   const [refDay,date]=useState(prior?.briefing?.day??day);
@@ -83,6 +98,13 @@ export default function EvidenceEditor({assets,day,asset,category,prior,done,can
         const body={...item,briefing:r?{day:r.day,slot:r.slot,version:r.version}:null};
         const fields:Record<string,unknown>={...body};
         delete fields.reference;
+        if(coverage) {
+          const common={event_key:values.event_key,edition:Number(values.edition)};
+          fields.observation=industry?{...common,kind:"industry",sector:values.sector,driver:values.driver,direction:values.direction}:
+            {...common,kind:"macro",phase:coverage,release_at:values.release_at+"+08:00"};
+          fields.category=kind;
+          for(const key of ["event_key","edition","sector","driver","direction","release_at"]) delete fields[key];
+        }
         for(const k of keys(times)) fields[k]=values[k]+"+08:00";
         move(await postLocal<Preview>(root+"/preview",{item:fields,id:prior?.id,previous:prior?.version}));
       } else if(preview) {
@@ -98,12 +120,28 @@ export default function EvidenceEditor({assets,day,asset,category,prior,done,can
       <fieldset disabled={busy}>
         <div className="ev-fields">
           <label>研究对象<select name="asset_id" required disabled={!!prior} defaultValue={prior?.asset_id||asset}>
-            <option value="" disabled>请选择</option>{options(assets)}</select></label>
-          <label>证据分类<select name="category" value={kind} onChange={e=>choose(e.target.value as Category)}>
+            <option value="" disabled>请选择</option>{options(choices)}</select></label>
+          <label>证据分类<select name="category" disabled={!!coverage} value={kind} onChange={e=>choose(e.target.value as Category)}>
             {keys(categories).map(k=><option value={k} key={k}>{categories[k][0]}</option>)}</select></label>
         </div>
+        {coverage && <>
+          <h4>{industry?"行业变化":phases[coverage]}</h4>
+          <p>{industry?"填写可核实的变化和比较区间。":"同一事件的各阶段请使用相同标识和首发时间。事件时间填写本次观测时间。"} 更正已存内容请使用修订，新的发布批次请递增期次。</p>
+          <div className="ev-fields">
+            <label>事件标识<input name="event_key" required maxLength={100} readOnly={!!obs} defaultValue={obs?.event_key} placeholder={industry?"例如 2026 Q1 存储月报":"例如 2026-01 CPI 同比"}/></label>
+            <label>本阶段期次<input type="number" name="edition" required min="1" max="100000" readOnly={!!obs||coverage==="initial"} defaultValue={obs?.edition??1}/></label>
+            {industry?<>
+              <label>产业<select name="sector" defaultValue={obs?.kind==="industry"?obs.sector:undefined}>
+                {sectors.map(k=><option key={k}>{k}</option>)}</select></label>
+              <label>证据维度<select name="driver" defaultValue={obs?.kind==="industry"?obs.driver:undefined}>
+                {["供需","库存","价格","资本开支","技术"].map(k=><option key={k}>{k}</option>)}</select></label>
+              <label>指标方向<select name="direction" defaultValue={obs?.kind==="industry"?obs.direction:"待核实"}>
+                {["上升","持平","下降","分化","待核实"].map(k=><option key={k}>{k}</option>)}</select></label>
+            </>:<label>首次发布时间 · 新加坡<input name="release_at" type="datetime-local" step="1" required defaultValue={obs?.kind==="macro"?local(obs.release_at):""}/></label>}
+          </div>
+        </>}
         <label>{categories[kind][1]}<textarea name="statement" rows={3} required maxLength={4000} defaultValue={prior?.statement}/></label>
-        <label>来源或判断依据<input name="source" required maxLength={500} defaultValue={prior?.source}/></label>
+        <label>来源或判断依据<input name="source" readOnly={!!obs} required maxLength={500} defaultValue={prior?.source}/></label>
         <div className="ev-fields">{keys(times).map(k=><label key={k}>{times[k]} · 新加坡
           <input name={k} type="datetime-local" step="1" required defaultValue={prior?local(prior[k]):""}/></label>)}</div>
         <div className="ev-fields">

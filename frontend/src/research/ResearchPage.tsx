@@ -11,7 +11,6 @@ import BacktestTrades from "./BacktestTrades";
 import DecisionCards from "./DecisionCards";
 import ResearchCatalog from "./ResearchCatalog";
 import Briefings from "./Briefings";
-import Evidence from "./Evidence";
 import Opportunities from "./Opportunities";
 import Brinson from "./Brinson";
 import Factors from "./Factors";
@@ -21,6 +20,8 @@ import ForwardReturns from "./ForwardReturns";
 import SignalHistory from "./SignalHistory";
 import PortfolioResearch from "./PortfolioResearch";
 
+const Coverage = lazy(() => import("./Coverage"));
+const Evidence = lazy(() => import("./Evidence"));
 const BacktestChart = lazy(() => import("./BacktestChart"));
 const DEFAULT = { symbol: "AAPL", strategy: "weekly_macd_kdj", years: 4 };
 
@@ -151,6 +152,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/catalog","研究目录",ResearchCatalog],
     ["/research/briefings","每日简报",Briefings],
     ["/research/evidence","研究证据",Evidence],
+    ["/research/coverage","宏观与行业",Coverage],
     ["/research/opportunities","机会池",Opportunities],
     ["/research/reviews","认知复盘",ReviewPage],
     ["/research/knowledge","个人知识库",KnowledgePage],
@@ -168,6 +170,8 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
   return <main className="main-content research-content">
     <ViewNav title="研究" tabs={Object.fromEntries(views.map(([href,title])=>[href,title]))} active={active} date={props.targetDate}
       note={history ? "截至当前" : undefined}/>
-    <View {...props}/>
+    <Suspense fallback={<LoadingBlock rows={5}/>}>
+      <View {...props}/>
+    </Suspense>
   </main>;
 }
