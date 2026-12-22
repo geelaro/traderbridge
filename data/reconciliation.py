@@ -1,5 +1,5 @@
 """Offline reconciliation staging only. No credentials, broker adapter or ledger writer."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from importlib import import_module
 import json
@@ -24,10 +24,92 @@ class Page:
     fills: tuple[tuple[str, int, str, int, str, str, str, str], ...]
 
 
+def _core():
+    try:
+        core = import_module("pios_core")
+    except ImportError as exc:
+        raise RuntimeError("核对需要 pios_core 0.10.0") from exc
+    if getattr(core, "API_VERSION", None) != 1 or not callable(getattr(core, "reconcile_fills", None)):
+        raise RuntimeError("核对需要 pios_core 0.10.0")
+    return core
+
+
+def _identifier(value):
+    return isinstance(value, str) and value and value.isprintable() and value.strip() == value
+
+
+def _positions(rows):
+    if any(not _identifier(symbol) or not isinstance(quantity, str) for symbol, quantity in rows):
+        raise ValueError("持仓标的或数量格式无效")
+
+
+def _origin(db):
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if tables != {"origin", "attempts", "pages"}:
+        raise ValueError("不是独立核对文件")
+    rows = db.execute("SELECT source,account,currency,since,positions FROM origin").fetchmany(2)
+    if len(rows) != 1:
+        raise ValueError("核对文件期初不唯一")
+    source, account, currency, since, opening = rows[0]
+    return Scope(source, account, currency), since, [tuple(r) for r in json.loads(opening)]
+
+
+@contextmanager
+def _reader(path):
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        yield db
+
+
+def status(path):
+    """Local metadata remains available with no extension or source connection."""
+    with _reader(path) as db:
+        scope, since, _ = _origin(db)
+        cursor, as_of = _checkpoint(db)
+        pages, duplicates = db.execute("SELECT count(*),coalesce(sum(duplicates),0) FROM pages").fetchone()
+        last = db.execute("SELECT result,recorded_at FROM attempts ORDER BY id DESC LIMIT 1").fetchone()
+        matched = db.execute("SELECT recorded_at FROM attempts WHERE result='matched' ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(scope=scope, since=since, cursor=cursor, as_of=as_of if pages else None,
+                    batches=pages, duplicates=duplicates, last_success_utc=matched[0] if matched else None,
+                    last_result=last[0] if last else None, last_attempt_utc=last[1] if last else None)
+
+
+def verify(path):
+    """Replay each checkpoint separately so later corrections cannot hide old discrepancies."""
+    core = _core()
+    with _reader(path) as db:
+        scope, since, opening = _origin(db)
+        _validate_opening(scope, since, opening)
+        last, previous, history, count = since, "", [], 0
+        for key, cursor, as_of, positions, accepted in db.execute(
+                "SELECT id,cursor,as_of,positions,accepted FROM pages ORDER BY id"):
+            page = Page(scope, previous, cursor, as_of, True, tuple(map(tuple, json.loads(positions))),
+                        tuple(map(tuple, json.loads(accepted))))
+            _validate(page, scope, previous, last, as_of, 0)
+            _, duplicates, gaps = core.reconcile_fills(opening, list(page.positions), history,
+                                                       list(page.fills), since, as_of)
+            if duplicates or gaps:
+                raise ValueError(f"第 {key} 批存在重复入账或持仓差异")
+            history.extend(page.fills)
+            previous, last, count = cursor, as_of, count+1
+        if db.execute("SELECT count(*) FROM attempts WHERE result='matched'").fetchone()[0] != count:
+            raise ValueError("成功记录与批次数不一致")
+        return dict(batches=count, revisions=len(history), cursor=previous)
+
+
+def _validate_opening(scope, since, positions):
+    if not all(_identifier(k) for k in (scope.source, scope.account, scope.currency)) or (
+            type(since) is not int or not 0 <= since < 2**63-1):
+        raise ValueError("核对范围或时间无效")
+    _positions(positions)
+    # Validate symbol uniqueness and fixed-point quantities before creating the file.
+    _core().reconcile_fills(list(positions), list(positions), [], [], since, since+1)
+
+
 def initialize(path, scope, since, positions):
     """Only create a fresh rehearsal file. Never reuse an existing book."""
-    if not all((scope.source, scope.account, scope.currency)) or type(since) is not int or since < 0:
-        raise ValueError("核对范围或时间无效")
+    positions = tuple(positions)
+    _validate_opening(scope, since, positions)
     path.touch(mode=0o600, exist_ok=False)
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -54,12 +136,13 @@ def _check(scope, authorized):
 def _validate(page, scope, previous, last, now, max_age):
     if page.scope != scope or page.previous != previous or page.complete is not True:
         raise ValueError("来源、账户、币种、同步位置不符或结果不完整")
-    if type(page.cursor) is not str or not page.cursor or page.cursor == previous:
+    if not _identifier(page.cursor) or page.cursor == previous:
         raise ValueError("缺少新的同步位置")
     if type(page.as_of) is not int or page.as_of <= last or not 0 <= now-page.as_of <= max_age:
         raise ValueError("快照过期、乱序或来自未来")
+    _positions(page.positions)
     for ref, version, symbol, at, side, qty, price, fee in page.fills:
-        if type(version) is not int or type(at) is not int or not ref or not symbol:
+        if type(version) is not int or type(at) is not int or not _identifier(ref) or not _identifier(symbol):
             raise ValueError("成交编号、修订或时点无效")
 
 
@@ -67,8 +150,8 @@ def advance(path, scope, authorized, read_page, clock, max_age):
     """One complete batch per attempt. The caller supplies a revocable read-only grant."""
     _check(scope, authorized)
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=rw", uri=True)) as db:
-        source, account, currency, since, opening = db.execute("SELECT * FROM origin").fetchone()
-        if Scope(source, account, currency) != scope:
+        stored, since, opening = _origin(db)
+        if stored != scope:
             raise PermissionError("核对文件与授权范围不符")
         previous, last = _checkpoint(db)
         try:
@@ -82,18 +165,14 @@ def advance(path, scope, authorized, read_page, clock, max_age):
                     raise ValueError("核对进度已变化，请重试")
                 rows = db.execute("SELECT accepted FROM pages ORDER BY id")
                 history = [tuple(fill) for row in rows for fill in json.loads(row[0])]
-                core = import_module("pios_core")
-                if core.API_VERSION != 1 or not hasattr(core, "reconcile_fills"):
-                    raise RuntimeError("核对需要 pios_core 0.10.0")
-                accepted, duplicates, gaps = core.reconcile_fills(
-                    [tuple(r) for r in json.loads(opening)], list(page.positions), history,
-                    list(page.fills), since, page.as_of)
+                accepted, duplicates, gaps = _core().reconcile_fills(
+                    opening, list(page.positions), history, list(page.fills), since, page.as_of)
+                _check(scope, authorized)
+                _validate(page, scope, previous, last, clock(), max_age)
                 if gaps:
                     db.execute("INSERT INTO attempts(previous,result) VALUES (?,'mismatch')", (previous,))
                     return dict(cursor=previous, gaps=gaps, accepted=0, duplicates=duplicates)
                 payload = [page.fills[i] for i in accepted]
-                _check(scope, authorized)
-                _validate(page, scope, previous, last, clock(), max_age)
                 db.execute("""INSERT INTO pages(cursor,as_of,positions,accepted,duplicates)
                               VALUES (?,?,?,?,?)""", (page.cursor, page.as_of, json.dumps(page.positions),
                               json.dumps(payload), duplicates))

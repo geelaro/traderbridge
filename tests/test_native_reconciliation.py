@@ -67,3 +67,40 @@ def test_timeout_restart_correction_and_revocation(tmp_path):
         assert db.execute("SELECT cursor FROM pages ORDER BY id").fetchall() == [("a",), ("b",)]
         results = [r[0] for r in db.execute("SELECT result FROM attempts")]
         assert results.count("matched") == 2 and "TimeoutError" in results and "mismatch" in results
+
+
+def test_offline_status_and_history_replay(tmp_path, monkeypatch):
+    pytest.importorskip("pios_core")
+    import sqlite3
+    from data import reconciliation as sync
+
+    path = tmp_path/"staged.db"
+    scope = sync.Scope("fixture", "A", "USD")
+    for opening in [[("A", "-1")], [("A", "1"), ("A", "1")], [(" ", "2")]]:
+        with pytest.raises(ValueError):
+            sync.initialize(path, scope, 1, opening)
+        assert not path.exists()
+    sync.initialize(path, scope, 1, [])
+    assert sync.status(path)["as_of"] is None
+    fill = ("f1", 1, "A", 2, "buy", "1", "3", "0")
+
+    def run(page):
+        return sync.advance(path, scope, lambda _: True, lambda *_: page, lambda: 10, 10)
+
+    run(sync.Page(scope, "", "1", 2, True, (("A", "1"),), (fill, fill)))
+    run(sync.Page(scope, "1", "2", 3, True, (("A", "2"),), (("f1", 2, "A", 2, "buy", "2", "3", "0"),)))
+    run(sync.Page(scope, "2", "3", 4, True, (), ()))
+    before = path.read_bytes()
+    assert sync.verify(path) == dict(cursor="2", revisions=2, batches=2)
+    with monkeypatch.context() as patch:
+        patch.setattr(sync, "import_module", lambda _: None)
+        info = sync.status(path)
+        assert info["last_result"] == "mismatch" and info["as_of"] == 3 and info["duplicates"] == 1
+        assert info["last_success_utc"]
+        with pytest.raises(RuntimeError):
+            sync.verify(path)
+    assert before == path.read_bytes()
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE pages SET positions='[]' WHERE id=1")
+    with pytest.raises(ValueError, match="第 1 批"):
+        sync.verify(path)
