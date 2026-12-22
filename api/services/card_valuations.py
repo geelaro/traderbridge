@@ -11,6 +11,11 @@ SNAPSHOT = date(2026, 12, 11)
 CARDS = Path(__file__).resolve().parents[2] / "docs/decision-cards/src/cards.json"
 
 
+def implied_growth(pe):
+    """Five years at a 10% required return and a terminal P/E of 25."""
+    return (1.10 * (pe / 25) ** 0.2 - 1) * 100
+
+
 def card_valuations(day: date, provider, positions: dict, priced: list[str]) -> dict:
     fundamentals = {}
     if priced and day >= SNAPSHOT and CARDS.is_file():
@@ -31,7 +36,7 @@ def card_valuations(day: date, provider, positions: dict, priced: list[str]) -> 
             if all(isfinite(x) and x > 0 for x in (shares, profit)):
                 pe = price * shares / profit
                 # Match the offline calculator's default five-year scenario.
-                growth = (1.10 * (pe / 25) ** 0.2 - 1) * 100
+                growth = implied_growth(pe)
         items.append(dict(symbol=symbol, price_date=dates.get(symbol) if price is not None else None, close=price,
                           adjusted_pe=pe, implied_growth_pct=growth))
     return dict(target_date=day.isoformat(), snapshot_date=SNAPSHOT.isoformat(), items=items)

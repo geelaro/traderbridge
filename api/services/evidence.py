@@ -12,6 +12,7 @@ from data import briefings, research_evidence as store
 from data.research_catalog import UNIVERSE
 
 ASSETS = {key: symbol for key, symbol, _, _ in UNIVERSE}
+COMPANIES = {key: symbol for key, symbol, _, name in UNIVERSE if name}
 ASSETS.update({"macro:global": "全球宏观", "macro:us": "美国宏观", "macro:cn": "中国宏观"})
 
 
@@ -20,6 +21,8 @@ def _event_id(item):
     key = [item["asset_id"], item["source"], obs["kind"], obs["event_key"], obs["edition"]]
     if obs["kind"] == "macro":
         key.append(obs["phase"])
+    elif obs["kind"] == "company":
+        key.extend([obs["section"], obs["basis"]])
     else:
         key.extend([obs["sector"], obs["driver"]])
     return uuid5(NAMESPACE_URL, "pios/evidence/"+json.dumps(key)).hex
@@ -67,6 +70,8 @@ def preview(path, proposal):
     if item["acquired_at"] > _stamp(now):
         raise HTTPException(422, "获取时间不能晚于当前时间")
     obs = item.get("observation")
+    if obs and obs["kind"] == "company" and item["asset_id"] not in COMPANIES:
+        raise HTTPException(422, "公司研究仅支持研究目录中的上市公司")
     if obs and obs["kind"] == "macro":
         obs["release_at"] = _stamp(proposal.item.observation.release_at)
     if not obs:
@@ -102,7 +107,7 @@ def coverage(path, day, minute, writable):
     sectors = {s: [] for s in ("AI", "设备", "DRAM", "NAND", "HDD")}
     for row in data.pop("rows"):
         obs = row.get("observation")
-        if not obs:
+        if not obs or obs["kind"] == "company":
             continue
         if obs["kind"] == "industry":
             sectors[obs["sector"]].append(row)

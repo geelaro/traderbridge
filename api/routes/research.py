@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 
 from api.schemas.opportunities import Opportunity
 from api.services import opportunities
+from api.services import company
 from api.dependencies import get_cache, get_config, get_provider
 from api.schemas.research import (
     ResearchCatalog,
@@ -368,3 +369,13 @@ def research_coverage(request: Request, day: date,
                       cache=Depends(get_cache)):
     writable = getattr(request.state, "dashboard_role", None) != "reader"
     return evidence.coverage(cache.db_path, day, minute, writable)
+
+
+@router.get("/research/company", dependencies=[Depends(private_research)])
+def company_report(request: Request, day: date, asset_id: str,
+                   benchmark: Literal["SPY", "QQQ", "VGT", "SMH"] = "SPY",
+                   period: str | None = Query(None, min_length=1, max_length=100),
+                   minute: str | None = Query(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$"),
+                   cache=Depends(get_cache)):
+    writable = getattr(request.state, "dashboard_role", None) != "reader"
+    return company.report(cache.db_path, day, minute, asset_id, period, benchmark, writable)

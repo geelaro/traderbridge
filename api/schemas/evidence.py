@@ -44,8 +44,26 @@ class Industry(Observation):
     direction: Literal["上升", "持平", "下降", "分化", "待核实"]
 
 
+class Company(Observation):
+    kind: Literal["company"]
+    section: Literal["thesis", "forecast", "earnings", "filing", "guidance", "valuation"]
+    currency: Literal["USD"] = "USD"
+    basis: Literal["GAAP", "adjusted"] | None = None
+    value: str | None = Field(None, pattern=r"^-?[0-9]{1,12}(\.[0-9]{1,6})?$")
+
+    @model_validator(mode="after")
+    def check_metric(self):
+        from decimal import Decimal
+        numeric = self.section in ("forecast", "earnings", "valuation")
+        if numeric != (self.value is not None) or numeric != (self.basis is not None):
+            raise ValueError("共识、财报和估值必须填写数值及口径，其他栏目请留空")
+        if self.section == "valuation" and Decimal(self.value) <= 0:
+            raise ValueError("市盈率必须为正")
+        return self
+
+
 class Claim(Strict):
-    observation: Macro | Industry | None = Field(default=None, discriminator="kind")
+    observation: Macro | Industry | Company | None = Field(default=None, discriminator="kind")
     asset_id: str = Field(min_length=1, max_length=80)
     category: Literal["fact", "consensus", "inference", "judgment"]
     statement: str = Field(min_length=1, max_length=4000)
@@ -85,6 +103,10 @@ class Claim(Strict):
                 raise ValueError("修订值必须晚于首次发布")
         elif self.asset_id.startswith("macro:"):
             raise ValueError("宏观对象需要填写发布阶段和首次发布时间")
+        if isinstance(obs, Company):
+            category = {"forecast": "consensus", "thesis": "judgment"}.get(obs.section, "fact")
+            if self.category != category or self.event_at > self.published_at:
+                raise ValueError("请核对公司资料分类，观测时间不得晚于发布")
         if isinstance(obs, Industry) and self.category != "fact":
             raise ValueError("行业变化须关联客观事实")
         return self
