@@ -14,3 +14,56 @@ def test_incremental_replay_and_conflicts():
                     (*b[:4], "cancel", *b[5:]), (*b[:5], "-1", *b[6:])]:
         with pytest.raises(ValueError):
             core.reconcile_fills(**args, batch=[invalid])
+
+
+def test_timeout_restart_correction_and_revocation(tmp_path):
+    pytest.importorskip("pios_core")
+    import sqlite3
+    from dataclasses import replace
+    from data.reconciliation import Scope, Page, initialize, advance
+
+    path = tmp_path/"isolated.db"
+    scope = Scope("fixture", "A", "USD")
+    initialize(path, scope, 100, [("GOOGL", "1")])
+    with pytest.raises(FileExistsError):
+        initialize(path, scope, 100, [])
+    fill = ("f1", 1, "GOOGL", 110, "buy", "2", "100", "0.1")
+    first = Page(scope, "", "a", 120, True, (("GOOGL", "3"),), (fill,))
+    reads = []
+    allowed = True
+
+    def attempt(page):
+        def read(key, cursor):
+            nonlocal allowed
+            reads.append(cursor)
+            if page == "timeout":
+                raise TimeoutError("private")
+            if page == "revoke":
+                allowed = False
+                return first
+            return page
+        return advance(path, scope, lambda key: allowed and key == scope, read, lambda: 130, 15)
+
+    with pytest.raises(TimeoutError):
+        attempt("timeout")
+    for invalid in [replace(first, complete=False), replace(first, as_of=112),
+                    replace(first, scope=Scope("fixture", "B", "USD"))]:
+        with pytest.raises(ValueError):
+            attempt(invalid)
+    assert attempt(replace(first, positions=()))["gaps"] == [("GOOGL", "3.000000", "0.000000")]
+    assert attempt(first)["accepted"] == 1
+    correction = (fill[0], 2, *fill[2:5], "3", *fill[6:])
+    second = Page(scope, "a", "b", 130, True, (("GOOGL", "4"),), (fill, correction, correction))
+    assert attempt(second) == dict(cursor="b", gaps=[], accepted=1, duplicates=2)
+    with pytest.raises(ValueError):
+        attempt(second)
+    with pytest.raises(PermissionError):
+        attempt("revoke")
+    length = len(reads)
+    with pytest.raises(PermissionError):
+        attempt(first)
+    assert len(reads) == length and reads[-1] == "b"
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT cursor FROM pages ORDER BY id").fetchall() == [("a",), ("b",)]
+        results = [r[0] for r in db.execute("SELECT result FROM attempts")]
+        assert results.count("matched") == 2 and "TimeoutError" in results and "mismatch" in results
