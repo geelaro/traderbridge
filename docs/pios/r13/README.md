@@ -45,3 +45,24 @@ pipenv run python scripts/reconcile.py compare sample.recon.db sample.pios.db --
 账本只记录日期。用 `--timezone` 指定账本采用的 IANA 时区，按期初后一秒到截止秒对应的自然日比较。第一天以前的有效流水和第一天的期初登记构成期初持仓。买卖覆盖首尾两日，忽略已撤销记录及截止日之后的流水。若来源仅覆盖部分自然日，`warnings` 会提示人工核实边界日，不能据此自动补单。
 
 工具按项目资产目录识别 USD 和 CNY，比较标的、日期、买卖方向、数量、价格和费用。区间内拆股、首日后新增期初、未知币种或来源币种不一致会停止比较。返回码 2 表示未完成核对。差异报告可能含账户别名、交易细节，请在本机妥善保管。
+
+## 追查历史批次差异
+
+先用 `status --history` 查询可用的批次编号。返回的 `checkpoints` 按成功顺序列出编号、快照时点和重复行数，`attempts` 列出已记录的尝试、起始位置和 UTC 时间。失败尝试不会产生新的批次编号。此查询不加载原生扩展，不输出成交与持仓明细。
+
+默认的 `compare` 只展示最近成功批次。加 `--cursor` 可指定一个已成功的批次，加 `--history` 可按保存顺序检查全部成功批次，两项互斥。两种方式都先完整复核暂存库。找不到指定批次或复核失败时返回 2，不改用最新批次。
+
+```sh
+pipenv run python scripts/reconcile.py status sample.recon.db --history
+pipenv run python scripts/reconcile.py compare sample.recon.db sample.pios.db --alias test-A --timezone America/New_York --cursor batch-1
+pipenv run python scripts/reconcile.py compare sample.recon.db sample.pios.db --alias test-A --timezone America/New_York --history
+```
+
+每个批次只使用当时已收到的来源成交和修订。对照侧使用一次读取的**当前分户账本**，按该批截止日筛选仍有效的流水。历史结果也会受后来补录、撤销以及日内时差影响，不能据此断言当时的账本存在错误。
+
+用上述合成样例完成两批核对后，`--history` 显示以下结果。
+
+- `first_mismatch` 为 `batch-1`。首批来源 12 股，账本 13 股。所有批次都一致时该字段为 null。
+- `latest_matched` 为 true。第二批修订后两边一致。全历史的 `matched` 仍为 false，返回码为 1，因为曾有差异。查看当前是否一致可运行不带历史参数的 `compare`。
+- `fill_history` 按成交编号列出连续出现差异的区间。样例中 `fill-1` 的 `first`、`last` 均为 `batch-1`，`absent_from` 为 `batch-2`。如果差异持续到最新批次，`absent_from` 为 null。相同编号再次出现差异时另起一段。
+- `batches` 包含每一批的完整对比结果。单纯的期初或期末持仓差异也会影响 `first_mismatch`，但不会凭空生成成交编号。
