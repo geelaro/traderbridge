@@ -1,6 +1,7 @@
 //! Single-currency long sizing. No leverage or fractional shares.
 pub mod allocation;
 pub mod exposure;
+pub mod performance;
 pub mod research;
 pub mod stress;
 use pios_types::{Money, RiskPercent};

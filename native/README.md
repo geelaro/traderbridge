@@ -17,7 +17,7 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.8.0
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.9.0
 pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta')); print(m.__version__)"
 pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
@@ -64,3 +64,5 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 ## 多计划分配与执行偏差
 
 0.8.0 新增 allocate_long 和 execution_delta。金额沿用六位小数美元。按决策累计已分配的现金及预计损失，不得超过批准的投入、可投资资本和风险上限。已成交部分按计划成本和实际支出中的较高值计占用，撤销仅释放未成交部分，减仓不循环授信。100 美元、10 美元损失、20 美元入场、18 美元止损，先分配 2 股后最多再分 3 股。偏差按入场上限计算，费用单列，减仓不能超过已买数量。
+
+0.9.0 增加 `portfolio_returns`。按升序输入日序号、日终净值、当日净外部流入、同日基准收盘价。金额为六位小数十进制字符串，流入为正，流出为负。期初已包含当日现金流。缺外部流量日估值保留盈亏和可解的年化资金加权收益。比率以小数表示。内部收益率按实际天数和 365 日年基准求解，仅接受期间资金余额非负、对数年增长因子在 [-25,25] 内且终值核对通过的解。

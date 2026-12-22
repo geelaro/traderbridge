@@ -1,0 +1,27 @@
+"""Independent, hand-computed flow and price series."""
+import pytest
+
+
+def test_returns():
+    core = pytest.importorskip("pios_core")
+    r = core.portfolio_returns([(0, "100", "0", "80"), (365, "160", "50", None),
+                                (730, "124", "-20", "88")])
+    assert r["profit"] == "-6.000000" and r["net_flow"] == "30.000000"
+    assert r["twr"] == pytest.approx(1.1 * 0.9 - 1)
+    assert r["drawdown"] == pytest.approx(-.1)
+    assert r["benchmark"] == pytest.approx(.1) and r["curve"][1][2] is None
+    assert r["excess"] == pytest.approx(-.11)
+    assert r["volatility"] == pytest.approx(.02**.5)
+    assert r["sharpe"] == pytest.approx(0)
+    growth = r["annual_mwr"] + 1
+    assert 100 * growth**2 + 50 * growth - 20 == pytest.approx(124)
+
+
+def test_missing_nav_and_invalid_money():
+    core = pytest.importorskip("pios_core")
+    rows = [(0, "100", "0", None), (365, None, "50", None), (730, "176", "0", None)]
+    r = core.portfolio_returns(rows)
+    assert r["annual_mwr"] == pytest.approx(.1) and r["profit"] == "26.000000"
+    assert all(r[k] is None for k in ("twr", "benchmark", "excess", "drawdown", "volatility", "sharpe"))
+    with pytest.raises(ValueError):
+        core.portfolio_returns([rows[0], (3, "1.0000001", "0", None)])

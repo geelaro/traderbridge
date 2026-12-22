@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(portfolio_returns, module)?)?;
     module.add_function(wrap_pyfunction!(allocate_long, module)?)?;
     module.add_function(wrap_pyfunction!(execution_delta, module)?)?;
     module.add_function(wrap_pyfunction!(look_through, module)?)?;
@@ -392,4 +393,36 @@ fn execution_delta(
     out.set_item("price_delta", r.price_delta)?;
     out.set_item("fee_delta", r.fee_delta)?;
     Ok(out.unbind())
+}
+
+type Observation = (u32, Option<String>, String, Option<String>);
+
+#[pyfunction]
+fn portfolio_returns(py: Python<'_>, rows: Vec<Observation>) -> PyResult<Py<PyDict>> {
+    use pios_risk::performance::{evaluate, units, Point};
+    let points = rows
+        .into_iter()
+        .map(|(day, nav, flow, price)| {
+            Ok(Point {
+                day,
+                nav: nav.as_deref().map(units).transpose()?,
+                flow: units(&flow)?,
+                benchmark: price.map(|v| v.parse()).transpose()?,
+            })
+        })
+        .collect::<Result<Vec<_>, &'static str>>()
+        .map_err(PyValueError::new_err)?;
+    let s = evaluate(&points).map_err(PyValueError::new_err)?;
+    let result = PyDict::new(py);
+    result.set_item("net_flow", s.net_flow)?;
+    result.set_item("profit", s.profit)?;
+    result.set_item("twr", s.twr)?;
+    result.set_item("annual_mwr", s.annual_mwr)?;
+    result.set_item("benchmark", s.benchmark)?;
+    result.set_item("excess", s.excess)?;
+    result.set_item("drawdown", s.drawdown)?;
+    result.set_item("volatility", s.volatility)?;
+    result.set_item("sharpe", s.sharpe)?;
+    result.set_item("curve", s.curve)?;
+    Ok(result.unbind())
 }
