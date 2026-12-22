@@ -76,34 +76,58 @@ def compare(path, book, alias, timezone, *, cursor=None, history=False):
         selected = [(p, n) for p, n in replay.checkpoints if p.cursor == cursor]
         if not selected:
             raise ValueError("找不到指定的成功批次，请核对 cursor")
+    if replay.scope.currency not in ("USD", "CNY"):
+        raise ValueError("当前账本核对仅支持美元或人民币")
     with account_ledger.transaction(book) as db:
         rows = _account_rows(db, alias)
-    reports = [_compare_page(core, replay, page, stop, rows, alias, zone) for page, stop in selected]
+    source, reports = [], []
+    local_day = None
+    for page, stop in selected:
+        end = datetime.fromtimestamp(page.as_of, zone).date()
+        if local_day != end:
+            first_day = datetime.fromtimestamp(replay.since+1, zone).date()
+            local_rows = _local_rows(rows, replay.scope.currency, first_day, end)
+            local_day = end
+        # Normalize each revision once, stopping at the current page's boundary.
+        for ref, version, symbol, at, side, qty, price, fee in replay.history[len(source):stop]:
+            day = datetime.fromtimestamp(at, zone).date()
+            if describe(symbol, day)["currency"] != replay.scope.currency:
+                raise ValueError("来源成交标的与核对币种不一致")
+            source.append((ref, version, symbol, day.toordinal(), side, qty, price, fee))
+        reports.append(_compare_page(core, replay, page, source, local_rows, alias, zone))
     if not history:
         return reports[0]
     first_gap = next((r["cursor"] for r in reports if not r["matched"]), None)
     return dict(matched=first_gap is None, first_mismatch=first_gap,
-                latest_matched=reports[-1]["matched"], batches=reports)
+                latest_matched=reports[-1]["matched"], fill_history=_fill_history(reports), batches=reports)
 
 
-def _compare_page(core, replay, page, stop, rows, alias, zone):
+def _fill_history(reports):
+    """Group consecutive gaps by stable fill ID, keeping recurrences separate."""
+    intervals, active = [], {}
+    for report in reports:
+        cursor = report["cursor"]
+        refs = {(gap["source"] or gap["ledger"])["reference"] for gap in report["fill_gaps"]}
+        for ref in active.keys() - refs:
+            active.pop(ref)["absent_from"] = cursor
+        for ref in sorted(refs):
+            if ref not in active:
+                active[ref] = dict(reference=ref, first=cursor, absent_from=None)
+                intervals.append(active[ref])
+            active[ref]["last"] = cursor
+    return intervals
+
+
+def _compare_page(core, replay, page, source, local_rows, alias, zone):
     # Timestamps are integral seconds. The source excludes the opening instant.
     first = datetime.fromtimestamp(replay.since+1, zone)
     last = datetime.fromtimestamp(page.as_of, zone)
     start, end = first.date(), last.date()
     currency = replay.scope.currency
-    if currency not in ("USD", "CNY"):
-        raise ValueError("当前账本核对仅支持美元或人民币")
-    source = []
-    for ref, version, symbol, at, side, qty, price, fee in replay.history[:stop]:
-        day = datetime.fromtimestamp(at, zone).date()
-        if describe(symbol, day)["currency"] != currency:
-            raise ValueError("来源成交标的与核对币种不一致")
-        source.append((ref, version, symbol, day.toordinal(), side, qty, price, fee))
     for marks, day in ((replay.opening, start), (page.positions, end)):
         if any(describe(symbol, day)["currency"] != currency for symbol, _ in marks):
             raise ValueError("来源快照标的与核对币种不一致")
-    initial, current, ledger, excluded = _local_rows(rows, currency, start, end)
+    initial, current, ledger, excluded = local_rows
     opening = core.compare_positions(replay.opening, initial)
     closing = core.compare_positions(list(page.positions), current)
     fills = [dict(source=_describe_fill(source, i), ledger=_describe_fill(ledger, j), fields=fields,

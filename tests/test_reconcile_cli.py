@@ -250,3 +250,45 @@ def test_history_excludes_later_corrections(staged, capsys):
             cli.main(args+flags)
         assert exc.value.code == 2
     assert before == (db.read_bytes(), book.read_bytes())
+
+
+def test_recurring_fill_gaps_are_separate_intervals(staged, capsys, monkeypatch):
+    from data import ledger_comparison
+
+    db, book, _, source, batch = staged
+    original = batch["fills"][0]
+    for i, price in enumerate(["49", "48", "50", "51"], start=2):
+        revision = dict(original, version=i, price=price)
+        source.write_text(json.dumps(dict(batch, previous=f"p{i-1}", cursor=f"p{i}",
+                                          as_of=125+i, fills=[revision])))
+        assert cli.main(["check", str(db), str(source), "--max-age", "10"]) == 0
+    capsys.readouterr()
+    from unittest.mock import Mock
+    loader = Mock(wraps=ledger_comparison._local_rows)
+    monkeypatch.setattr(ledger_comparison, "_local_rows", loader)
+    assert cli.main(["compare", str(db), str(book), "--alias", "A", "--timezone", "UTC", "--history"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["fill_history"] == [
+        dict(reference="f1", first="p2", last="p3", absent_from="p4"),
+        dict(reference="f1", first="p5", last="p5", absent_from=None),
+    ]
+    assert not report["latest_matched"]
+    loader.assert_called_once()
+
+
+def test_history_uses_each_local_day_and_detects_missing_rows(staged, capsys, monkeypatch):
+    db, book, _, source, batch = staged
+    monkeypatch.setattr(cli, "_now", lambda: 86402)
+    # The ledger fixture has an extra buy on day two. It must not affect day one.
+    source.write_text(json.dumps(dict(batch, previous="p1", cursor="p2", as_of=86401, fills=[])))
+    assert cli.main(["check", str(db), str(source), "--max-age", "10"]) == 0
+    capsys.readouterr()
+    args = ["compare", str(db), str(book), "--alias", "A", "--timezone", "UTC"]
+    assert cli.main(args+["--history"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    first, second = result["batches"]
+    assert first["matched"] and not second["matched"]
+    assert result["first_mismatch"] == "p2"
+    assert result["fill_history"] == [dict(reference="later", first="p2", last="p2", absent_from=None)]
+    assert cli.main(args+["--cursor", "p1"]) == 0
+    assert json.loads(capsys.readouterr().out) == first
