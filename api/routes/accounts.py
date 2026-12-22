@@ -11,7 +11,7 @@ from api.schemas.sim_plans import Observation, Terms
 from api.schemas.opportunity_reviews import Review
 from api.services import opportunity_reviews
 from api.schemas.sim_orders import Fill, Order, Unmatched
-from api.services import decisions, position_size, sim_orders, sim_plans
+from api.services import comparison, decisions, position_size, sim_orders, sim_plans
 from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
 from api.schemas.budget import Change
 from api.schemas.wealth import Proposal
@@ -101,6 +101,11 @@ def budget_preview(body: Change, path=Depends(owner_book)):
 @router.post("/budget/confirm", dependencies=local)
 def budget_confirm(body: local_actions.Confirmation, path=Depends(owner_book)):
     return budget.confirm(path, body.token)
+
+
+@router.get("/decisions/comparison")
+def compare_opportunities(path=Depends(owner_book), cache=Depends(get_cache)):
+    return comparison.board(path, cache.db_path)
 
 
 @router.get("/decisions")

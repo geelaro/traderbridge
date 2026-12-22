@@ -18,9 +18,14 @@ def _context(db, source, asset, horizon, *, latest_only=False):
     opportunity = matches[0] if matches else None
     if not opportunity or asset not in opportunities.ASSETS:
         raise HTTPException(404, "请先保存该期限的研究机会")
+    return _assemble(db, now, opportunity, budget._state(db), research_evidence.read(source, cutoff),
+                     latest_only=latest_only)
+
+
+def _assemble(db, now, opportunity, state, refs, *, latest_only):
+    asset = opportunity["item"]["asset_id"]
+    horizon = opportunity["item"]["horizon"]
     symbol = opportunities.ASSETS[asset]
-    state = budget._state(db)
-    refs = research_evidence.read(source, cutoff)
     history = ledger.decisions(db, asset, horizon, latest_only=latest_only)
     occupied = ledger.occupied_reservations(db, asset, horizon, now.date().isoformat())
     return dict(sizing=(state["report"]["investable"], state["symbols"].get(symbol)),
@@ -66,7 +71,11 @@ def _snapshot(ctx, action):
         issues.append("请选择该标的未被其他批准占用的在途预算")
     elif not ctx["held"] and (plan["quote"] or {}).get("day") != ctx["valuation_day"]:
         issues.append("在途预算报价已过期")
+    # Track new disclosures too, including evidence not yet selected by the owner.
+    baseline = {r["id"]: r["version"] for r in ctx["evidence"]
+                if r["asset_id"] == item["asset_id"] and r["category"] in ("fact", "consensus")}
     return dict(action=action, actor="owner", opportunity=opportunity, evidence=selected,
+                disclosure_versions=baseline,
                 reservation=plan, issues=issues, **{k: ctx[k] for k in
                 ("budget_version", "wealth_version", "revision", "today", "symbol")})
 
@@ -94,7 +103,9 @@ def _effective(ctx):
         if action["status"] == "approved":
             try:
                 current = _snapshot(ctx, action)
-                if current != saved or current["issues"]:
+                if current["disclosure_versions"] != saved.get("disclosure_versions"):
+                    ctx["invalid_reasons"] = ["同标的事实或共识有变化，或原批准缺少证据基线，请重新评估六关"]
+                elif current != saved or current["issues"]:
                     ctx["invalid_reasons"] = current["issues"] or ["账本、估值、预算或日期已变化，请重新审批"]
             except HTTPException as exc:
                 ctx["invalid_reasons"] = [exc.detail]

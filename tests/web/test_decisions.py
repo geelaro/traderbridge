@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -61,6 +62,53 @@ def board(c, item):
 
 def approve(c, item):
     return c.post(URL+"/confirm", json=dict(**preview(c, URL, item), approve=True))
+
+
+def test_compare_latest_shared_limits_and_review_priority(ready, monkeypatch):
+    from api.services import comparison
+
+    c, item = ready
+    url = URL + "/comparison"
+    assert c.get(url, auth=READER).status_code == 403
+    original = board(c, item)["opportunity"]["item"]
+    save(c, POOL, dict(original, horizon="core"))
+    save(c, POOL, dict(original, horizon="core", previous=1, estimate=None))
+    save(c, POOL, dict(original, asset_id="research:amazon"))
+    assert approve(c, item).status_code == 200
+    result = c.get(url).json()
+    first, *others = result["rows"]
+    assert len(others) == 2 and first["effective"] == "approved"
+    assert first["edge"]["note"] == "edge" and first["reward"]["note"] == "reward"
+    assert "因子 · AI" in first["shared"]
+    assert {r["name"] for r in result["limits"]} == set(first["shared"])
+    assert all(Decimal(r["pending"]) == 100 for r in result["limits"])
+    assert any(r["version"] == 2 and r["ratio"] is None for r in others)
+    assert any(r["symbol"] == "AMZN" and not r["shared"] for r in others)
+    from importlib.util import find_spec
+    if find_spec("pios_core"):
+        assert first["ratio"] == "2.0000"
+    monkeypatch.setattr(comparison, "import_module", lambda _: SimpleNamespace(API_VERSION=0))
+    assert "pios_core" in c.get(url).json()["rows"][0]["ratio_issue"]
+
+
+def test_new_disclosure_blocks_confirmation_and_requires_fresh_approval(ready):
+    c, item = ready
+    token = dict(**preview(c, URL, item), approve=True)
+    save(c, EVIDENCE, dict(item=dict(FACT, statement="新增披露")))
+    assert c.post(URL+"/confirm", json=token).status_code == 409
+    key = approve(c, item).json()["id"]
+    save(c, EVIDENCE, dict(item=dict(FACT, asset_id="research:amazon")))
+    assert board(c, item)["effective"] == "approved"
+    save(c, EVIDENCE, dict(item=dict(FACT, category="consensus", statement="共识变化")))
+    row = c.get(URL + "/comparison").json()["rows"][0]
+    assert row["effective"] == "invalid" and row["priority"] == "先复核"
+    assert "共识" in row["reason"]
+    body = dict(asset_id=item["asset_id"], horizon="medium", decision_id=key,
+                risk_pct="1", entry="100", exit_price="90")
+    assert c.post(URL+"/size", json=body).status_code == 409
+    assert approve(c, dict(item, previous=1)).status_code == 200
+    ctx = board(c, item)
+    assert ctx["effective"] == "approved" and len(ctx["history"]) == 2
 
 
 def test_six_gates_and_explicit_approval(ready):
