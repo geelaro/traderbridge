@@ -19,18 +19,23 @@ def read(path, cutoff, record_id=None):
         return []
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_evidence'").fetchone():
-            return []
-        visible = """SELECT * FROM research_evidence
-                     WHERE published_at<=:at AND acquired_at<=:at AND recorded_at<=:at"""
-        if record_id:
-            query = visible + " AND id=:id ORDER BY version DESC"
-        else:
-            query = f"""WITH visible AS ({visible})
-                        SELECT v.* FROM visible v JOIN
-                        (SELECT id, max(version) version FROM visible GROUP BY id) AS latest
-                        USING(id,version) ORDER BY recorded_at DESC,id"""
-        return [_decode(row) for row in db.execute(query, {"at": cutoff, "id": record_id})]
+        return read_snapshot(db, cutoff, record_id)
+
+
+def read_snapshot(db, cutoff, record_id=None):
+    """Use an existing read transaction when coordinating multiple research tables."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_evidence'").fetchone():
+        return []
+    visible = """SELECT * FROM research_evidence
+                 WHERE published_at<=:at AND acquired_at<=:at AND recorded_at<=:at"""
+    if record_id:
+        query = visible + " AND id=:id ORDER BY version DESC"
+    else:
+        query = f"""WITH visible AS ({visible})
+                    SELECT v.* FROM visible v JOIN
+                    (SELECT id, max(version) version FROM visible GROUP BY id) AS latest
+                    USING(id,version) ORDER BY recorded_at DESC,id"""
+    return [_decode(row) for row in db.execute(query, {"at": cutoff, "id": record_id})]
 
 
 def append(path, record_id, previous, item, clock):

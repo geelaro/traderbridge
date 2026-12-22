@@ -1,10 +1,16 @@
 """Pure briefing comparison. Text differences never imply an investment signal."""
 from collections import Counter
+from hashlib import sha256
 import re
 
 CHECKS = ("催化", "趋势", "支撑阻力", "触发", "确认", "失效", "风险")
 FIELDS = ("增量证据", "机会确认", "逻辑失效", "行动变化")
 _TAG = re.compile(r"^SPCX[ \t·|｜]+(催化|趋势|支撑阻力|触发|确认|失效|风险)\s*[:：]\s*(.+)$", re.I)
+
+
+def content_digest(content):
+    text = content.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return sha256(text.encode("utf-8")).hexdigest()
 
 
 def _lines(text):

@@ -1,0 +1,76 @@
+"""Offline manual review from one point-in-time research snapshot."""
+from datetime import datetime
+
+from analysis.briefing_delta import CHECKS, compare, content_digest
+from api.schemas.briefing_reviews import Assessment
+from api.schemas.briefings import SGT
+from api.schemas.evidence import Revision
+from data import briefing_reviews as reviews, research_evidence
+
+
+def _edition(db, day, slot, version, cutoff):
+    row = reviews.edition(db, day, slot, version)
+    if not row or any(datetime.fromisoformat(row[k]) > cutoff for k in ("imported_at", "acquired_at")):
+        raise ValueError("指定时点尚无该简报版本")
+    if content_digest(row["content"]) != row["digest"]:
+        raise ValueError("简报原文与归档摘要不一致")
+    return row
+
+
+def _citation(row):
+    return {k: row[k] for k in ("day", "slot", "version", "digest", "source", "event_at",
+                                 "acquired_at", "imported_at", "content")}
+
+
+def _assessment(review, row, baseline=None):
+    if not review:
+        return None
+    if review["digest"] != row["digest"] or review["baseline_digest"] != (baseline and baseline["digest"]):
+        raise ValueError("人工核对与简报版本不一致")
+    return dict(revision=review["revision"], saved_at=review["saved_at"],
+                assessment=Assessment.model_validate(review["assessment"]).model_dump(mode="json"))
+
+
+def preview(path, day, slot, version, *, as_of=None):
+    now = datetime.now(SGT)
+    if as_of is not None and (as_of.utcoffset() is None or as_of > now):
+        raise ValueError("截止时间须带时区且不能晚于当前时间")
+    cutoff = (as_of or now).astimezone(SGT)
+    stamp = cutoff.isoformat(timespec="microseconds")
+    ref = dict(day=day, slot=slot, version=version)
+    with reviews.transaction(path) as db:
+        row = _edition(db, day, slot, version, cutoff)
+        base = _edition(db, day, "08:00", row["baseline"], cutoff) if row["baseline"] else None
+        review = reviews.review(db, row, cutoff=stamp)
+        selected = _assessment(review, row, base)
+        morning = None
+        if base:
+            morning = dict(edition=_citation(base), review=None)
+        if review and review["morning_revision"]:
+            frozen = reviews.review(db, base, review["morning_revision"], cutoff=review["saved_at"])
+            if not frozen:
+                raise ValueError("原核对引用的晨报记录不可用")
+            morning["review"] = _assessment(frozen, base)
+        # Pick the latest visible revision before filtering citations. A corrected
+        # claim may have moved to another edition and must then disappear here.
+        claims = []
+        for item in research_evidence.read_snapshot(db, stamp):
+            if item.get("briefing") != ref:
+                continue
+            claim = Revision.model_validate(item)
+            if claim.acquired_at < datetime.fromisoformat(row["acquired_at"]) or max(
+                    claim.acquired_at, claim.published_at, claim.recorded_at) > cutoff:
+                raise ValueError("引用证据的时间与简报或截止时间不一致")
+            claims.append(claim.model_dump(mode="json"))
+    issues = []
+    if slot == "14:00" and not base:
+        issues.append("缺少晨报基线")
+    if not selected:
+        issues.append("尚无人工核对")
+    if not claims:
+        issues.append("没有直接引用该版本的研究证据")
+    checks = selected["assessment"]["checks"] if selected else {}
+    pending = [key for key in CHECKS if checks.get(key, {}).get("status") != "covered"]
+    delta = compare(base and base["content"], row["content"]) if slot == "14:00" else None
+    return dict(mode="manual", cutoff=stamp, edition=_citation(row), morning=morning,
+                text_delta=delta, review=selected, evidence=claims, pending_spcx=pending, issues=issues)

@@ -30,12 +30,13 @@ def edition(db, day, slot, version):
     return None
 
 
-def review(db, edition, number=None):
+def review(db, edition, number=None, *, cutoff=None):
     if not edition or not _exists(db, "briefing_reviews"):
         return None
     row = db.execute("""SELECT * FROM briefing_reviews WHERE day=? AND slot=? AND version=?
-                      AND (? IS NULL OR revision=?) ORDER BY revision DESC LIMIT 1""",
-                     (edition["day"], edition["slot"], edition["version"], number, number)).fetchone()
+                      AND (? IS NULL OR revision=?) AND (? IS NULL OR saved_at<=?)
+                      ORDER BY revision DESC LIMIT 1""",
+                     (edition["day"], edition["slot"], edition["version"], number, number, cutoff, cutoff)).fetchone()
     if row:
         return dict(revision=row["revision"], saved_at=row["saved_at"], **json.loads(row["payload"]))
     return None

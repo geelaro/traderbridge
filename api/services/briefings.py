@@ -1,10 +1,10 @@
 """Preview and confirm only. No retrieval, scheduling, delivery or broker access."""
 from datetime import datetime
-from hashlib import sha256
 import sqlite3
 
 from fastapi import HTTPException
 
+from analysis.briefing_delta import content_digest
 from api.schemas.briefings import SGT
 from api.services import local_actions
 from data import briefings
@@ -29,8 +29,7 @@ def edition(path, day, slot, version):
 
 
 def preview(path, body):
-    text = body.content.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
-    digest = sha256(text.encode("utf-8")).hexdigest()
+    digest = content_digest(body.content)
     item = dict(day=body.day.isoformat(), slot=body.slot, source=body.source,
                 event_at=body.event_at.isoformat(), content=body.content, digest=digest,
                 acquired_at=body.acquired_at.astimezone(SGT).isoformat(timespec="microseconds"))
