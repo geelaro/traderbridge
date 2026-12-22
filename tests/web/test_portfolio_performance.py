@@ -87,3 +87,32 @@ def test_missing_flow_day_keeps_verifiable_results(book, tmp_path):
         data = c.get(URL).json()
         assert data["metrics"]["twr"] is None and data["metrics"]["annual_mwr"] is not None
         assert data["points"][1]["nav"] is None and DAYS[1] in str(data["issues"])
+
+
+def test_cross_scope_transfers_and_fx_gap(book, tmp_path):
+    pytest.importorskip("pios_core")
+    with connect() as c:
+        c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=tmp_path/"missing")
+        a, b = register(c), register(c, "生活账户")
+        left, right = a.split("/")[-1], b.split("/")[-1]
+        add_fund(c, a, "opening", 1000, "capital", debt="0")
+        add_fund(c, b, "opening", 50, "reserve", debt="0")
+        add_fund(c, a, "opening", 0, "foreign", debt="0", currency="CNY")
+
+        def mark(i):
+            plan = dict(base="USD", day=DAYS[i], complete=True, reserve="0",
+                        scope={left: "invest", right: "personal"})
+            if i == 2:
+                plan["rates"] = {"CNY": dict(value="0.14", source="样本", day=DAYS[i])}
+            save(c, WEALTH, dict(revision=c.get(WEALTH).json()["revision"], plan=plan))
+
+        mark(0)
+        add_fund(c, b, "transfer", 30, "in", peer=left, day=DAYS[1])
+        add_fund(c, a, "transfer", 10, "out", peer=right, day=DAYS[1])
+        mark(1)
+        r = c.get(URL).json()["metrics"]
+        assert r["net_flow"] == "20.000000" and r["twr"] == 0 and r["profit"] == "0.000000"
+        add_fund(c, a, "deposit", 100, "fx", currency="CNY", day=DAYS[2])
+        mark(2)
+        data = c.get(URL).json()
+        assert data["metrics"] is None and "换算" in str(data["issues"])
