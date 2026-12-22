@@ -84,7 +84,8 @@ def run(args):
         raise ValueError("独立核对文件须以 .recon.db 结尾")
     if args.action == "compare":
         from data.ledger_comparison import compare
-        return compare(path, args.book, args.alias, args.timezone, cursor=args.cursor, history=args.history)
+        return compare(path, args.book, args.alias, args.timezone, cursor=args.cursor,
+                       history=args.history, ledger_at=args.ledger_at)
     if args.action == "verify":
         return sync.verify(path)
     if args.action == "init":
@@ -122,6 +123,8 @@ def main(argv=None):
             selection = cmd.add_mutually_exclusive_group()
             selection.add_argument("--cursor", help="只对比指定的成功批次，默认使用最近成功批次")
             selection.add_argument("--history", action="store_true", help="依次对比全部成功批次并标出首次差异")
+            cmd.add_argument("--ledger-at", choices=["current", "snapshot"], default="current",
+                             help="使用当前有效流水（默认）或按每批来源快照时间还原分户账本")
             cmd.add_argument("book", type=Path, help="只读分户账本文件")
             cmd.add_argument("--alias", required=True, help="账本中的账户别名")
             cmd.add_argument("--timezone", required=True, help="成交日期采用的时区，例如 America/New_York")

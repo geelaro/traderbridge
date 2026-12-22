@@ -310,3 +310,57 @@ def test_status_lists_attempts_without_native_extension_or_trade_details(staged,
     assert cli.main(["status", str(db)]) == 0
     assert "attempts" not in json.loads(capsys.readouterr().out)
     assert before == db.read_bytes()
+
+
+def test_snapshot_ledger_replays_undo_and_reentry_within_day(staged, capsys, monkeypatch):
+    from unittest.mock import Mock
+    from data import account_ledger, ledger_comparison
+
+    db, book, account, source, batch = staged
+    with account_ledger.transaction(book, write=True) as conn:
+        conn.execute("UPDATE pios_accounts SET created_at=datetime(99,'unixepoch') WHERE id=?", (account,))
+        conn.execute("""UPDATE pios_entries SET
+            created_at=datetime(CASE WHEN undone_at IS NULL THEN 128 ELSE 125 END,'unixepoch'),
+            undone_at=CASE WHEN undone_at IS NOT NULL THEN datetime(126,'unixepoch') END
+            WHERE account_id=?""", (account,))
+    for i in range(2, 5):
+        source.write_text(json.dumps(dict(batch, previous=f"p{i-1}", cursor=f"p{i}", as_of=124+i, fills=[])))
+        assert cli.main(["check", str(db), str(source), "--max-age", "10"]) == 0
+    capsys.readouterr()
+    before = db.read_bytes(), book.read_bytes()
+    args = ["compare", str(db), str(book), "--alias", "A", "--timezone", "Asia/Shanghai"]
+    assert cli.main(args+["--history"]) == 0
+    assert all(b["ledger_cutoff"] is None for b in json.loads(capsys.readouterr().out)["batches"])
+    loader = Mock(wraps=ledger_comparison._local_rows)
+    monkeypatch.setattr(ledger_comparison, "_local_rows", loader)
+    args += ["--ledger-at", "snapshot"]
+    assert cli.main(args+["--history"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert loader.call_count == 3
+    first, undone, unchanged, replaced = report["batches"]
+    assert [b["ledger_cutoff"] for b in report["batches"]] == [125, 126, 127, 128]
+    assert first["fill_gaps"][0]["ledger"]["price"] == "100"
+    assert "当前账本" not in str(first["warnings"])
+    assert undone["fill_gaps"][0]["ledger"] is None and undone["closing_gaps"]
+    assert unchanged["fill_gaps"] == undone["fill_gaps"]
+    assert replaced["matched"] and replaced["excluded_currency_rows"] == 1
+    assert report["fill_history"] == [dict(reference="f1", first="p1", last="p3", absent_from="p4")]
+    assert cli.main(args+["--cursor", "p1"]) == 1
+    assert json.loads(capsys.readouterr().out) == first
+    assert before == (db.read_bytes(), book.read_bytes())
+
+
+def test_snapshot_ledger_rejects_unavailable_or_inconsistent_history(staged):
+    from data import account_ledger, ledger_comparison
+
+    db, book, account, _, _ = staged
+    args = db, book, "A", "UTC"
+    with pytest.raises(ValueError, match="尚未登记"):
+        ledger_comparison.compare(*args, ledger_at="snapshot")
+    for stamp, message in [("bad", "格式无效"), ("1970-01-01 00:00:00", "时间顺序异常")]:
+        with account_ledger.transaction(book, write=True) as conn:
+            conn.execute("UPDATE pios_entries SET undone_at=? WHERE account_id=? AND undone_at IS NOT NULL",
+                         (stamp, account))
+        with pytest.raises(ValueError, match=message):
+            ledger_comparison.compare(*args, ledger_at="snapshot")
+        assert ledger_comparison.compare(*args)["matched"]
