@@ -1,6 +1,17 @@
 # TraderBridge 原生模块
 
-从仓库根目录运行。使用稳定版 Rust、CPython 3.10 和 Pipenv 项目环境。Windows 构建需安装 MSVC C++ 工具链。先执行 `pipenv install --dev`。构建机另装 maturin 1.16.0，确保其命令可用。运行机器只需安装对应平台的 wheel。
+从仓库根目录运行。使用稳定版 Rust、CPython 3.10 和 Pipenv 项目环境。Windows 可使用 MSVC C++ 工具链，也可使用经过本地验证的 x86_64-pc-windows-gnu 工具链。先执行 `pipenv install --dev`。构建机另装 maturin 1.16.0，确保其命令可用。运行机器只需安装对应平台的 wheel。
+
+Windows 如果使用项目本地 rustup 和独立构建环境，先在 PowerShell 设置当前会话。以下路径位于忽略目录，新克隆需自行准备对应工具。构建时将下文的 `-i python` 换成 `-i $env:PYO3_PYTHON`，确保绑定项目解释器。
+
+```powershell
+$env:CARGO_HOME = "$PWD\reports\rust-tools\cargo"
+$env:RUSTUP_HOME = "$PWD\reports\rust-tools\rustup"
+$env:PATH = "$env:CARGO_HOME\bin;$PWD\reports\rust-tools\build\Scripts;$env:PATH"
+$env:PYO3_PYTHON = (pipenv --py | Select-Object -Last 1)
+rustc -Vv
+maturin -V
+```
 
 ```sh
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
