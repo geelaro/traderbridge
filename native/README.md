@@ -17,8 +17,8 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.12.0
-pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices')); print(m.__version__)"
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.13.0
+pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs')); print(m.__version__)"
 pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
 
@@ -70,6 +70,8 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 0.9.1 增加 `scenario_calibration`。三种情景依次为悲观、基准、乐观。逐例传入合计 100 的百分数字符串和实际分类下标，返回每类平均预测概率、观察频率、95% Wilson 区间下限和上限。无样本返回空列表。
 
 0.10.0 增加 `reconcile_fills`，仅在隔离核对中使用。调用方限定同一来源、账户、币种和标的命名空间。输入期初与期末数量、已存和新增成交、起止时点（UTC 秒，左开右闭）。成交按来源编号及连续修订版本去重，价格、费用或数量同版冲突时报错。仅最新版本参与数量核对，输出新增行下标、重复数和差异，不生成流水。暂不支持空头、公司行动、成交撤销或跨币种对账。
+
+0.13.0 增加 `sim_notice_runs`，输入为单个模拟计划的检查编号、状态、拦截码和原因。编号必须严格递增，允许其他计划占用中间编号。返回连续提醒的首行、末行和结束行下标，结束行不属于该段。未结束时第三项为空。该函数只归并已记录的状态，不重新判断行情或审批。降级至 0.12.0 后提醒查询返回 503，原始模拟检查历史仍可读取。
 
 0.12.0 增加 `evidence_notices`，输入为证据编号、研究对象、来源、修订号、资料状态、可信度六元组列表。输出为最新行下标及各活跃问题首次出现的行下标，按证据编号和问题代码排序。按编号整理连续版本，完全相同的输入重放取首次下标，同版本字段冲突、版本缺口和对象改变会报错。来源改变时重新开始记录。降级至 0.11.0 后可继续使用基础人工预览，证据提醒停用。
 
