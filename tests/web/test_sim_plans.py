@@ -76,3 +76,54 @@ def test_alerts_are_audited_without_trades(plan, monkeypatch):
     history = c.get(URL, params=dict(decision_id=body["decision_id"])).json()
     assert len(history) == 1
     assert [e["snapshot"]["status"] for e in history[0]["checks"]] == ["blocked"]*4 + ["alert", "waiting"]
+
+
+def test_archived_notices_are_owner_only_and_incremental(plan, book, monkeypatch):
+    pytest.importorskip("pios_core")
+    c, _, body = plan
+    saved = c.post(URL+"/confirm", json=preview(c, URL, body)).json()
+    base = f"{URL}/{saved['id']}"
+    notices = base + "/notices"
+    assert c.get(notices, auth=READER).status_code == 403
+    assert c.get(notices).json()["cursor"] == 0
+    assert c.get(URL+"/9999/notices").status_code == 404
+    ids = []
+    for price, minutes in [("20", 0), ("19.5", 0), ("21", 0), ("20", 0),
+                           ("20", 16), ("20", 16), ("17", 0)]:
+        result = c.post(base+"/check", json=observation(price, minutes))
+        assert result.status_code == 200
+        ids.append(result.json()["id"])
+    before = book.read_bytes()
+    response = c.get(notices)
+    assert "no-store" in response.headers["Cache-Control"]
+    report = response.json()
+    assert report["simulation_only"] and report["historical"] and report["cursor"] == ids[-1]
+    assert [(r["status"], r["count"]) for r in report["started"]] == [
+        ("alert", 2), ("alert", 1), ("blocked", 2), ("blocked", 1)]
+    assert "止损" in report["started"][-1]["reason"]
+    assert [r["ended_at_id"] for r in report["ended"]] == [ids[2], ids[4], ids[6]]
+    assert "手工测试" not in response.text and body["account_id"] not in response.text
+    early = c.get(notices, params=dict(through=ids[1])).json()
+    assert early["started"] == report["started"][:1] and not early["ended"]
+    incremental = c.get(notices, params=dict(after=early["cursor"])).json()
+    assert incremental["started"] == report["started"][1:] and incremental["ended"] == report["ended"]
+    repeat = c.get(notices, params=dict(after=report["cursor"])).json()
+    assert not repeat["started"] and not repeat["ended"]
+    for params in [dict(after=ids[-1]+1), dict(after=ids[2], through=ids[0]), dict(through=ids[-1]+1)]:
+        assert c.get(notices, params=params).status_code == 422
+    monkeypatch.setattr(sim_plans, "import_module", lambda _: SimpleNamespace(API_VERSION=1))
+    assert c.get(notices).status_code == 503
+    assert c.get(URL, params=dict(decision_id=body["decision_id"])).status_code == 200
+    assert before == book.read_bytes()
+
+
+def test_bad_notice_data_does_not_change_earlier_history(plan, book):
+    pytest.importorskip("pios_core")
+    c, _, body = plan
+    saved = c.post(URL+"/confirm", json=preview(c, URL, body)).json()
+    base = f"{URL}/{saved['id']}"
+    check = c.post(base+"/check", json=observation()).json()
+    with ledger.transaction(book, write=True) as db:
+        ledger.save_sim_check(db, saved["id"], {"simulation_only": False}, check["recorded_at"])
+    assert c.get(base+"/notices").status_code == 409
+    assert c.get(base+"/notices", params=dict(through=check["id"])).status_code == 200

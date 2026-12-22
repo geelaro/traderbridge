@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 
 from api.dependencies import get_cache
 from api.schemas.decisions import Confirm, Decision, Horizon, SizeRequest
@@ -170,6 +170,13 @@ def confirm_sim_order(body: local_actions.Confirmation, path=Depends(owner_book)
 @router.get("/sim-plans")
 def simulation_history(decision_id: int = Query(ge=1), path=Depends(owner_book)):
     return sim_plans.history(path, decision_id)
+
+
+@router.get("/sim-plans/{plan_id}/notices")
+def simulation_notices(plan_id: int = Path(ge=1, le=2**63-1),
+                       after: int = Query(0, ge=0, le=2**63-1),
+                       through: int | None = Query(None, ge=1, le=2**63-1), path=Depends(owner_book)):
+    return sim_plans.notices(path, plan_id, after, through)
 
 
 @router.post("/sim-plans/preview", dependencies=local)

@@ -311,6 +311,17 @@ def sim_checks(db, plan_id):
     return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
 
 
+def sim_notice_history(db, plan_id, through):
+    """Read only this plan's archived checks, in commit order through the requested ID."""
+    if db.execute("PRAGMA user_version").fetchone()[0] < 6 or not db.execute(
+            "SELECT 1 FROM pios_sim_plans WHERE id=?", (plan_id,)).fetchone():
+        return None
+    rows = db.execute("""SELECT id,snapshot,recorded_at FROM pios_sim_checks
+                         WHERE plan_id=? AND id<=? ORDER BY id""",
+                      (plan_id, through if through is not None else 2**63-1))
+    return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
+
+
 def check_sim_plans(db):
     history = {r["id"]: r for r in decisions(db)}
     for row in sim_plans(db):

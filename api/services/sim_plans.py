@@ -128,3 +128,44 @@ def check(path, source, plan_id, observation):
         stamp = now.isoformat()
         key = ledger.save_sim_check(db, plan_id, result, stamp)
     return dict(id=key, plan_id=plan_id, recorded_at=stamp, **result)
+
+
+def notices(path, plan_id, after=0, through=None):
+    """Replay archived transitions only. Never re-evaluate or authorize a trade."""
+    try:
+        core = import_module("pios_core")
+        if core.API_VERSION != 1 or not callable(core.sim_notice_runs):
+            raise AttributeError
+    except (ImportError, AttributeError) as exc:
+        raise HTTPException(503, "模拟提醒需要 pios_core 0.13.0 或更新版本") from exc
+    try:
+        if not path.exists():
+            raise HTTPException(404, "模拟计划不存在")
+        with ledger.transaction(path) as db:
+            rows = ledger.sim_notice_history(db, plan_id, through)
+        if rows is None:
+            raise HTTPException(404, "模拟计划不存在")
+        cursor = rows[-1]["id"] if rows else 0
+        if (through is not None and cursor != through) or (after and not any(r["id"] == after for r in rows)):
+            raise HTTPException(422, "检查编号不属于该计划或超出查询范围")
+        checks = []
+        for row in rows:
+            snap = row["snapshot"]
+            if snap["simulation_only"] is not True or datetime.fromisoformat(row["recorded_at"]).tzinfo is None:
+                raise ValueError
+            checks.append((row["id"], snap["status"], snap.get("code"), snap["reason"]))
+        runs = core.sim_notice_runs(checks)
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
+        raise HTTPException(409, "模拟检查归档异常，请核对检查历史") from exc
+
+    started, ended = [], []
+    for start, last, end in runs:
+        first_id, status, code, reason = checks[start]
+        if first_id > after:
+            started.append(dict(first_id=first_id, last_id=checks[last][0], count=last-start+1,
+                                first_at=rows[start]["recorded_at"], last_at=rows[last]["recorded_at"],
+                                status=status, code=code, reason=reason))
+        if end is not None and checks[end][0] > after:
+            ended.append(dict(first_id=first_id, ended_at_id=checks[end][0]))
+    return dict(simulation_only=True, historical=True, plan_id=plan_id, after=after,
+                cursor=cursor, started=started, ended=ended)
