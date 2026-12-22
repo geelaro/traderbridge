@@ -205,3 +205,19 @@ def test_documented_snapshots_match_imported_manual_book(tmp_path, monkeypatch, 
         else:
             assert report["matched"] and report["cursor"] == "batch-2"
     assert book.read_bytes() == before
+
+
+def test_pre_window_split_preserves_exact_quantity(staged):
+    from data import account_ledger as ledger
+    from data.ledger_comparison import compare
+
+    db, book, account, _, _ = staged
+    with ledger.transaction(book, write=True) as conn:
+        new = ledger.register(conn, "OTHER", "split")
+        ledger.insert(conn, new, [
+            _trade("initial", day="1969-12-29", kind="opening", quantity="1.000000", fee="0"),
+            _trade("adjust", day="1969-12-30", kind="split", quantity="2.000000", fee="0", price="0", line=2),
+        ])
+    result = compare(db, book, "split", "UTC")
+    assert result["opening_gaps"] == [("GOOGL", "0.000000", "2.000000")]
+    assert not result["closing_gaps"]

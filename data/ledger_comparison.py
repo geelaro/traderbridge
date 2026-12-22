@@ -8,7 +8,9 @@ from data.asset_catalog import describe
 
 
 def _fixed(value):
-    return format(Decimal(value), "f")
+    # A historical split may leave a scale of 12 with only six significant decimals.
+    text = format(Decimal(value), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _balances(rows):
