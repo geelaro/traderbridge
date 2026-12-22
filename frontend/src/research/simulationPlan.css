@@ -32,3 +32,6 @@
   .sim-entry .sim-grid {grid-template-columns:minmax(0,1fr)}
   .sim-entry .sim-date {grid-column:auto}
 }
+.sim-plan .sim-add {margin-block:16px}
+.sim-plan .sim-add summary {cursor:pointer;color:var(--accent);font-weight:600;padding-block:10px}
+.sim-plan .sim-totals dd,.sim-plan .sim-row {overflow-wrap:anywhere}

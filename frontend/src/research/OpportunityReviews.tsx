@@ -37,13 +37,13 @@ function Basis({subject:c}:{subject:Case}) {
     {!c.links.length && <p>此版本无关联决策或预算。</p>}
     {c.links.map(({decision,plan,events})=>{
       const {action,budget_version,reservation:r} = decision.snapshot;
-      return <div key={decision.id} className="learning-link">
+      return <div key={decision.id+"-"+plan?.id} className="learning-link">
         <b>决策 #{decision.id} · {action.reason}</b>
         <p>{r ? "预算 V"+budget_version+" · 投入上限 "+r.amount+" "+r.base+" · 预计损失 "+r.loss+" "+r.base : "未绑定在途预算"}</p>
         <p>退出与证伪 · {action.gates.exit.note}</p>
         {plan && <p>计划 #{plan.id} · 止损 {plan.snapshot.terms.exit_price} · {plan.snapshot.terms.invalidation}</p>}
-        {events.filter(e=>e.kind==="fill").map(({id,snapshot:{event:e}})=><p key={id}>
-          成交 {e.ref} · {e.quantity} 股 × {e.price} 美元 · 费用 {e.fee} 美元
+        {events.filter(e=>e.kind==="fill" || e.kind==="reduce").map(({id,kind,snapshot:{event:e}})=><p key={id}>
+          {kind==="reduce" ? "减仓" : "买入"} {e.ref} · {e.quantity} 股 × {e.price} 美元 · 费用 {e.fee} 美元
         </p>)}
       </div>;
     })}

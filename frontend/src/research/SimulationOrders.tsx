@@ -4,7 +4,8 @@ import { ErrorBlock, LoadingBlock } from "../components/Shared";
 import type { Account } from "../wealth/PlanEditor";
 
 const root = "accounts/sim-orders";
-const kinds = {open:"模拟委托",fill:"模拟成交",cancel:"取消余单",unmatched:"无计划成交"};
+const reasons = {price_stop:"价格止损",invalidation:"基本面证伪",rebalance:"调整仓位"};
+const kinds = {reduce:"模拟减仓",open:"模拟委托",fill:"模拟成交",cancel:"取消余单",unmatched:"无计划成交"};
 const states = {open:"未成交",partial:"部分成交",filled:"已成交",cancelled:"已取消"};
 type Kind = keyof typeof kinds;
 type Report = {
@@ -13,7 +14,8 @@ type Report = {
 };
 type RecordData = {
   symbol:string; report:Report|null;
-  event:{kind:Kind;ref:string;account_id:string;quantity?:number;price?:string;fee?:string;executed_at?:string};
+  execution?:{held:number;elapsed_seconds:number;quantity_gap:number;proceeds:string;sell_fees:string;price_delta:string;fee_delta:string};
+  event:{reason?:keyof typeof reasons;kind:Kind;ref:string;account_id:string;quantity?:number;price?:string;fee?:string;executed_at?:string};
 };
 type Row = {account_id:string;id:number;recorded_at:string;snapshot:RecordData};
 type Order = {plan:{id:number;decision_id:number;snapshot:{sizing:{quantity:number}}};events:Row[]};
@@ -23,16 +25,27 @@ type Done = (message:string)=>void;
 const cash = (value:string)=>value.replace(/0+$/,"").replace(/\.$/,"");
 const stamp = (value:string)=>new Date(value).toLocaleString("zh-CN",{timeZone:"Asia/Singapore",hour12:false});
 
-function Totals({r}:{r:Report}) {
+function Totals({r,x}:{r:Report;x?:RecordData["execution"]}) {
   return <>
     <p>委托状态 · {states[r.status]}</p>
     <dl className="sim-totals">
-      <div><dt>累计成交</dt><dd>{r.filled} 股</dd></div>
+      <div><dt>累计买入</dt><dd>{r.filled} 股</dd></div>
       <div><dt>成交支出（含费）</dt><dd>{cash(r.spent)}</dd></div>
       <div><dt>剩余占用 · {r.remaining} 股</dt><dd>{cash(r.reserved)}</dd></div>
       <div><dt>取消释放 · {r.cancelled} 股</dt><dd>{cash(r.released)}</dd></div>
     </dl>
-    <p>累计费用 {cash(r.fees)} 美元</p>
+    <p>买入费用 {cash(r.fees)} 美元</p>
+    {x && <>
+      <strong>模拟持仓 {x.held} 股</strong>
+      <p>累计卖出金额 {cash(x.proceeds)} 美元 · 卖出费用 {cash(x.sell_fees)} 美元</p>
+      <dl className="sim-totals">
+        <div><dt>买入价差总额</dt><dd>{cash(x.price_delta)}</dd></div>
+        <div><dt>费用偏差</dt><dd>{cash(x.fee_delta)}</dd></div>
+        <div><dt>少买股数</dt><dd>{x.quantity_gap} 股</dd></div>
+        <div><dt>委托至本次成交</dt><dd>{x.elapsed_seconds} 秒</dd></div>
+      </dl>
+      <p>价差按买入上限计算，费用按已买股数的往返预算计算。正值表示超出计划。</p>
+    </>}
     {!!r.outside_band.length && <p className="sim-warning">成交价偏离计划区间 · {r.outside_band.join("、")}</p>}
     {r.over_budget && <p className="sim-warning">已成交部分超出对应计划金额，请核对。</p>}
   </>;
@@ -42,7 +55,7 @@ function Line({data}:{data:RecordData}) {
   const e = data.event;
   return <div className="sim-row">
     <strong>{kinds[e.kind]}</strong>
-    <span>{data.symbol} · {e.ref}</span>
+    <span>{data.symbol} · {e.ref}{e.reason && " · "+reasons[e.reason]}</span>
     {e.executed_at && <small>{stamp(e.executed_at)} · {e.quantity} 股 × {cash(e.price!)} 美元 · 费用 {cash(e.fee!)} 美元</small>}
   </div>;
 }
@@ -56,7 +69,7 @@ function Entry({kind,planId,book,done,close}:{kind:Kind;planId?:number;book?:Boo
   useEffect(()=>{
     if (preview || error) form.current?.scrollIntoView({block:"start"});
   },[preview,error]);
-  const trade = kind==="fill" || kind==="unmatched";
+  const trade = kind==="reduce" || kind==="fill" || kind==="unmatched";
   async function submit(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fields = new FormData(e.currentTarget);
@@ -87,6 +100,10 @@ function Entry({kind,planId,book,done,close}:{kind:Kind;planId?:number;book?:Boo
             {book.symbols.map(s=><option key={s}>{s}</option>)}</select></label>
         </>}
         <label>回执编号<input name="ref" maxLength={128} required pattern="[A-Za-z0-9._:\/\-]+" title="限英文字母、数字和 . _ : / - " placeholder="账户内唯一"/></label>
+        {kind==="reduce" && <label>减仓原因<select required defaultValue="" name="reason">
+          <option value="" disabled>选择原因</option>
+          {Object.entries(reasons).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+        </select></label>}
         {trade && <>
           <label>成交股数<input name="quantity" type="number" min="1" required/></label>
           <label>成交价（美元）<input name="price" type="number" min="0.000001" step="0.000001" required/></label>
@@ -100,9 +117,10 @@ function Entry({kind,planId,book,done,close}:{kind:Kind;planId?:number;book?:Boo
     {preview && <div aria-live="polite">
       {book && <p>账户 · {book.accounts.find(a=>a.id===preview.event.account_id)?.alias}</p>}
       <Line data={preview}/>
+      {preview.event.reason==="invalidation" && <p className="sim-warning">确认后，同一预算下的计划将停止新入场。请重新研究并申请新预算。</p>}
       {preview.duplicate ? <p>回执 #{preview.duplicate} 已存在，不会重复登记。</p>
-        : preview.report ? <Totals r={preview.report}/> : <p>仅留存待核对记录，不补建计划。</p>}
-      <p>仅记录模拟数据，金额为美元。首次写入会升级分户账本至版本 7，建议先备份。</p>
+        : preview.report ? <Totals r={preview.report} x={preview.execution}/> : <p>仅留存待核对记录，不补建计划。</p>}
+      <p>仅记录模拟数据，金额为美元。首次减仓会升级账本至版本 10，建议先备份。</p>
     </div>}
     {error && <p role="alert">{error}</p>}
     <div className="ev-actions">
@@ -121,13 +139,17 @@ export function OpenOrder({planId,refresh}:{planId:number;refresh:()=>void}) {
 }
 
 function OrderRow({order,alias,done}:{order:Order;alias:string;done:Done}) {
-  const [kind,edit] = useState<"fill"|"cancel"|null>(null);
+  const [kind,edit] = useState<"fill"|"cancel"|"reduce"|null>(null);
   const first = order.events[0].snapshot;
-  const r = order.events[order.events.length-1].snapshot.report!;
+  const last = order.events[order.events.length-1].snapshot;
+  const r = last.report!;
   return <article>
     <h3>{first.symbol} · {alias} · {first.event.ref}</h3>
     <p>决策 #{order.plan.decision_id} · 计划 #{order.plan.id} · 委托买入 {order.plan.snapshot.sizing.quantity} 股</p>
-    <Totals r={r}/>
+    <Totals r={r} x={last.execution}/>
+    {!r.remaining && (last.execution?.held ?? r.filled)>0 && (kind==="reduce"
+      ? <Entry planId={order.plan.id} kind="reduce" close={()=>edit(null)} done={done}/>
+      : <button onClick={()=>edit("reduce")}>登记模拟减仓</button>)}
     {r.remaining>0 && (kind ? <Entry planId={order.plan.id} kind={kind} close={()=>edit(null)} done={done}/>
       : <div className="ev-actions"><button onClick={()=>edit("fill")}>登记模拟成交</button>
         <button onClick={()=>edit("cancel")}>取消剩余委托</button></div>)}

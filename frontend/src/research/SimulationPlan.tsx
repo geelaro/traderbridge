@@ -35,17 +35,17 @@ function Summary({snap,accounts}:{snap:Snapshot;accounts:Account[]}) {
     <strong>{snap.symbol} · 模拟多头 · {account?.alias ?? t.account_id}</strong>
     <p>有效至 {snap.expires} · 预算 V{snap.budget_version} · 风险比例 {t.risk_pct}% · 每手 {t.lot} 股 · 每股往返费用 {t.cost} 美元</p>
     <dl className="sim-totals">
-      <div><dt>仓位上限</dt><dd>{s.quantity.toLocaleString("zh-CN")} 股</dd></div>
+      <div><dt>计划股数</dt><dd>{s.quantity.toLocaleString("zh-CN")} 股</dd></div>
       <div><dt>资金占用</dt><dd>{amount(s.cash_required)}</dd></div>
       <div><dt>计划损失</dt><dd>{amount(s.planned_loss)}</dd></div>
-      <div><dt>风险上限</dt><dd>{amount(s.risk_budget)}</dd></div>
+      <div><dt>共享风险上限</dt><dd>{amount(s.risk_budget)}</dd></div>
     </dl>
     <p>入场 {t.lower} – {t.entry} 美元 · 止损 {t.exit_price} · 支撑 {t.support} · 阻力 {t.resistance}</p>
     <p>逻辑失效条件 · {t.invalidation}</p>
   </>;
 }
 
-function Draft({accounts,decisionId,asset,horizon,refresh}:Props & {accounts:Account[];refresh:()=>void}) {
+function Draft({accounts,decisionId,asset,horizon,refresh,rate}:Props & {rate?:string;accounts:Account[];refresh:()=>void}) {
   const [preview,setPreview] = useState<(Snapshot & {token:string})|null>(null);
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
@@ -62,6 +62,7 @@ function Draft({accounts,decisionId,asset,horizon,refresh}:Props & {accounts:Acc
       } else {
         setPreview(await postLocal<Snapshot & {token:string}>(root+"/preview",{
           ...Object.fromEntries(fields), lot:Number(fields.get("lot")),
+          planned_quantity:fields.get("planned_quantity") ? Number(fields.get("planned_quantity")) : undefined,
           decision_id:decisionId, asset_id:asset, horizon,
         }));
       }
@@ -77,10 +78,12 @@ function Draft({accounts,decisionId,asset,horizon,refresh}:Props & {accounts:Acc
           <option value="" disabled>选择账户</option>
           {accounts.map(a=><option key={a.id} value={a.id}>{a.alias} · {a.broker}</option>)}
         </select></label>
-        <label>单笔风险（%）<input name="risk_pct" type="number" min="0.0001" step="0.0001" max="100" required/></label>
+        <label>共享风险（%）<input defaultValue={rate} readOnly={!!rate} name="risk_pct" type="number" min="0.0001" step="0.0001" max="100" required/></label>
         <label>每手股数<input name="lot" type="number" min="1" step="1" defaultValue="1" required/></label>
         <label>每股往返费用（美元）<input {...price} min="0" name="cost" defaultValue="0"/></label>
       </div>
+      <label>本批股数<input name="planned_quantity" type="number" min="1" step="1" required={!!rate}
+        placeholder={rate ? "按整手分配" : "留空按可用额度计算"}/></label>
       <h4>多头价格区间（美元）</h4>
       <p>按入场上限计算整手股数。止损低于支撑，入场下限不得低于支撑，上限须低于阻力。</p>
       <div className="sim-grid sim-levels">
@@ -90,7 +93,7 @@ function Draft({accounts,decisionId,asset,horizon,refresh}:Props & {accounts:Acc
     </fieldset>
     {preview && <div aria-live="polite">
       <Summary snap={preview} accounts={accounts}/>
-      <p className="sim-note">请核对美元金额。每份决策只能保存一份计划。首次保存会升级分户账本至版本 6，建议先备份。</p>
+      <p className="sim-note">请核对美元金额。各批共用批准额度。分批保存会升级账本至版本 10，建议先备份。</p>
     </div>}
     {error && <p role="alert">{error}</p>}
     <div className="ev-actions">
@@ -141,6 +144,20 @@ function Panel(props:Props) {
   const {accounts,plan:allocation} = wealth.data;
   if (!plan) return props.active ? <Draft {...props} accounts={accounts.filter(a=>allocation?.scope[a.id]==="invest")} refresh={refresh}/>
     : <p>此决策未建立模拟计划。</p>;
+  return <>
+    {props.active && <details className="sim-add">
+      <summary>追加模拟计划</summary>
+      <p>共用原批准额度。撤单释放未成交部分，减仓不恢复额度。</p>
+      <Draft {...props} accounts={accounts.filter(a=>allocation?.scope[a.id]==="invest")}
+        rate={plan.snapshot.terms.risk_pct} refresh={refresh}/>
+    </details>}
+    {history.data.map(row=><article key={row.id}>
+      <SavedPlan plan={row} accounts={accounts} active={props.active} refresh={refresh}/>
+    </article>)}
+  </>;
+}
+
+function SavedPlan({plan,accounts,active,refresh}:{plan:Plan;accounts:Account[];active:boolean;refresh:()=>void}) {
   const latest = plan.checks[0]?.snapshot;
   return <>
     <p>模拟计划 #{plan.id} · {stamp(plan.recorded_at)} 新加坡时间 · 金额单位为美元</p>
@@ -149,8 +166,8 @@ function Panel(props:Props) {
       最近检查{statusText[latest.status]} · {latest.observation.price} 美元 · {latest.reason}
     </p>}
     {plan.order_ref ? <p role="status">已登记委托 {plan.order_ref}，请在机会池上方「模拟订单与成交」核对。</p>
-      : props.active && latest?.status==="alert" && <OpenOrder planId={plan.id} refresh={refresh}/>}
-    {props.active ? <Quote plan={plan} refresh={refresh}/> : <p>该批准已失效或被替代，只可查看记录。</p>}
+      : active && latest?.status==="alert" && <OpenOrder planId={plan.id} refresh={refresh}/>}
+    {active && !plan.order_ref ? <Quote plan={plan} refresh={refresh}/> : !active && <p>该批准已失效或被替代，只可查看记录。</p>}
     <h4>检查历史（{plan.checks.length}）<small>新加坡时间</small></h4>
     {plan.checks.map(({snapshot:s,recorded_at})=><div className="sim-row" key={recorded_at}>
       <strong>{s.observation.price} 美元</strong>
