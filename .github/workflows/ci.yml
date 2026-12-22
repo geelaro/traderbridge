@@ -38,7 +38,7 @@ jobs:
       - name: Check grid parity and owner-only sizing
         run: |
           pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance); from engine.daily_grid import require_binary; require_binary()"
-          pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py tests/web/test_opportunity_reviews.py tests/web/test_pios_mvp.py tests/web/test_exposure.py -q
+          pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py tests/web/test_opportunity_reviews.py tests/web/test_pios_mvp.py tests/web/test_exposure.py tests/web/test_stress.py -q
 
   test:
     runs-on: ubuntu-latest

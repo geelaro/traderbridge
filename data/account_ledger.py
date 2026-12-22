@@ -56,7 +56,9 @@ def transaction(path, *, write=False, create=False):
                 expected.add("pios_sim_events")
             if version >= 8:
                 expected.add("pios_opportunity_reviews")
-            if version not in (1, 2, 3, 4, 5, 6, 7, 8) or tables != expected:
+            if version >= 9:
+                expected.add("pios_stress")
+            if version not in (1, 2, 3, 4, 5, 6, 7, 8, 9) or tables != expected:
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
@@ -443,3 +445,41 @@ def check_opportunity_reviews(db):
                 traded |= event["kind"] == "fill"
         if traded != case["traded"]:
             raise ValueError("复盘成交分类不一致")
+
+
+def enable_stress(db):
+    enable_opportunity_reviews(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] == 8:
+        db.execute("""CREATE TABLE pios_stress (
+            id INTEGER PRIMARY KEY, wealth_id INTEGER NOT NULL REFERENCES pios_wealth(id),
+            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("PRAGMA user_version=9")
+
+
+def stress_history(db, version):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 9:
+        return []
+    return [dict(row, snapshot=json.loads(row["snapshot"])) for row in db.execute(
+        "SELECT * FROM pios_stress WHERE wealth_id=? ORDER BY id DESC", (version,))]
+
+
+def append_stress(db, snapshot):
+    enable_stress(db)
+    version = snapshot["version"]
+    last = db.execute("SELECT max(id) FROM pios_stress WHERE wealth_id=?", (version,)).fetchone()[0]
+    if snapshot["previous"] != (last or 0):
+        raise LedgerConflict("该估值已有更新的压力记录，请重新试算")
+    return db.execute("INSERT INTO pios_stress(wealth_id,snapshot) VALUES (?,?)",
+                      (version, json.dumps(snapshot, ensure_ascii=False))).lastrowid
+
+
+def check_stress(db):
+    last = {}
+    for key, version, raw in db.execute("SELECT id,wealth_id,snapshot FROM pios_stress ORDER BY id"):
+        item = json.loads(raw)
+        if (item["version"] != version or item["previous"] != last.get(version, 0)
+                or item["actor"] != "owner" or not item["reason"].strip()
+                or item["decision"] not in ("approved", "declined")
+                or len(item["comparison"]) != 3 or len(item["inputs"]["shocks"]) != 5):
+            raise ValueError("压力试算记录与估值版本不一致")
+        last[version] = key

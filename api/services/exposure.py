@@ -27,7 +27,10 @@ def _amount(value):
 
 
 def preview(path, request):
-    saved = wealth.overview(path, request.version)
+    return calculate(wealth.overview(path, request.version), request)
+
+
+def calculate(saved, request):
     result = saved["result"]
     day = date.fromisoformat(result["day"])
     securities = {r["name"] for r in result["lines"] if r["kind"] == "security"}

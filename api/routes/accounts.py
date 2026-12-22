@@ -16,6 +16,8 @@ from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration,
 from api.schemas.budget import Change
 from api.schemas.wealth import Proposal
 from api.schemas.exposure import Exposure
+from api.schemas.stress import Scenario, Decision as StressDecision
+from api.services import stress
 from api.services import exposure
 from api.services import accounts, budget, funds, holdings, local_actions, wealth
 from data.holdings import LedgerConflict
@@ -189,3 +191,18 @@ def undo(account: str, body: UndoBatch, path=Depends(owner_book)):
 @router.post("/wealth/exposure", dependencies=local)
 def exposure_preview(body: Exposure, path=Depends(owner_book)):
     return exposure.preview(path, body)
+
+
+@router.get("/wealth/stress")
+def stress_history(version: int = Query(ge=1, le=2**53-1), path=Depends(owner_book)):
+    return stress.history(path, version)
+
+
+@router.post("/wealth/stress/preview", dependencies=local)
+def stress_preview(body: Scenario, path=Depends(owner_book)):
+    return stress.preview(path, body)
+
+
+@router.post("/wealth/stress/confirm", dependencies=local)
+def stress_confirm(body: StressDecision, path=Depends(owner_book)):
+    return stress.confirm(path, body)
