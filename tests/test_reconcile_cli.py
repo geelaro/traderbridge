@@ -172,3 +172,36 @@ def test_opening_gap_even_if_closing_balances_match(staged):
     report = compare(db, book, "C", "UTC")
     assert not report["matched"] and report["opening_gaps"] == [("GOOGL", "0.000000", "2.000000")]
     assert not report["closing_gaps"] and report["fill_gaps"][0]["ledger"] is None
+
+
+def test_documented_snapshots_match_imported_manual_book(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pios_core")
+    from pathlib import Path
+    from api.schemas.accounts import ImportFile, Registration
+    from api.services import accounts, local_actions
+
+    samples = Path(__file__).resolve().parents[1]/"docs"/"pios"/"r13"
+    config = tmp_path/"watchlist.toml"
+    config.write_text('[[watchlist]]\nsymbol="GOOGL"\n')
+    monkeypatch.setattr(local_actions, "WATCHLIST", config)
+    monkeypatch.setattr(cli, "_now", lambda: 1767628801)
+    db, book = tmp_path/"demo.recon.db", tmp_path/"sample.pios.db"
+    key = accounts.register(book, Registration(broker="OTHER", alias="test-A"))["id"]
+    data = ImportFile(text=(samples/"ledger.csv").read_text(encoding="utf-8"))
+    token = accounts.preview(book, key, data)["token"]
+    accounts.confirm(book, key, token)
+    before = book.read_bytes()
+    assert cli.main(["init", str(db), str(samples/"opening.json")]) == 0
+    command = ["compare", str(db), str(book), "--alias", "test-A", "--timezone", "America/New_York"]
+    for batch, expected in [("batch", 1), ("correction", 0)]:
+        assert cli.main(["check", str(db), str(samples/(batch+".json")), "--max-age", "7200"]) == 0
+        capsys.readouterr()
+        assert cli.main(command) == expected
+        report = json.loads(capsys.readouterr().out)
+        assert not report["opening_gaps"]
+        if expected:
+            assert report["closing_gaps"] == [["GOOGL", "12.000000", "13.000000"]]
+            assert report["fill_gaps"][0]["fields"] == ["quantity"]
+        else:
+            assert report["matched"] and report["cursor"] == "batch-2"
+    assert book.read_bytes() == before

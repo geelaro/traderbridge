@@ -1,0 +1,3 @@
+external_id,symbol,day,kind,quantity,price,fee
+opening-1,GOOGL,2026-01-05,opening,10,90,0
+fill-1,GOOGL,2026-01-05,buy,3,100,0.50
