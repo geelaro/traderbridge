@@ -181,3 +181,64 @@ mod tests {
         assert_eq!(s.twr, None);
     }
 }
+
+pub fn sum(parts: &[String]) -> Result<i128, &'static str> {
+    parts.iter().try_fold(0i128, |s, part| {
+        s.checked_add(units(part)?).ok_or("金额合计溢出")
+    })
+}
+
+pub struct Attribution {
+    pub wins: usize,
+    pub losses: usize,
+    pub count: usize,
+    pub avg_win: Option<String>,
+    pub avg_loss: Option<String>,
+    pub expectancy: Option<String>,
+    pub turnover: Option<f64>,
+    pub residual: String,
+    pub costs: String,
+}
+
+fn average(total: i128, count: usize) -> Result<Option<String>, &'static str> {
+    if count == 0 {
+        return Ok(None);
+    }
+    let count = count as i128;
+    signed((total + total.signum() * (count / 2)) / count).map(Some)
+}
+
+pub fn attribution(
+    profit: &str,
+    contributions: &[String],
+    fees: &[String],
+    sales: &[String],
+    notionals: &[String],
+    nav: &[String],
+) -> Result<Attribution, &'static str> {
+    let realized = sales
+        .iter()
+        .map(|s| units(s))
+        .collect::<Result<Vec<_>, _>>()?;
+    let wins = realized.iter().filter(|v| **v > 0).count();
+    let losses = realized.iter().filter(|v| **v < 0).count();
+    let positive = realized.iter().copied().filter(|v| *v > 0).sum::<i128>();
+    let negative = realized.iter().copied().filter(|v| *v < 0).sum::<i128>();
+    let value = sum(nav)?;
+    let traded = sum(notionals)?;
+    Ok(Attribution {
+        wins,
+        losses,
+        count: sales.len(),
+        avg_win: average(positive, wins)?,
+        avg_loss: average(negative, losses)?,
+        expectancy: average(positive + negative, sales.len())?,
+        turnover: if value > 0 {
+            Some(traded as f64 * nav.len() as f64 / (2. * value as f64))
+        } else {
+            None
+        },
+        residual: signed(units(profit)? - sum(contributions)?)?,
+        costs: signed(sum(fees)?)?,
+    })
+}

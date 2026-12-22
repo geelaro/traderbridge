@@ -3,6 +3,8 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(sum_amounts, module)?)?;
+    module.add_function(wrap_pyfunction!(return_attribution, module)?)?;
     module.add_function(wrap_pyfunction!(portfolio_returns, module)?)?;
     module.add_function(wrap_pyfunction!(allocate_long, module)?)?;
     module.add_function(wrap_pyfunction!(execution_delta, module)?)?;
@@ -424,5 +426,43 @@ fn portfolio_returns(py: Python<'_>, rows: Vec<Observation>) -> PyResult<Py<PyDi
     result.set_item("volatility", s.volatility)?;
     result.set_item("sharpe", s.sharpe)?;
     result.set_item("curve", s.curve)?;
+    Ok(result.unbind())
+}
+
+#[pyfunction]
+fn sum_amounts(parts: Vec<String>) -> PyResult<String> {
+    use pios_risk::performance::{signed, sum};
+    sum(&parts).and_then(signed).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn return_attribution(
+    py: Python<'_>,
+    profit: &str,
+    contributions: Vec<String>,
+    fees: Vec<String>,
+    sales: Vec<String>,
+    notionals: Vec<String>,
+    nav: Vec<String>,
+) -> PyResult<Py<PyDict>> {
+    let a = pios_risk::performance::attribution(
+        profit,
+        &contributions,
+        &fees,
+        &sales,
+        &notionals,
+        &nav,
+    )
+    .map_err(PyValueError::new_err)?;
+    let result = PyDict::new(py);
+    result.set_item("wins", a.wins)?;
+    result.set_item("losses", a.losses)?;
+    result.set_item("sales", a.count)?;
+    result.set_item("avg_win", a.avg_win)?;
+    result.set_item("avg_loss", a.avg_loss)?;
+    result.set_item("expectancy", a.expectancy)?;
+    result.set_item("turnover", a.turnover)?;
+    result.set_item("residual", a.residual)?;
+    result.set_item("costs", a.costs)?;
     Ok(result.unbind())
 }

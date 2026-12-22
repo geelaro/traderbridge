@@ -25,3 +25,12 @@ def test_missing_nav_and_invalid_money():
     assert all(r[k] is None for k in ("twr", "benchmark", "excess", "drawdown", "volatility", "sharpe"))
     with pytest.raises(ValueError):
         core.portfolio_returns([rows[0], (3, "1.0000001", "0", None)])
+
+
+def test_attribution_residual_and_turnover():
+    core = pytest.importorskip("pios_core")
+    assert core.sum_amounts(["0.000001", "90000000000000000000", "-90000000000000000000"]) == "0.000001"
+    result = core.return_attribution("11", ["6", "2"], ["0.4", "0.1"], ["10", "-2", "0"],
+                                     ["20", "30"], ["100", "150"])
+    assert result == dict(sales=3, wins=1, losses=1, avg_win="10.000000", avg_loss="-2.000000",
+                          expectancy="2.666667", costs="0.500000", turnover=.2, residual="3.000000")
