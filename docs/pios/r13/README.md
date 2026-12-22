@@ -42,7 +42,7 @@ pipenv run python scripts/reconcile.py compare sample.recon.db sample.pios.db --
 | `excluded_currency_rows` | 截止日及以前排除的其他币种有效流水数 |
 | `matched` | 上次成功批次按日期比较的三类差异均为空。它不能证明来源完整、账户映射正确或数据仍然有效 |
 
-账本只记录日期。用 `--timezone` 指定账本采用的 IANA 时区，按期初后一秒到截止秒对应的自然日比较。第一天以前的有效流水和第一天的期初登记构成期初持仓。买卖覆盖首尾两日，忽略已撤销记录及截止日之后的流水。若来源仅覆盖部分自然日，`warnings` 会提示人工核实边界日，不能据此自动补单。
+账本的成交日只精确到日期。用 `--timezone` 指定账本采用的 IANA 时区，按期初后一秒到截止秒对应的自然日比较。第一天以前的有效流水和第一天的期初登记构成期初持仓。买卖覆盖首尾两日，忽略已撤销记录及截止日之后的流水。若来源仅覆盖部分自然日，`warnings` 会提示人工核实边界日，不能据此自动补单。
 
 工具按项目资产目录识别 USD 和 CNY，比较标的、日期、买卖方向、数量、价格和费用。区间内拆股、首日后新增期初、未知币种或来源币种不一致会停止比较。返回码 2 表示未完成核对。差异报告可能含账户别名、交易细节，请在本机妥善保管。
 
@@ -58,7 +58,7 @@ pipenv run python scripts/reconcile.py compare sample.recon.db sample.pios.db --
 pipenv run python scripts/reconcile.py compare sample.recon.db sample.pios.db --alias test-A --timezone America/New_York --history
 ```
 
-每个批次只使用当时已收到的来源成交和修订。对照侧使用一次读取的**当前分户账本**，按该批截止日筛选仍有效的流水。历史结果也会受后来补录、撤销以及日内时差影响，不能据此断言当时的账本存在错误。
+每个批次只使用当时已收到的来源成交和修订。对照侧默认使用一次读取的**当前分户账本**，按该批截止日筛选仍有效的流水。历史结果也会受后来补录、撤销以及日内时差影响，不能据此断言当时的账本存在错误。
 
 用上述合成样例完成两批核对后，`--history` 显示以下结果。
 
@@ -66,3 +66,23 @@ pipenv run python scripts/reconcile.py compare sample.recon.db sample.pios.db --
 - `latest_matched` 为 true。第二批修订后两边一致。全历史的 `matched` 仍为 false，返回码为 1，因为曾有差异。查看当前是否一致可运行不带历史参数的 `compare`。
 - `fill_history` 按成交编号列出连续出现差异的区间。样例中 `fill-1` 的 `first`、`last` 均为 `batch-1`，`absent_from` 为 `batch-2`。如果差异持续到最新批次，`absent_from` 为 null。相同编号再次出现差异时另起一段。
 - `batches` 包含每一批的完整对比结果。单纯的期初或期末持仓差异也会影响 `first_mismatch`，但不会凭空生成成交编号。
+
+## 按时间还原手工账本
+
+`compare --ledger-at` 决定用哪一版分户流水。可单独使用，也可配合 `--cursor` 或 `--history`。每批报告的 `ledger_at` 标明所选模式，`ledger_cutoff` 为 UTC Unix 秒，默认模式为 null。
+
+| 想核实的问题 | 模式 | 采用的流水 |
+|---|---|---|
+| 今天修订完账本后还有差异吗？ | `current`（默认） | 当前有效的流水 |
+| 来源生成快照时，账本中登记了哪些成交？ | `snapshot` | 在该批 `as_of` 时已录入且未撤销的流水 |
+| 本地成功核对该文件时，账本中登记了哪些成交？ | `recorded` | 在该批成功记录 `recorded_at` 时已录入且未撤销的流水，跳过失败尝试 |
+
+例如，先在临时分户导入样例 CSV，再依次执行两次 `check`，可用以下命令检查两次成功时的账本。
+
+```sh
+pipenv run python scripts/reconcile.py compare sample.recon.db sample.pios.db --alias test-A --timezone America/New_York --history --ledger-at recorded
+```
+
+若本地建账晚于样例中的快照时间，`snapshot` 会提示分户尚未登记。历史模式遇到账户不存在于指定时点、登记和撤销时间异常或所需时间记录无效时返回 2。可用 `--cursor` 单独检查建账后的批次。
+
+两个历史模式都按 SQLite 保存的 UTC 秒末状态还原。截止秒录入的流水计入，截止秒撤销的流水排除，同一秒内的操作先后无法确定。还原依赖本机时钟和保存的登记、撤销记录，不能证明某一事务在当时已经提交。成交日期范围始终由来源快照及 `--timezone` 决定。即使隔天才导入对账单，也不会把次日成交算入上一日。
