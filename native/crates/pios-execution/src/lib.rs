@@ -1,4 +1,5 @@
 //! Replay one manual long order in receipt order, independent of broker and storage.
+pub mod delta;
 pub use pios_types::Money;
 use std::collections::HashMap;
 

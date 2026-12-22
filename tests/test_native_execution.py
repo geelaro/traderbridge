@@ -39,3 +39,14 @@ def test_simulated_fill_deviation():
 def test_simulated_conflict_is_rejected(receipt):
     with pytest.raises(ValueError):
         replay(FILL, receipt)
+
+
+def test_shared_limits_and_reduction_delta():
+    core = pytest.importorskip("pios_core")
+    args = dict(capital="1000", amount="100", loss="10", risk_pct="1", entry="20",
+                exit_price="18", cost="0", lot=1, prior=[("20", "18", "0", 1, 1, "20")])
+    assert core.allocate_long(**args, requested=3)["cash_required"] == "60.000000"
+    with pytest.raises(ValueError):
+        core.allocate_long(**args, requested=4)
+    assert core.execution_delta("20", "0", 2, "41", "1", [(1, "22", "0.5")]) == dict(
+        held=1, proceeds="22.000000", sell_fees="0.500000", price_delta="1.000000", fee_delta="1.500000")

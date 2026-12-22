@@ -1,4 +1,5 @@
 //! Single-currency long sizing. No leverage or fractional shares.
+pub mod allocation;
 pub mod exposure;
 pub mod research;
 pub mod stress;

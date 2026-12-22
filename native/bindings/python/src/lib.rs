@@ -3,6 +3,8 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(allocate_long, module)?)?;
+    module.add_function(wrap_pyfunction!(execution_delta, module)?)?;
     module.add_function(wrap_pyfunction!(look_through, module)?)?;
     module.add_function(wrap_pyfunction!(earnings_gap, module)?)?;
     module.add_function(wrap_pyfunction!(pe_rank, module)?)?;
@@ -34,6 +36,49 @@ fn size_long(
     cost: &str,
     lot: u32,
 ) -> PyResult<Py<PyDict>> {
+    allocate_long(
+        py,
+        capital,
+        risk_pct,
+        amount,
+        loss,
+        entry,
+        exit_price,
+        cost,
+        lot,
+        None,
+        vec![],
+    )
+}
+
+type Prior = (String, String, String, u64, u64, String);
+#[pyfunction]
+#[pyo3(signature = (*, capital, risk_pct, amount, loss, entry, exit_price, cost, lot, requested, prior))]
+#[allow(clippy::too_many_arguments)]
+fn allocate_long(
+    py: Python<'_>,
+    capital: &str,
+    risk_pct: &str,
+    amount: &str,
+    loss: &str,
+    entry: &str,
+    exit_price: &str,
+    cost: &str,
+    lot: u32,
+    requested: Option<u64>,
+    prior: Vec<Prior>,
+) -> PyResult<Py<PyDict>> {
+    let mut existing = Vec::new();
+    for (price, exit, fee, filled, remaining, spent) in prior {
+        existing.push(pios_risk::allocation::Commitment {
+            entry: price.parse().map_err(PyValueError::new_err)?,
+            exit: exit.parse().map_err(PyValueError::new_err)?,
+            cost: fee.parse().map_err(PyValueError::new_err)?,
+            filled,
+            remaining,
+            spent: spent.parse().map_err(PyValueError::new_err)?,
+        });
+    }
     let plan = LongPlan {
         capital: capital.parse().map_err(PyValueError::new_err)?,
         risk_pct: risk_pct.parse().map_err(PyValueError::new_err)?,
@@ -44,7 +89,9 @@ fn size_long(
         cost: cost.parse().map_err(PyValueError::new_err)?,
         lot,
     };
-    let size = plan.size().map_err(PyValueError::new_err)?;
+    let size = plan
+        .allocate(requested, &existing)
+        .map_err(PyValueError::new_err)?;
     let out = PyDict::new(py);
     out.set_item("quantity", size.quantity)?;
     out.set_item("risk_budget", size.risk_budget.to_string())?;
@@ -309,4 +356,40 @@ fn event_returns(prices: [String; 4]) -> PyResult<Vec<String>> {
     pios_risk::research::returns([a?, b?, c?, d?])
         .map(|v| v.to_vec())
         .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn execution_delta(
+    py: Python<'_>,
+    entry: &str,
+    cost: &str,
+    filled: u64,
+    gross: &str,
+    fees: &str,
+    sales: Vec<(u64, String, String)>,
+) -> PyResult<Py<PyDict>> {
+    let mut rows = vec![];
+    for (q, p, f) in sales {
+        rows.push((
+            q,
+            p.parse().map_err(PyValueError::new_err)?,
+            f.parse().map_err(PyValueError::new_err)?,
+        ));
+    }
+    let r = pios_execution::delta::compare(
+        entry.parse().map_err(PyValueError::new_err)?,
+        cost.parse().map_err(PyValueError::new_err)?,
+        filled,
+        gross.parse().map_err(PyValueError::new_err)?,
+        fees.parse().map_err(PyValueError::new_err)?,
+        rows,
+    )
+    .map_err(PyValueError::new_err)?;
+    let out = PyDict::new(py);
+    out.set_item("held", r.held)?;
+    out.set_item("proceeds", r.proceeds.to_string())?;
+    out.set_item("sell_fees", r.sell_fees.to_string())?;
+    out.set_item("price_delta", r.price_delta)?;
+    out.set_item("fee_delta", r.fee_delta)?;
+    Ok(out.unbind())
 }
