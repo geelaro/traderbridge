@@ -48,13 +48,10 @@ def _reaction(path, symbol, benchmark, published, cutoff, core):
                 windows=windows)
 
 
-def _valuation(rows, core):
-    if not rows:
-        return None
-    latest = rows[0]
+def _valuation(latest, rows, core):
     basis = latest["observation"]["basis"]
     # Do not count multiple editions for the same observation day.
-    sample = {}
+    sample = {latest["event_at"][:10]: latest}
     for row in rows:
         if row["source"] == latest["source"] and row["observation"]["basis"] == basis:
             sample.setdefault(row["event_at"][:10], row)
@@ -95,21 +92,25 @@ def report(path, day, minute, asset, period, benchmark, writable):
                 engine=core.__version__ if core else None, valuation=None, reaction=None, gaps=[])
     if not period:
         return data
-    ceiling = max((r["event_at"] for r in sections["valuation"]), default="")
-    valuations = [r for r in rows if r["observation"]["section"] == "valuation" and r["event_at"] <= ceiling]
-    data["valuation"] = _valuation(valuations, core) if sections["valuation"] else None
+    if sections["valuation"]:
+        latest = sections["valuation"][0]
+        valuations = [r for r in rows if r["observation"]["section"] == "valuation"
+                      and r["event_at"] <= latest["event_at"]]
+        data["valuation"] = _valuation(latest, valuations, core)
     # Preserve the forecast actually known before the first release, even after later edits.
     releases = [r for r in sections["earnings"] if _usable(r)]
     if releases:
-        published = datetime.fromisoformat(min(r["published_at"] for r in releases))
+        published = datetime.fromisoformat(min(r["published_at"] for r in sections["earnings"]))
         before = evidence._stamp(published - timedelta(microseconds=1))
         prior = _visible(evidence._query(research_evidence.read, path, before), asset)
+        forecasts = {}
+        for row in sorted(prior, key=lambda r: (r["published_at"], r["observation"]["edition"], r["id"])):
+            obs = row["observation"]
+            if _usable(row) and obs["section"] == "forecast" and obs["event_key"] == period:
+                forecasts[obs["basis"]] = row
         for actual in releases:
             obs = actual["observation"]
-            candidates = [r for r in prior if _usable(r) and r["observation"]["section"] == "forecast"
-                          and r["observation"]["event_key"] == period and r["observation"]["basis"] == obs["basis"]]
-            expected = max(candidates, key=lambda r: (r["published_at"], r["observation"]["edition"], r["id"]),
-                           default=None)
+            expected = forecasts.get(obs["basis"])
             gap = core.earnings_gap(obs["value"], expected["observation"]["value"]) if expected and core else None
             data["gaps"].append(dict(actual_id=actual["id"], expected=expected, gap=gap))
         data["reaction"] = _reaction(path, evidence.COMPANIES[asset], benchmark, published, data["cutoff"], core)

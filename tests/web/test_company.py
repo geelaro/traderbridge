@@ -93,3 +93,19 @@ def test_company_missing_and_guardrails(client, monkeypatch):
     row = get(client, day="2099-01-01")
     assert row["engine"] is None and row["gaps"][0]["expected"] is None
     assert row["reaction"]["stock"] is None
+
+
+def test_later_usable_release_does_not_move_cutoff(client, monkeypatch):
+    c = client
+    now = RELEASE
+    monkeypatch.setattr(evidence, "_now", lambda: datetime.fromisoformat(now))
+    save(c, observation("earnings", RELEASE, "1.5", reliability="unverified"))
+    now = "2026-01-06T05:30:00+08:00"
+    save(c, observation("forecast", now, "2"))
+    now = "2026-01-07T06:00:00+08:00"
+    update = observation("earnings", now, "1.8")
+    update["observation"]["edition"] = 2
+    save(c, update)
+    row = get(c)
+    assert row["gaps"][0]["expected"] is None
+    assert row["reaction"]["start"] == "2026-01-05"

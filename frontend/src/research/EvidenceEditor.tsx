@@ -72,7 +72,7 @@ export function EvidenceDetail({item,assets}:{item:Claim;assets:Assets}) {
 
 type Preview = {token:string;version:number;item:Claim};
 type Props = {companySection?:Section;period?:string;mode?:Phase|"industry";assets:Assets;day:string;asset:string;category:Category;prior?:Revision;
-  done:(asset:string,version:number)=>void;cancel:()=>void};
+  done:(asset:string,version:number,eventKey?:string)=>void;cancel:()=>void};
 export default function EvidenceEditor({assets,day,asset,category,prior,done,cancel,mode,companySection,period}:Props) {
   const obs=prior?.observation;
   const company=obs?.kind==="company"?obs.section:companySection;
@@ -122,7 +122,7 @@ export default function EvidenceEditor({assets,day,asset,category,prior,done,can
         move(await postLocal<Preview>(root+"/preview",{item:fields,id:prior?.id,previous:prior?.version}));
       } else if(preview) {
         const saved=await postLocal<{version:number}>(root+"/confirm",{token:preview.token});
-        done(preview.item.asset_id,saved.version);
+        done(preview.item.asset_id,saved.version,preview.item.observation?.event_key);
       }
     } catch(e) {fail(e instanceof Error?e.message:"保存失败")}
     finally {wait(false)}

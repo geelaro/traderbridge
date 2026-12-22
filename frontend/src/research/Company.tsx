@@ -42,7 +42,7 @@ function ReportView({targetDate,refreshKey,onRetry}:Props) {
   if(edit&&can_edit) return <section className="evidence">
     <EvidenceEditor prior={prior} assets={assets} asset={asset} companySection={section} period={data.period??""}
       category={prior?.category??(section==="thesis"?"judgment":section==="forecast"?"consensus":"fact")}
-      day={targetDate} cancel={()=>open(null)} done={(id,n)=>{open(null);choose(id);select("");reload(i=>i+1);notify("已保存证据 V"+n);}}/>
+      day={targetDate} cancel={()=>open(null)} done={(id,n,key)=>{open(null);choose(id);select(key??"");reload(i=>i+1);notify("已保存证据 V"+n);}}/>
   </section>;
   return <section className="evidence company">
     <div className="ev-heading"><h2>公司深研</h2><small>截至 {stamp(data.cutoff)} · 新加坡时间</small></div>
