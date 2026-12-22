@@ -1,6 +1,14 @@
 import pytest
 
 
+def test_reward_risk():
+    core = pytest.importorskip("pios_core")
+    assert core.reward_risk(["90", "100", "125"]) == "2.5000"
+    for prices in (["90", "90", "100"], ["90", "100", "99"], ["-1", "1", "2"]):
+        with pytest.raises(ValueError):
+            core.reward_risk(prices)
+
+
 def test_company_metrics():
     core = pytest.importorskip("pios_core")
     assert core.earnings_gap("-0.3", "-0.5") == "0.200000"

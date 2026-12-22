@@ -17,8 +17,8 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.6.0
-pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns')); print(m.__version__)"
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.7.0
+pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk')); print(m.__version__)"
 pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
 
@@ -58,3 +58,5 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 ## 财报研究计算契约
 
 0.6.0 增加三个只读函数。earnings_gap 以同一财期、同一口径的美元每股收益实际值减共识值，支持负数。pe_rank 对正市盈率快照计算不高于当前值的样本比例，含当前样本，至少两条。event_returns 接收个股和基准各自的起止收盘价，返回两组价格收益率及差值（百分点）。使用最多六位小数的十进制字符串。收益率及分位四舍五入至四位小数，差值在舍入前计算。零价、溢出、精度越界拒绝。测试样例为 100 到 110 对 200 到 210，超额 5 个百分点。
+
+0.7.0 增加 reward_risk，按悲观价、现价、乐观价传入同币种非负定点字符串。收益风险比为乐观上涨空间除以悲观下跌空间，四舍五入至小数点后四位。两侧空间须为正，不含股息与费用。

@@ -57,9 +57,32 @@ pub fn returns(prices: [Money; 4]) -> Result<[String; 3], &'static str> {
     Ok([pct(b - a, a)?, pct(d - c, c)?, pct(b * c - d * a, a * c)?])
 }
 
+/// Gross bull upside per unit of bear downside, half-up to four places.
+pub fn reward_risk(prices: [Money; 3]) -> Result<String, &'static str> {
+    let [bear, current, bull] = prices.map(|p| p.units());
+    if !(bear < current && current < bull) {
+        return Err("需要悲观价低于现价且乐观价高于现价");
+    }
+    let loss = current - bear;
+    let scaled = (bull - current)
+        .checked_mul(10_000)
+        .and_then(|n| n.checked_add(loss / 2))
+        .ok_or("收益风险比超出范围")?
+        / loss;
+    Ok(format!("{}.{:04}", scaled / 10000, scaled % 10000))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn asymmetric_scenarios() {
+        let run = |v: [&str; 3]| reward_risk(v.map(|p| p.parse().unwrap()));
+        assert_eq!(run(["0", "32", "33"]).unwrap(), "0.0313");
+        assert_eq!(run(["1", "1.000001", "1.000003"]).unwrap(), "2.0000");
+        assert!(run(["1", "1", "2"]).is_err());
+        assert!(run(["0", "2", "1"]).is_err());
+    }
     #[test]
     fn gaps_and_rank() {
         assert_eq!(gap("-0.02", "0.13").unwrap(), "-0.150000");

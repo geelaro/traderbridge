@@ -7,6 +7,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(earnings_gap, module)?)?;
     module.add_function(wrap_pyfunction!(pe_rank, module)?)?;
     module.add_function(wrap_pyfunction!(event_returns, module)?)?;
+    module.add_function(wrap_pyfunction!(reward_risk, module)?)?;
     module.add_function(wrap_pyfunction!(stress_balance, module)?)?;
     module.add_function(wrap_pyfunction!(original_value, module)?)?;
     module.add_function(wrap_pyfunction!(size_long, module)?)?;
@@ -278,6 +279,12 @@ fn stress_balance(
         output.push(row.unbind());
     }
     Ok(output)
+}
+
+#[pyfunction]
+fn reward_risk(prices: [String; 3]) -> PyResult<String> {
+    let [a, b, c] = prices.map(|v| v.parse().map_err(PyValueError::new_err));
+    pios_risk::research::reward_risk([a?, b?, c?]).map_err(PyValueError::new_err)
 }
 
 #[pyfunction]
