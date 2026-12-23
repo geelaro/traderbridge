@@ -1139,6 +1139,11 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .account-actions .text-command { margin-left: auto; }
 .account-success { font-size: 14px; color: var(--accent); overflow-wrap: anywhere; }
 .origin-panel { margin: 20px 0; padding: 16px 0; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
+.owner-setup summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.owner-setup form { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; margin-top: 16px; }
+.owner-setup label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; min-width: 0; }
+.owner-setup input { min-width: 0; border: 1px solid var(--control-edge); border-radius: var(--control-radius); padding: 10px; font: inherit; }
+@media (max-width: 600px) { .owner-setup label { width: 100%; } }
 .origin-panel .book-tools { display: flex; margin: 12px 0 0; }
 .origin-panel .book-tools select { min-width: 0; }
 .origin-panel p { margin: 8px 0; line-height: 1.6; }

@@ -12,6 +12,7 @@ import { EntryDialog } from "./EntryDialog";
 import { LedgerRows } from "./LedgerRows";
 import { Intraday } from "./Intraday";
 import type {Account} from "./AccountEditor";
+import { OwnerSetup } from "./OwnerSetup";
 import { AccountPortfolio } from "./AccountPortfolio";
 
 type Totals = {
@@ -152,13 +153,9 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
         original={book.balances} analysis={a=><AccountAnalysis key={a.account+":"+a.revision} account={a}
           choices={book.choices} onRetry={onRetry} refreshKey={refreshKey}/>}/> : <>
       <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
-      {!book.account_books && !book.sandbox_imports && <details className="ledger-note">
-        <summary>如何手动添加多个券商账户？</summary>
-        <p>分户账本支持手动登记券商和持仓，无需券商凭据。请用所有者账户登录。若尚未启用，请在本机设置
-          <code> TRADERBRIDGE_OWNER_PASSWORD </code>和 <code>TRADERBRIDGE_ACCOUNTS_DB</code>，
-          为后者指定独立的 .pios.db 文件绝对路径，重启 API 后进入「券商合并」。</p>
-        <p>原持仓可逐个预览并归入券商账户，原始记录保留。</p>
-      </details>}
+      {book.account_setup && <OwnerSetup/>}
+      {!book.account_setup && !book.account_books && !book.sandbox_imports &&
+        <p className="ledger-note">多券商账户仅限所有者。请从本机 API 页面使用 owner 登录。</p>}
       {book.sandbox_imports && <ImportLab/>}
       {notice && <p role="status" className="ledger-note">{notice}</p>}
       {report.loading ? <LoadingBlock/> : !current ?

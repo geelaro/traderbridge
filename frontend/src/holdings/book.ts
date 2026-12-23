@@ -12,7 +12,7 @@ export type Entry = {
   editable?: boolean;
   edits?: {changed_at:string; day:string; kind:Kind; quantity:string; price:string; fee:string}[];
 };
-export type Book = { account_books: boolean; sandbox_imports: boolean; revision: number; choices: Asset[]; balances: Balance[]; history: Entry[] };
+export type Book = { account_books: boolean; account_setup: boolean; sandbox_imports: boolean; revision: number; choices: Asset[]; balances: Balance[]; history: Entry[] };
 
 export function decimal(n: number, minimumFractionDigits = 0) {
   return n.toLocaleString("en-US", { minimumFractionDigits, maximumFractionDigits: 6 });
