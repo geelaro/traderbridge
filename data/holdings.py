@@ -31,7 +31,25 @@ def ledger(path, *, writing=False):
 
 
 def entries(db):
-    return [dict(row) for row in db.execute("SELECT * FROM manual_entries ORDER BY id")]
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_entry_edits'").fetchone():
+        return [dict(row) for row in db.execute("SELECT * FROM manual_entries ORDER BY id")]
+    return [dict(row) for row in db.execute("""
+        SELECT e.*, (SELECT count(*) FROM manual_entry_edits m WHERE m.entry_id=e.id) AS edit_count
+        FROM manual_entries e ORDER BY e.id""")]
+
+
+def imported_ids(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_imports'").fetchone():
+        return set()
+    return {r[0] for r in db.execute("SELECT id FROM manual_imports")}
+
+
+def edit_history(db, rows):
+    if not any(row.get("edit_count") for row in rows):
+        return
+    by_id = {r["id"]: r for r in rows}
+    for edit in db.execute("SELECT * FROM manual_entry_edits ORDER BY id DESC"):
+        by_id[edit["entry_id"]].setdefault("edits", []).append(dict(edit))
 
 
 def balances(rows, *, separate_fees=False):
@@ -78,7 +96,36 @@ def apply_entry(positions, row, *, separate_fees=False):
 
 
 def revision(rows):
-    return len(rows) + sum(r["cancelled"] for r in rows)
+    return len(rows) + sum(r["cancelled"] + r.get("edit_count", 0) for r in rows)
+
+
+def correct(db, change):
+    """Validate the original sequence and archive the old values in the same write transaction."""
+    rows = entries(db)
+    if revision(rows) != change.revision:
+        raise LedgerConflict("持仓已变化，请刷新后再修改")
+    target = next((r for r in rows if r["id"] == change.entry_id and r["symbol"] == change.symbol), None)
+    if not target or target["cancelled"]:
+        raise LedgerConflict("该流水不存在或已撤销")
+    if change.entry_id in imported_ids(db):
+        raise LedgerConflict("批量导入的记录需整批更正")
+    before = target.copy()
+    target.update(day=change.day.isoformat(), kind=change.kind, quantity=format(change.quantity, "f"),
+                  price=format(change.price, "f"), fee=format(change.fee, "f"))
+    if (before["day"] == target["day"] and before["kind"] == target["kind"]
+            and all(Decimal(before[k]) == Decimal(target[k]) for k in ("quantity", "price", "fee"))):
+        raise LedgerConflict("流水内容没有变化")
+    balances(rows, separate_fees=True)
+    db.execute("""CREATE TABLE IF NOT EXISTS manual_entry_edits (
+        id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL REFERENCES manual_entries(id),
+        changed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        day TEXT NOT NULL, kind TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL, fee TEXT NOT NULL
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS manual_edits_entry ON manual_entry_edits(entry_id)")
+    db.execute("""INSERT INTO manual_entry_edits(entry_id,day,kind,quantity,price,fee)
+                  VALUES (:id,:day,:kind,:quantity,:price,:fee)""", before)
+    db.execute("""UPDATE manual_entries SET day=:day, kind=:kind, quantity=:quantity,
+                  price=:price, fee=:fee WHERE id=:id""", target)
 
 
 def record(db, change):

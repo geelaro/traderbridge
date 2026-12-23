@@ -9,6 +9,8 @@ export type Balance = Asset & {
 export type Entry = {
   id: number; day: string; symbol: string; kind: Kind; quantity: number; price: number;
   fee: number; realized: number | null; cancelled: boolean;
+  editable?: boolean;
+  edits?: {changed_at:string; day:string; kind:Kind; quantity:string; price:string; fee:string}[];
 };
 export type Book = { account_books: boolean; sandbox_imports: boolean; revision: number; choices: Asset[]; balances: Balance[]; history: Entry[] };
 

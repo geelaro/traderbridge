@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, Request, Response
 
 from api.dependencies import get_cache, get_config, get_provider
-from api.schemas.holdings import DirectoryItem, Entry, Holdings, Quote, Undo, Valuation
+from api.schemas.holdings import Correction, DirectoryItem, Entry, Holdings, Quote, Undo, Valuation
 from api.services import holdings, local_actions
 
 router = APIRouter()
@@ -18,7 +18,7 @@ def assets(day: date | None = None, config=Depends(get_config)):
 @router.get("/holdings", response_model=Holdings)
 def portfolio(request: Request, response: Response, config=Depends(get_config), cache=Depends(get_cache)):
     response.headers["Cache-Control"] = "private, no-store"
-    return {**holdings.overview(config, cache),
+    return {**holdings.overview(config, cache, writable=getattr(request.state, "dashboard_role", None) != "reader"),
             "sandbox_imports": hasattr(request.app.state, "import_root"),
             "account_books": (hasattr(request.app.state, "accounts_db")
                               and getattr(request.state, "dashboard_role", None) == "owner")}
@@ -28,6 +28,12 @@ def portfolio(request: Request, response: Response, config=Depends(get_config), 
 def record(change: Annotated[Entry | Undo, Body(discriminator="kind")], cache=Depends(get_cache)):
     holdings.save(change, cache)
     return {"message": "已撤销记录" if change.kind == "undo" else "已保存持仓记录"}
+
+
+@router.post("/holdings/correct", dependencies=[Depends(local_actions.require_local)])
+def correct(change: Correction, cache=Depends(get_cache)):
+    holdings.save(change, cache, correcting=True)
+    return {"message": "流水已修改，持仓已重新计算"}
 
 
 @router.get("/holdings/valuation", response_model=Valuation)

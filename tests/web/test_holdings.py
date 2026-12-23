@@ -188,3 +188,72 @@ def test_manual_round_trip_cumulative_and_undo(client, monkeypatch):
     unavailable = client.get(URL + "/valuation").json()
     assert unavailable["issues"] and unavailable["quotes"]["KO"]["close"] == 90
     assert not unavailable["marks"] and not unavailable["totals"]
+
+
+def test_correct_middle_entry_replays_later_sales_and_preserves_history(client):
+    entries = [dict(OPEN, price=100), dict(OPEN, kind="buy", price=80, fee=1, revision=1),
+               dict(OPEN, kind="sell", price=82, fee=1, revision=2)]
+    for row in entries:
+        assert client.post(URL, json=row).is_success
+    old = client.get(URL).json()
+    sale, buy, opening = old["history"]
+    assert buy["editable"]
+    correction = dict(entries[1], revision=3, entry_id=buy["id"], price="70", fee="2")
+    assert client.post(URL + "/correct", json=correction).is_success
+    saved = client.get(URL).json()
+    assert saved["revision"] == 4
+    assert [r["id"] for r in saved["history"]] == [sale["id"], buy["id"], opening["id"]]
+    sale, buy, _ = saved["history"]
+    assert sale["realized"] == -30 and buy["price"] == 70
+    pos, = saved["balances"]
+    assert (pos["quantity"], pos["basis"], pos["realized"]) == (10, 850, -30)
+    prior, = buy["edits"]
+    assert prior["price"] == "80" and prior["fee"] == "1" and prior["changed_at"].endswith("Z")
+    assert client.post(URL + "/correct", json=correction).status_code == 409
+    assert client.post(URL + "/correct", json=dict(correction, revision=4, quantity=15)).is_success
+    revised = client.get(URL).json()
+    assert revised["balances"][0]["quantity"] == 15
+    assert [v["price"] for v in revised["history"][1]["edits"]] == ["70", "80"]
+    assert client.post(URL, json=dict(kind="undo", symbol="KO", entry_id=sale["id"], revision=5)).is_success
+    assert client.get(URL).json()["balances"][0]["basis"] == 2050
+
+
+def test_correction_validates_full_history_and_rolls_back(client):
+    assert client.post(URL, json=OPEN).is_success
+    assert client.post(URL, json=dict(OPEN, kind="sell", revision=1, day="2025-02-04")).is_success
+    before = client.get(URL).json()
+    sale, opening = before["history"]
+    edit = dict(OPEN, revision=2, entry_id=opening["id"], fee=0)
+    url = URL + "/correct"
+    assert client.post(url, json=edit, headers={"Origin": "https://other.invalid"}).status_code == 403
+    for updates in (dict(quantity=0), dict(fee=-1), dict(price="NaN"), dict(kind="undo"),
+                    dict(day=str(date.today()+timedelta(days=1)))):
+        assert client.post(url, json=dict(edit, **updates)).status_code == 422
+    for updates in ({}, dict(day="2025-02-05"), dict(quantity=9), dict(kind="sell"),
+                    dict(entry_id=sale["id"]), dict(symbol="600519"), dict(entry_id=999)):
+        assert client.post(url, json=dict(edit, **updates)).status_code == 409
+    assert client.get(URL).json() == before
+    assert client.post(url, json=dict(edit, kind="buy", day="2025-02-01", quantity=11)).is_success
+    assert client.post(URL, json=dict(kind="undo", entry_id=sale["id"], revision=3, symbol="KO")).is_success
+    assert client.post(url, json=dict(edit, revision=4, entry_id=sale["id"], kind="sell")).status_code == 409
+
+
+def test_correction_refreshes_fee_adjusted_valuation(client):
+    import pandas as pd
+    from api.main import get_provider
+
+    pytest.importorskip("pios_core")
+
+    class Provider:
+        def get_daily(self, symbol, start, end):
+            return pd.DataFrame({"Close": [90]}, index=pd.to_datetime([date.today()]))
+
+    app.dependency_overrides[get_provider] = Provider
+    assert client.post(URL, json=OPEN).is_success
+    entry, = client.get(URL).json()["history"]
+    assert client.post(URL + "/correct", json=dict(OPEN, entry_id=entry["id"], revision=1,
+                                                    quantity=2, price="90.25", fee="1.05")).is_success
+    report = client.get(URL + "/valuation").json()
+    assert report["revision"] == 2
+    assert report["marks"]["KO"] == {"adjusted": "90.25", "fees": "1.05", "cumulative": "-1.55"}
+    assert report["totals"] == {"USD": "-1.55"}

@@ -1078,6 +1078,8 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .review-notes div, .reviews tr { break-inside:avoid; }
 }
 .holding-actions { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
+.entry-versions { padding:10px 14px; margin-block:12px; border-left:3px solid var(--accent); background:var(--soft,#f5f8f7); font-size:13px; overflow-wrap:anywhere; }
+.entry-versions p { margin:6px 0; font-variant-numeric:tabular-nums; }
 .review-scenario output { font-size:14px; font-weight:600; align-self:center; }
 .review-scenario summary { color:var(--accent); }
 

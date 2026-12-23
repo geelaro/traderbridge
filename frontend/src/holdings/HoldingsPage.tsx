@@ -114,11 +114,16 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
     : quotes.data?.revision === ledger.data?.revision ? quotes.data : null;
   const strategy = useApiResource<PositionsResponse>(showManual ? "/api/v1/position-watch" : null, refreshKey);
   const [selected, setSelected] = useState("");
+  const [original, setOriginal] = useState<Entry>();
+  const [historyId, setHistoryId] = useState<number>();
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const book = ledger.data;
   const signals = new Map(strategy.data?.items.map(item => [item.symbol, item]));
   function saved() {
+    setNotice(original ? original.symbol+" 流水 #"+original.id+" 已修改，持仓和盈亏已重新计算" : "");
+    setOriginal(undefined); setHistoryId(undefined);
     setSelected(""); setError(""); setVersion(n => n + 1);
   }
   async function undo(row: Entry, revision: number) {
@@ -132,6 +137,7 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
     } finally { setBusy(false); }
   }
   const choices = book?.choices ?? [];
+  const inspected = book?.history.find(r=>r.id===historyId);
   const available = new Set(choices.map(a => a.symbol));
   const balancesBySymbol = new Map(book?.balances.map(p => [p.symbol, p]));
   const selectedBalance = balancesBySymbol.get(selected);
@@ -181,19 +187,38 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
           rows={choices.map(a => [a.symbol, a.name, a.currency, strategy.loading ? "计算中…" : reference(signals.get(a.symbol)), edit(a.symbol)])}/>
       </section>}
       {!!book.history.length && <section className="workspace-section">
-        <SectionHeader title="持仓流水" subtitle="按录入顺序倒排 · 可撤销每个标的的最后一笔"/>
+        <SectionHeader title="持仓流水" subtitle="修改后按原顺序重算 · 仅最后一笔有效记录可撤销"/>
+        {notice && <p className="ledger-note" role="status">{notice}</p>}
+        {inspected?.edits?.length ? <div className="entry-versions" id="entry-versions">
+          <div className="holding-actions"><strong>{inspected.symbol} · 流水 #{inspected.id} 修改历史</strong>
+            <button type="button" className="text-command" onClick={()=>setHistoryId(undefined)}>收起</button>
+          </div>
+          {inspected.edits.map((edit,i)=><p key={i}>
+            {new Date(edit.changed_at).toLocaleString("zh-CN")} 修改前 · {edit.day} · {kinds[edit.kind]} {edit.quantity}
+            {" × "}{edit.price} · 费用 {edit.fee}
+          </p>)}
+        </div> : null}
         {error && <ErrorBlock message={error} onRetry={onRetry}/>}
-        <Records headers={["标的", "日期", "类型", "数量", "单价", "佣金及费用", "已实现毛盈亏", "状态"]}
+        <Records headers={["标的", "日期", "类型", "数量", "单价", "佣金及费用", "已实现毛盈亏", "操作"]}
           rows={book.history.map(row => {
             const balance = balancesBySymbol.get(row.symbol);
             return [<>{row.symbol}<small>{balance?.currency ?? choices.find(a => a.symbol === row.symbol)?.currency}</small></>,
               row.day, kinds[row.kind], decimal(row.quantity), decimal(row.price, 2),
               decimal(row.fee, 2), row.realized == null || !balance ? "—" : gain(row.realized, balance.currency),
-              row.cancelled ? "已撤销" : balance?.last_id === row.id && balance.listed
-                ? <button className="text-command" disabled={busy} onClick={() => undo(row, book.revision)}>撤销</button> : "已记录"];
+              <div className="holding-actions">
+                {row.cancelled ? "已撤销" : row.editable && balance ?
+                  <button className="text-command" disabled={busy} aria-label={"修改 "+row.symbol+" 流水 "+row.id}
+                    onClick={()=>{setOriginal(row);setNotice("");}}>修改</button> : "已记录"}
+                {!row.cancelled && balance?.last_id === row.id && balance.listed &&
+                  <button className="text-command" disabled={busy} onClick={() => undo(row, book.revision)}>撤销</button>}
+                {!!row.edits?.length && <button className="text-command" aria-expanded={historyId===row.id}
+                  onClick={()=>setHistoryId(historyId===row.id ? undefined : row.id)}>历史 ({row.edits.length})</button>}
+              </div>];
           })}/>
       </section>}
       {(available.has(selected) || sellOnly) && <EntryDialog key={selected} book={book} initial={selected} close={() => setSelected("")} saved={saved}/>}
+      {original && balancesBySymbol.has(original.symbol) && <EntryDialog key={original.id} book={book}
+        initial={original.symbol} original={original} close={()=>setOriginal(undefined)} saved={saved}/>}
     </>}
   </main>;
 }

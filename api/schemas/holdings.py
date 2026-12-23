@@ -19,6 +19,11 @@ class Entry(Change):
     fee: Decimal = Field(default=Decimal(0), ge=0, max_digits=15, decimal_places=6)
 
 
+class Correction(Entry):
+    entry_id: int = Field(gt=0, strict=True)
+    fee: Decimal = Field(ge=0, max_digits=15, decimal_places=6)
+
+
 class Undo(Change):
     kind: Literal["undo"]
     entry_id: int = Field(gt=0)
@@ -52,6 +57,15 @@ class Balance(Instrument):
     last_id: int
 
 
+class PreviousEntry(BaseModel):
+    changed_at: str
+    day: str
+    kind: str
+    quantity: str
+    price: str
+    fee: str
+
+
 class History(BaseModel):
     id: int
     symbol: str
@@ -61,6 +75,8 @@ class History(BaseModel):
     price: float
     fee: float
     cancelled: bool
+    editable: bool = False
+    edits: list[PreviousEntry] = Field(default_factory=list)
     realized: float | None = None
 
 

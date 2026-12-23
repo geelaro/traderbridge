@@ -26,11 +26,17 @@ def asset_for(assets, symbol, day=None):
     return asset
 
 
-def overview(config, cache):
+def overview(config, cache, *, writable=True):
     assets = instruments(config)
     choices = [a for a in assets.values() if a["eligible"]]
     with holdings.ledger(cache.db_path) as db:
+        db.execute("BEGIN")
         rows = holdings.entries(db)
+        holdings.edit_history(db, rows)
+        imported = holdings.imported_ids(db)
+    for row in rows:
+        row["editable"] = (writable and not row["cancelled"] and row["id"] not in imported
+                           and bool(assets.get(row["symbol"], {}).get("listed")))
     balances = []
     for symbol, pos in holdings.balances(rows, separate_fees=True).items():
         asset = asset_for(assets, symbol)
@@ -54,7 +60,7 @@ def validate_change(change, config, *, separate_fees=False):
             raise HTTPException(409, "该标的仅作指标、代码无效或标识不一致，不能新增真实持仓")
 
 
-def save(change, cache):
+def save(change, cache, *, correcting=False):
     # Re-read under the same lock as the settings editor to avoid a stale selector.
     with local_actions.config_lock:
         config = load_toml(local_actions.WATCHLIST)
@@ -63,7 +69,10 @@ def save(change, cache):
         # Ledger validation rejects oversells and unrelated undo requests.
         try:
             with holdings.ledger(cache.db_path, writing=True) as db:
-                holdings.record(db, change)
+                if correcting:
+                    holdings.correct(db, change)
+                else:
+                    holdings.record(db, change)
         except holdings.LedgerConflict as exc:
             raise HTTPException(409, str(exc)) from exc
 
@@ -88,6 +97,7 @@ def _prices(choices, positions, provider):
 def valuation(config, cache, provider):
     choices = instruments(config)
     with holdings.ledger(cache.db_path) as db:
+        db.execute("BEGIN")
         rows = holdings.entries(db)
     positions = holdings.balances(rows)
     prices = _prices(choices, positions, provider)
