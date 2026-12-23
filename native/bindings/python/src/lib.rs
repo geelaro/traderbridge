@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(broker_portfolio, module)?)?;
     module.add_function(wrap_pyfunction!(holding_summary, module)?)?;
     module.add_function(wrap_pyfunction!(current_holdings, module)?)?;
     module.add_function(wrap_pyfunction!(holding_cycles, module)?)?;
@@ -682,4 +683,27 @@ fn holding_summary<'py>(
     }
     result.set_item("cycles", cycle_rows(py, cycles, &closes)?)?;
     Ok(result)
+}
+
+#[pyfunction]
+fn broker_portfolio<'py>(
+    py: Python<'py>,
+    books: Vec<Vec<pios_risk::holding_cycles::Entry>>,
+    closes: std::collections::HashMap<String, String>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (total, symbols) = py
+        .detach(move || pios_risk::holding_cycles::portfolio(books, &closes))
+        .map_err(PyValueError::new_err)?;
+    let output = PyDict::new(py);
+    let totals = PyDict::new(py);
+    set_amounts(&totals, total)?;
+    output.set_item("totals", totals)?;
+    let rows = PyDict::new(py);
+    for (symbol, mark) in symbols {
+        let amounts = PyDict::new(py);
+        set_amounts(&amounts, mark)?;
+        rows.set_item(symbol, amounts)?;
+    }
+    output.set_item("symbols", rows)?;
+    Ok(output)
 }

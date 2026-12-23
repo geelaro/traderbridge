@@ -188,6 +188,26 @@ pub fn summary(
     Ok((cycles, marks))
 }
 
+/// One currency per call. Each account keeps its own cost basis and exit boundaries.
+/// Include closed cycles in lifetime P&L, but only require prices for open lots.
+pub fn portfolio(
+    books: Vec<Vec<Entry>>,
+    closes: &HashMap<String, String>,
+) -> Result<(Mark, HashMap<String, Mark>), &'static str> {
+    let mut groups: HashMap<String, Vec<Cycle>> = HashMap::new();
+    for entries in books {
+        for cycle in replay(entries)? {
+            groups.entry(cycle.symbol.clone()).or_default().push(cycle);
+        }
+    }
+    let total = aggregate(groups.values().flatten(), closes)?;
+    let mut symbols = HashMap::with_capacity(groups.len());
+    for (symbol, cycles) in groups {
+        symbols.insert(symbol, aggregate(cycles.iter(), closes)?);
+    }
+    Ok((total, symbols))
+}
+
 fn aggregate<'a>(
     cycles: impl Iterator<Item = &'a Cycle>,
     closes: &HashMap<String, String>,
@@ -222,6 +242,45 @@ mod tests {
             if k == "split" { "0" } else { "10" }.into(),
             "0".into(),
         )
+    }
+
+    #[test]
+    fn portfolio_keeps_account_basis_and_closed_profits() {
+        let mut exit = row(2, "A", 2, "sell", "2");
+        exit.5 = "12".into();
+        exit.6 = "1".into();
+        let mut second = row(1, "A", 1, "opening", "1");
+        second.5 = "20".into();
+        let books = vec![vec![row(1, "A", 1, "buy", "2"), exit], vec![second]];
+        let (total, symbols) =
+            portfolio(books, &HashMap::from([("A".into(), "17".into())])).unwrap();
+        assert_eq!(total.realized, "4.00");
+        assert_eq!(total.floating.as_deref(), Some("-3.00"));
+        assert_eq!(symbols["A"].cumulative.as_deref(), Some("0.00"));
+        assert!(portfolio(
+            vec![
+                vec![row(1, "A", 1, "buy", "2")],
+                vec![row(2, "A", 2, "sell", "1")]
+            ],
+            &HashMap::new()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn portfolio_rounds_once_and_keeps_priced_symbols_visible() {
+        let mut books = vec![
+            vec![row(1, "A", 1, "buy", "0.0004")],
+            vec![row(1, "B", 1, "buy", "0.0004")],
+        ];
+        let prices = HashMap::from([("A".into(), "10".into()), ("B".into(), "10".into())]);
+        let (total, symbols) = portfolio(books.clone(), &prices).unwrap();
+        assert_eq!(total.value.as_deref(), Some("0.01"));
+        assert_eq!(symbols["A"].value.as_deref(), Some("0.00"));
+        books.push(vec![row(1, "C", 1, "buy", "1")]);
+        let (total, symbols) = portfolio(books, &prices).unwrap();
+        assert!(total.value.is_none() && total.cumulative.is_none());
+        assert!(symbols["B"].value.is_some() && symbols["C"].value.is_none());
     }
 
     #[test]
