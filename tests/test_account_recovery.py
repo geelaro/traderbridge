@@ -1,5 +1,6 @@
 """Offline account recovery with disposable multi-account fixtures only."""
 
+import json
 import sqlite3
 import sys
 from contextlib import closing
@@ -217,3 +218,60 @@ def test_review_history_and_pending_proposal_restore(book, tmp_path):
         db.execute("UPDATE pios_opportunity_reviews SET version=3 WHERE version=2")
     with pytest.raises(ValueError, match="复盘版本"):
         backup(restored, tmp_path/"bad-review.vault", PASSWORD, accounts=True)
+
+
+def test_compare_accounts_read_only_and_redacted(book, tmp_path, monkeypatch, capsys):
+    vault = tmp_path / "before.tbvault"
+    old = tmp_path / "old.pios.db"
+    backup(book, vault, PASSWORD, accounts=True)
+    restore(vault, old, PASSWORD, accounts=True)
+    monkeypatch.setattr(sys, "argv", ["ledger_backup", "compare", "--accounts", str(old), str(book)])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["changes"] == {}
+    with ledger.transaction(book, write=True) as db:
+        ledger.register(db, "OTHER", "新增账户")
+        db.execute("UPDATE pios_accounts SET alias='已修改' WHERE alias='样本甲'")
+        db.execute("DELETE FROM pios_accounts WHERE alias='空户'")
+    before = old.read_bytes(), book.read_bytes()
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr().out
+    assert not any(value in output for value in ("样本甲", "已修改", "GOOGL", "新增账户", str(book)))
+    assert json.loads(output) == dict(restored_version=1, current_version=1, reordered=False,
+                                      changes={"pios_accounts": dict(added=1, missing=1, changed=1)})
+    assert before == (old.read_bytes(), book.read_bytes())
+
+
+def test_compare_rejects_same_missing_and_future_books(book, tmp_path):
+    from data.ledger_backup import compare_accounts
+
+    with pytest.raises(ValueError):
+        compare_accounts(book, book)
+    other = tmp_path / "future.pios.db"
+    with pytest.raises(FileNotFoundError):
+        compare_accounts(book, other)
+    assert not other.exists()
+    with ledger.transaction(other, create=True) as db:
+        db.execute("PRAGMA user_version=12")
+    with pytest.raises(ValueError, match="兼容"):
+        compare_accounts(book, other)
+
+
+def test_compare_registration_order_and_schema_only(book, tmp_path, monkeypatch, capsys):
+    other = tmp_path / "new.pios.db"
+    other.write_bytes(book.read_bytes())
+    monkeypatch.setattr(sys, "argv", ["ledger_backup", "compare", "--accounts", str(book), str(other)])
+    with ledger.transaction(other, write=True) as db:
+        ledger.enable_funds(db)
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    assert json.loads(capsys.readouterr().out) == dict(restored_version=1, current_version=2,
+                                                     changes={}, reordered=False)
+    with ledger.transaction(other, write=True) as db:
+        db.execute("UPDATE pios_accounts SET rowid=10 WHERE rowid=1")
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    assert json.loads(capsys.readouterr().out)["reordered"]

@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import json
 import sqlite3
 import sys
 import warnings
@@ -12,16 +13,30 @@ sys.path.insert(0, str(ROOT))
 from utils.bootstrap import setup_runtime
 setup_runtime()
 
-from data.ledger_backup import backup, restore
+from data.ledger_backup import backup, compare_accounts, restore
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["backup", "restore"])
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="compare --accounts 恢复副本.pios.db 当前账本.pios.db 只读比对，退出码 0 一致、1 有差异、2 失败。",
+    )
+    parser.add_argument("action", choices=["backup", "restore", "compare"])
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--accounts", action="store_true", help="使用独立分户账本格式")
     args = parser.parse_args()
+    if args.action == "compare":
+        if not args.accounts or not all(p.name.endswith(".pios.db") for p in (args.source, args.target)):
+            parser.error("比对请使用 --accounts 恢复副本.pios.db 当前账本.pios.db")
+        try:
+            report = compare_accounts(args.source, args.target)
+        except (ValueError, KeyError, TypeError, ArithmeticError, OSError, sqlite3.Error):
+            parser.error("比对失败，请检查两个独立分户账本的路径、版本及数据完整性")
+        print(json.dumps(report, ensure_ascii=False))
+        if report["changes"] or report["reordered"] or report["restored_version"] != report["current_version"]:
+            raise SystemExit(1)
+        return
     if args.target.suffix != (".tbvault" if args.action == "backup" else ".db"):
         parser.error("备份文件须使用 .tbvault，恢复目标须使用 .db")
     book = args.source if args.action == "backup" else args.target

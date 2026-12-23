@@ -112,6 +112,54 @@ def _check_accounts(db):
     return tuple(columns_by_table)
 
 
+def _ordered_rows(db, tables, table):
+    if table not in tables:
+        return
+    for row in db.execute(f"SELECT * FROM {table} ORDER BY id"):
+        values = tuple(row)
+        # v10 assigns batch 1 to every pre-existing single-plan decision.
+        if table == "pios_sim_plans" and "batch" not in row.keys():
+            values += (1,)
+        yield values
+
+
+def _changes(old, current):
+    """Merge primary-key ordered streams without retaining both histories."""
+    added = missing = changed = 0
+    a, b = next(old, None), next(current, None)
+    while a is not None or b is not None:
+        if a is None or (b is not None and b[0] < a[0]):
+            added += 1
+            b = next(current, None)
+        elif b is None or a[0] < b[0]:
+            missing += 1
+            a = next(old, None)
+        else:
+            changed += a != b
+            a, b = next(old, None), next(current, None)
+    return dict(added=added, missing=missing, changed=changed)
+
+
+def compare_accounts(restored: Path, current: Path):
+    """Report changes relative to a restored baseline, without returning private records."""
+    if restored.samefile(current):
+        raise ValueError("请使用两个独立的分户账本")
+    with account_ledger.transaction(restored.resolve()) as old, account_ledger.transaction(current.resolve()) as new:
+        before, after = _check_accounts(old), _check_accounts(new)
+        versions = [db.execute("PRAGMA user_version").fetchone()[0] for db in (old, new)]
+        changes = {}
+        for table in dict.fromkeys(before + after):
+            diff = _changes(_ordered_rows(old, before, table), _ordered_rows(new, after, table))
+            if any(diff.values()):
+                changes[table] = diff
+        left, right = ([r[0] for r in db.execute("SELECT id FROM pios_accounts ORDER BY rowid")]
+                       for db in (old, new))
+        common = set(left).intersection(right)
+        reordered = [k for k in left if k in common] != [k for k in right if k in common]
+        return dict(restored_version=versions[0], current_version=versions[1],
+                    reordered=reordered, changes=changes)
+
+
 def _private_folder(folder):
     """Protect new files, including SQLite journals, before writing any data."""
     if os.name != "nt":
