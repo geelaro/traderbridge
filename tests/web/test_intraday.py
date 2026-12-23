@@ -85,3 +85,34 @@ def test_missing_native_never_writes(client, monkeypatch):
     monkeypatch.setattr(intraday,"import_module",lambda _:SimpleNamespace(API_VERSION=1))
     assert client.get(PATH).status_code == 503
     assert client.post(PATH,json=dict(body,save=True)).status_code == 503
+
+
+def test_cycle_scopes_isolate_manual_and_reverse_pairs(client):
+    pytest.importorskip("pios_core")
+    for revision, (day, kind, qty, price) in enumerate([
+        (3, "buy", 10, 100), (3, "sell", 10, 90), (4, "buy", 5, 100),
+        (5, "sell", 5, 104), (5, "buy", 10, 101),
+    ]):
+        body = dict(OPEN, kind=kind, revision=revision, quantity=qty, price=price, fee=1,
+                    day=f"2025-02-0{day}")
+        assert client.post(URL, json=body).is_success
+    selection = dict(symbol="KO", day=OPEN["day"], revision=5, version=0, save=True,
+                     pairs=[dict(buy_id=1, sell_id=2, quantity="5")])
+    assert client.post(PATH, json=selection).is_success
+
+    def section(**params):
+        board = client.get(PATH, params=params).json()
+        assert board["revision"] == 5
+        result, = board["sections"]
+        return result
+
+    old = section(cycle_id=1)
+    assert old["days"][0]["manual"] and old["totals"]["net"] == "-51.00"
+    current = section(current=True)
+    assert current == section(cycle_id=3)
+    assert current["totals"]["net"] == "13.50"
+    pair, = current["days"][0]["pairs"]
+    assert (pair["sell_id"], pair["buy_id"]) == (4, 5)
+    assert section()["totals"]["net"] == "-37.50"
+    assert client.get(PATH, params=dict(current=True, cycle_id=1)).status_code == 422
+    assert client.get(PATH, params=dict(cycle_id=2)).status_code == 404

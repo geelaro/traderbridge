@@ -52,9 +52,11 @@ def quotes(response: Response, config=Depends(get_config), cache=Depends(get_cac
 
 @router.get("/holdings/intraday")
 def intraday_board(request: Request, response: Response, symbol: str | None = None,
+                   current: bool = False, cycle_id: int | None = None,
                    config=Depends(get_config), cache=Depends(get_cache)):
     response.headers["Cache-Control"] = "private, no-store"
-    return intraday.board(cache.db_path, config, symbol, getattr(request.state, "dashboard_role", None) != "reader")
+    return intraday.board(cache.db_path, config, symbol, getattr(request.state, "dashboard_role", None) != "reader",
+                          current=current, cycle_id=cycle_id)
 
 
 @router.post("/holdings/intraday", dependencies=[Depends(local_actions.require_local)])

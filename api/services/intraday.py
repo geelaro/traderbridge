@@ -6,7 +6,7 @@ import sqlite3
 
 from fastapi import HTTPException
 
-from api.services.holdings import asset_for, instruments
+from api.services.holdings import asset_for, cycle_trades, instruments
 from data import holdings, intraday
 
 PAIR = ("buy_id", "sell_id", "quantity", "buy_fee", "sell_fee", "gross", "net", "return_pct")
@@ -48,11 +48,38 @@ def _detail(key, fills, version, manual, output):
                 remaining=[dict(id=i, quantity=q) for i, q in remaining])
 
 
-def board(path, config, symbol, writable):
+def _cycle_rows(rows, current, cycle_id):
+    if current and cycle_id is not None:
+        raise HTTPException(422, "持仓周期与当前持仓筛选不能同时使用")
+    active = [r for r in rows if not r["cancelled"]]
+    try:
+        core = import_module("pios_core")
+        if core.API_VERSION != 1 or not callable(getattr(core, "holding_cycles", None)):
+            raise ImportError
+        cycles = core.holding_cycles(cycle_trades(active), {})
+    except (ImportError, AttributeError, OSError) as exc:
+        raise HTTPException(503, "按周期查询做 T 需要 pios_core 0.17.0 或更新版本") from exc
+    except (ValueError, TypeError, ArithmeticError, RuntimeError) as exc:
+        raise HTTPException(409, "请核对持仓周期流水") from exc
+    selected = [c for c in cycles if (not c["closed"] if current else c["cycle_id"] == cycle_id)]
+    if not current and not selected:
+        raise HTTPException(404, "持仓周期不存在，请刷新")
+    ids = {i for c in selected for i in c["entry_ids"]}
+    return [r for r in active if r["id"] in ids]
+
+
+def board(path, config, symbol, writable, *, current=False, cycle_id=None):
     with holdings.ledger(path) as db:
         db.execute("BEGIN")
         rows = holdings.entries(db)
         saved = intraday.selections(db)
+    revision = holdings.revision(rows)
+    if current or cycle_id is not None:
+        rows = _cycle_rows(rows, current, cycle_id)
+        # Same-symbol trades on a day cannot span two cycles. Keep stale
+        # selections for visible days so invalid pair IDs still raise a warning.
+        days = {(r["symbol"], r["day"]) for r in rows}
+        saved = {k: v for k, v in saved.items() if k in days}
     groups = _fills(rows)
     keys = {k for k, v in groups.items() if _eligible(v)}
     keys.update(k for k, (_, manual) in saved.items() if manual)
@@ -71,7 +98,7 @@ def board(path, config, symbol, writable):
                 for k, (fills, manual), output in zip(selected, inputs, outputs, strict=True)]
         sections.append(dict(currency=currency, days=days,
                              totals=dict(zip(SUMMARY, totals, strict=True)) if currency != "XXX" else None))
-    return dict(revision=holdings.revision(rows), symbols=sorted({k[0] for k in keys}),
+    return dict(revision=revision, symbols=sorted({k[0] for k in keys}),
                 sections=sections, writable=writable)
 
 
