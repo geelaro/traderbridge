@@ -1,3 +1,4 @@
+import { ReviewLedger } from "../holdings/LedgerRows";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { submitLocal, useApiResource } from "../api";
@@ -116,6 +117,7 @@ function Review({book, card, quote, saved}: {book: Book; card: Card; quote?: Quo
     </section>
     <section className="workspace-section">
       <SectionHeader title="真实持仓流水" subtitle="仅显示截至分析日期的有效记录"/>
+      <ReviewLedger key={card.symbol+book.target_date} symbol={card.symbol} day={book.target_date} revision={book.revision} saved={saved}/>
       <Records headers={["日期","类型","数量","单价","佣金及费用","已实现毛盈亏"]} rows={rows.map(row=>[
         row.day, kinds[row.kind], decimal(row.quantity), decimal(row.price,2),
         decimal(row.fee,2), amount(row.realized),
