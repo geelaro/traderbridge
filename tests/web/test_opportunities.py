@@ -98,7 +98,7 @@ def test_focus_visibility_and_latest_revisions(client, monkeypatch):
     research_evidence.append(client.path, "d", 0, dict(claim, category="consensus", reliability="unverified"), lambda: now)
     research_evidence.append(client.path, "e", 0, dict(claim, category="inference"), lambda: later)
     research_evidence.append(client.path, "f", 0, dict(claim, asset_id="macro:us"), lambda: now)
-    row = dict(asset_id=ITEM["asset_id"], symbol="GOOGL", categories=["fact"], due={})
+    row = dict(asset_id=ITEM["asset_id"], symbol="GOOGL", categories=["fact"], evidence_count=4, due={})
     assert client.get(url).json()["rows"] == [row]
     store.append(client.path, dict(item=ITEM), lambda: now)
     store.append(client.path, dict(item=dict(ITEM, previous=1, due="2026-08-01")), lambda: now)

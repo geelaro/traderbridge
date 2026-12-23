@@ -60,7 +60,7 @@ def focus(path):
     rows = {}
 
     def entry(key):
-        return rows.setdefault(key, dict(asset_id=key, symbol=ASSETS[key], categories=[], due={}))
+        return rows.setdefault(key, dict(asset_id=key, symbol=ASSETS[key], categories=[], evidence_count=0, due={}))
 
     for item in items:
         if item["asset_id"] in ASSETS:
@@ -68,7 +68,9 @@ def focus(path):
     for record in evidence:
         if record["asset_id"] not in ASSETS:
             continue
-        categories = entry(record["asset_id"])["categories"]
+        row = entry(record["asset_id"])
+        row["evidence_count"] += 1
+        categories = row["categories"]
         if (record["status"] == "current" and record["reliability"] != "unverified"
                 and record["category"] not in categories):
             categories.append(record["category"])
