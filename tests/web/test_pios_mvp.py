@@ -205,7 +205,9 @@ def test_eight_steps_offline_and_restore(book, tmp_path, monkeypatch):
 
 
 def test_restart_without_native_extension_preserves_receipts_and_orders(book, tmp_path, monkeypatch):
-    """R14B: disable the extension between API instances, then restore it."""
+    """R14B: cold-start the API without the extension and again with it."""
+    from .rollback_server import cold_api
+    from .test_accounts import OWNER, READER
     import sys
     from api.services.briefing_preview import PreviewUnavailable, preview as manual
     from data import briefings
@@ -236,6 +238,7 @@ def test_restart_without_native_extension_preserves_receipts_and_orders(book, tm
         attach(original, network)
         day = exercise(original)
         baseline = state(original)
+        focus = read(original, "/api/v1/research/focus")
         feed = read(original, PLANS + "/notices")
         assert [event["started"]["status"] for event in feed["events"]] == ["alert", "blocked"]
         plan = baseline[ORDERS]["orders"][0]["plan"]
@@ -253,8 +256,10 @@ def test_restart_without_native_extension_preserves_receipts_and_orders(book, tm
         with monkeypatch.context() as phase:
             if missing:
                 phase.setitem(sys.modules, "pios_core", None)
-            with connect() as restarted, monkeypatch.context() as network:
-                attach(restarted, network)
+            with cold_api(book, research, missing, OWNER) as restarted:
+                assert restarted.get(BASE, auth=None).status_code == 401
+                assert restarted.get(ORDERS, auth=READER).status_code == 403
+                assert read(restarted, "/api/v1/research/focus") == focus
                 assert state(restarted) == baseline
                 assert read(restarted, PLANS, decision_id=plan["decision_id"]) == checks
                 if missing:
