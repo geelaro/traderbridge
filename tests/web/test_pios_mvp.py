@@ -202,3 +202,73 @@ def test_eight_steps_offline_and_restore(book, tmp_path, monkeypatch):
         restarted.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=copy)
         assert audit(restarted, day) == baseline
     assert not attempts
+
+
+def test_restart_without_native_extension_preserves_receipts_and_orders(book, tmp_path, monkeypatch):
+    """R14B: disable the extension between API instances, then restore it."""
+    import sys
+    from api.services.briefing_preview import PreviewUnavailable, preview as manual
+    from data import briefings
+
+    pytest.importorskip("pios_core")
+    research = tmp_path / "research.db"
+    monkeypatch.setenv("TRADERBRIDGE_DAILY_ARCHIVE", "0")
+
+    def deny(*args, **kwargs):
+        pytest.fail("Rollback attempted a broker or network connection")
+
+    monkeypatch.setattr("broker.futu.FutuBroker.__init__", deny)
+    monkeypatch.setattr("broker.mock.MockBroker.__init__", deny)
+
+    def attach(client, network):
+        network.setattr(socket.socket, "connect", deny)
+        client.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=research)
+
+    def read(client, url, **params):
+        response = client.get(url, params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def state(client):
+        return {url: read(client, url) for url in (BASE, FUNDS, WEALTH, BUDGET, ORDERS, REVIEWS)}
+
+    with connect() as original, monkeypatch.context() as network:
+        attach(original, network)
+        day = exercise(original)
+        baseline = state(original)
+        feed = read(original, PLANS + "/notices")
+        assert [event["started"]["status"] for event in feed["events"]] == ["alert", "blocked"]
+        plan = baseline[ORDERS]["orders"][0]["plan"]
+        checks = read(original, PLANS, decision_id=plan["decision_id"])
+        assert len(baseline[ORDERS]["orders"][0]["events"]) == 2
+
+    ref = research, day, "08:00", 1
+    pending = briefings.reserve_delivery(*ref, "pending")
+    sent = briefings.reserve_delivery(*ref, "sent")
+    briefings.resolve_delivery(research, sent["attempt"], "delivered", "synthetic-receipt")
+    report = manual(*ref, alerts=True)
+    before = book.read_bytes(), research.read_bytes()
+
+    for missing in (True, False):
+        with monkeypatch.context() as phase:
+            if missing:
+                phase.setitem(sys.modules, "pios_core", None)
+            with connect() as restarted, monkeypatch.context() as network:
+                attach(restarted, network)
+                assert state(restarted) == baseline
+                assert read(restarted, PLANS, decision_id=plan["decision_id"]) == checks
+                if missing:
+                    assert restarted.get(PLANS + "/notices").status_code == 503
+                    assert restarted.get(f"{PLANS}/{plan['id']}/notices").status_code == 503
+                    with pytest.raises(PreviewUnavailable, match="pios_core"):
+                        manual(*ref, alerts=True)
+                    assert manual(*ref)["evidence"] == report["evidence"]
+                else:
+                    assert read(restarted, PLANS + "/notices") == feed
+                    assert read(restarted, PLANS + "/notices", after=feed["cursor"])["events"] == []
+                    assert manual(*ref, alerts=True)["alerts"] == report["alerts"]
+                for target, attempt, expected in (("pending", pending, "unknown"), ("sent", sent, "delivered")):
+                    row = briefings.delivery_status(research, target, day=day, history=True)[0]
+                    assert row["status"] == expected and len(row["attempts"]) == 1
+                    assert row["latest_attempt"]["attempt"] == attempt["attempt"]
+            assert before == (book.read_bytes(), research.read_bytes())
