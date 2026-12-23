@@ -79,11 +79,13 @@ class Quote(BaseModel):
 
 
 class HoldingMark(BaseModel):
+    fees: str
     adjusted: str | None
     cumulative: str | None
 
 
 class Valuation(BaseModel):
+    fees: dict[str, str]
     revision: int
     quotes: dict[str, Quote]
     marks: dict[str, HoldingMark]

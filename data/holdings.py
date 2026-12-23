@@ -34,17 +34,17 @@ def entries(db):
     return [dict(row) for row in db.execute("SELECT * FROM manual_entries ORDER BY id")]
 
 
-def balances(rows):
-    """Replay the ledger in entry order using moving average cost, fees included."""
+def balances(rows, *, separate_fees=False):
+    """Manual views report gross results. Broker books retain their original fee policy."""
     positions = {}
     for row in rows:
         if row["cancelled"]:
             continue
-        apply_entry(positions, row)
+        apply_entry(positions, row, separate_fees=separate_fees)
     return positions
 
 
-def apply_entry(positions, row):
+def apply_entry(positions, row, *, separate_fees=False):
     """Apply one active entry using the same rules for replay and CSV preview."""
     position = positions.setdefault(row["symbol"], {
         "quantity": Decimal(0), "basis": Decimal(0), "realized": Decimal(0),
@@ -67,13 +67,13 @@ def apply_entry(positions, row):
         removed = position["basis"] if qty == held else position["basis"] * qty / held
         position["quantity"] -= qty
         position["basis"] -= removed
-        row["realized"] = qty * price - fee - removed
+        row["realized"] = qty * price - (0 if separate_fees else fee) - removed
         position["realized"] += row["realized"]
     else:
         if held and row["kind"] == "opening":
             raise LedgerConflict("该标的已有持仓，请使用买入记录加仓")
         position["quantity"] += qty
-        position["basis"] += qty * price + fee
+        position["basis"] += qty * price + (0 if separate_fees else fee)
     position.update(last_day=row["day"], last_id=row["id"])
 
 

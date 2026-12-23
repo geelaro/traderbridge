@@ -57,7 +57,8 @@ def test_moving_cost_close_undo_and_stale_revision(client):
     assert client.post(URL, json=sell).is_success
     book = client.get(URL).json()
     pos, = book["balances"]
-    assert (pos["quantity"], pos["basis"], pos["realized"]) == (15, 826.5, 23.5)
+    assert (pos["quantity"], pos["basis"], pos["realized"]) == (15, 825, 25)
+    assert book["history"][0]["realized"] == 25
     undo = dict(symbol="KO", kind="undo", entry_id=pos["last_id"], revision=3)
     assert client.post(URL, json=dict(undo, entry_id=1)).status_code == 409
     assert client.post(URL, json=undo).is_success
@@ -65,7 +66,7 @@ def test_moving_cost_close_undo_and_stale_revision(client):
     assert client.post(URL, json=dict(sell, revision=4, quantity=20)).is_success
     pos, = client.get(URL).json()["balances"]
     assert pos["quantity"] == pos["basis"] == 0
-    assert pos["realized"] == 97
+    assert pos["realized"] == 100
 
 
 def test_open_balance_blocks_watchlist_rename_and_delete(client):
@@ -167,20 +168,22 @@ def test_manual_round_trip_cumulative_and_undo(client, monkeypatch):
     assert "no-store" in response.headers["Cache-Control"]
     report = response.json()
     assert report["revision"] == 3 and not report["issues"]
-    assert report["marks"]["KO"] == {"adjusted": "98.20", "cumulative": "-82.00"}
+    assert report["marks"]["KO"] == {"adjusted": "98.00", "cumulative": "-82.00", "fees": "2.00"}
+    assert report["fees"] == {"USD": "2.00"}
     assert report["totals"] == {"USD": "-82.00"}
     pos, = client.get(URL).json()["balances"]
-    assert pos["basis"] == 900.5 and pos["realized"] == -81.5
-    assert client.post(URL, json=dict(entry, kind="sell", revision=3, price=90)).is_success
+    assert pos["basis"] == 900 and pos["realized"] == -80
+    assert client.post(URL, json=dict(entry, kind="sell", revision=3, price=90, fee=1)).is_success
     closed = client.get(URL + "/valuation").json()
-    assert closed["marks"]["KO"] == {"adjusted": None, "cumulative": "-82.00"}
-    assert closed["totals"] == report["totals"]
+    assert closed["marks"]["KO"] == {"adjusted": None, "cumulative": "-83.00", "fees": "3.00"}
+    assert closed["totals"] == {"USD": "-83.00"}
     last = client.get(URL).json()["balances"][0]["last_id"]
     assert client.post(URL, json=dict(kind="undo", symbol="KO", revision=4, entry_id=last)).is_success
-    assert client.post(URL, json=dict(entry, symbol="600519", revision=5)).is_success
+    assert client.post(URL, json=dict(entry, symbol="600519", revision=5, fee="0.75")).is_success
     marked = client.get(URL + "/valuation").json()
     assert marked["totals"] == {"USD": "-82.00", "CNY": None}
-    assert marked["marks"]["600519"] == {"adjusted": "100.00", "cumulative": None}
+    assert marked["fees"] == {"USD": "2.00", "CNY": "0.75"}
+    assert marked["marks"]["600519"] == {"adjusted": "100.00", "cumulative": None, "fees": "0.75"}
     monkeypatch.setattr(service, "import_module", lambda _: None)
     unavailable = client.get(URL + "/valuation").json()
     assert unavailable["issues"] and unavailable["quotes"]["KO"]["close"] == 90

@@ -14,7 +14,7 @@ def _snapshot(db, day):
         raise HTTPException(422, "请选择今天或之前的日期")
     rows = holdings.entries(db)
     history = [r for r in rows if not r["cancelled"] and r["day"] <= day.isoformat()]
-    return holdings.revision(rows), history, holdings.balances(history)
+    return holdings.revision(rows), history, holdings.balances(history, separate_fees=True)
 
 
 def book(config, cache, day):

@@ -101,8 +101,8 @@ function Review({book, card, quote, saved}: {book: Book; card: Card; quote?: Quo
     <Metrics items={active ? {
       持有数量: decimal(card.quantity), 成本均价: decimal(card.basis / card.quantity, 2),
       持仓市值: amount(value), 浮动盈亏: <ToneValue tone={signedTone(pnl)}>{amount(pnl)}</ToneValue>,
-      累计已实现盈亏: amount(card.realized),
-    } : {首次记录: rows[rows.length-1].day, 清仓日期: card.last_day, 累计已实现盈亏: amount(card.realized)}}/>
+      已实现毛盈亏: amount(card.realized),
+    } : {首次记录: rows[rows.length-1].day, 清仓日期: card.last_day, 已实现毛盈亏: amount(card.realized)}}/>
     {active && <p className="ledger-note">{quote?.close != null ?
       shortDate(quote.price_date)+" 收盘 "+amount(quote.close) : "暂无有效收盘价"}
       {quote?.adjusted_pe != null && <> · 调整后市盈率 {quote.adjusted_pe.toFixed(2)} 倍 · 隐含利润年增速 {percent(quote.implied_growth_pct,2)}
@@ -116,9 +116,9 @@ function Review({book, card, quote, saved}: {book: Book; card: Card; quote?: Quo
     </section>
     <section className="workspace-section">
       <SectionHeader title="真实持仓流水" subtitle="仅显示截至分析日期的有效记录"/>
-      <Records headers={["日期","类型","数量","单价","费用","已实现盈亏"]} rows={rows.map(row=>[
+      <Records headers={["日期","类型","数量","单价","佣金及费用","已实现毛盈亏"]} rows={rows.map(row=>[
         row.day, kinds[row.kind], decimal(row.quantity), decimal(row.price,2),
-        row.kind === "opening" ? "已含" : decimal(row.fee,2), amount(row.realized),
+        decimal(row.fee,2), amount(row.realized),
       ])}/>
     </section>
     {!!latest && <section className="workspace-section">

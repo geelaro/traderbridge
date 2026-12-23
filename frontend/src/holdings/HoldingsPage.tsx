@@ -14,7 +14,8 @@ import { AccountPortfolio } from "./AccountPortfolio";
 type Quotes = Record<string, { day: string; close: number }>;
 type Valuation = {
   revision: number; quotes: Quotes; issues: string[];
-  marks: Record<string, { adjusted: string | null; cumulative: string | null }>;
+  marks: Record<string, { adjusted: string | null; cumulative: string | null; fees: string }>;
+  fees: Record<string, string>;
   totals: Record<string, string | null>;
 };
 
@@ -73,7 +74,8 @@ function CurrencyGroup({ balances, signals, loading, valuation, pricing, edit }:
     <Metrics items={{
       累计总盈亏: cumulative(valuation?.totals[currency], currency),
       持仓市值: money(total, currency), 持仓成本: money(basis, currency),
-      浮动盈亏: gain(total == null ? null : total - basis, currency), 累计已实现盈亏: gain(realized, currency),
+      浮动盈亏: gain(total == null ? null : total - basis, currency), 已实现毛盈亏: gain(realized, currency),
+      累计佣金及费用: exactMoney(valuation?.fees[currency], currency),
     }}/>
     {!!missing && <p className="ledger-note">{pricing ? "正在获取收盘价…" :
       missing + " 项缺少有效收盘价，暂不汇总市值、浮动盈亏和累计总盈亏。"}</p>}
@@ -86,7 +88,8 @@ function CurrencyGroup({ balances, signals, loading, valuation, pricing, edit }:
         <>{money(p.value, currency)}<small>{total && p.value != null ? percent(p.value / total * 100) : "—"}</small></>,
         <><strong>{cumulative(valuation?.marks[p.symbol]?.cumulative, currency)}</strong>
           <small>浮动 {gain(p.pnl, currency)} {p.pnl == null ? "" : percent(p.pnl / p.basis * 100, 2, true)}</small>
-          <small>已实现 {gain(p.realized, currency)}</small></>,
+          <small>已实现毛盈亏 {gain(p.realized, currency)}</small>
+          <small>累计费用 {exactMoney(valuation?.marks[p.symbol]?.fees, currency)}</small></>,
         loading ? "计算中…" : reference(p.signal),
         <div className="holding-actions">{edit(p.symbol)}
           <a href={"/research/cards?symbol="+encodeURIComponent(p.symbol)} aria-label={"复盘 "+p.symbol}>复盘</a>
@@ -105,8 +108,9 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
   const quotes = useApiResource<Valuation>(showManual ? "/api/v1/holdings/valuation" : null, refreshKey + version);
   const oldServer = showManual && (quotes.error === "Not Found" || !!quotes.error?.includes("(404)"));
   const legacy = useApiResource<Quotes>(oldServer ? "/api/v1/holdings/quotes" : null, refreshKey + version);
-  const valuation: Valuation | null = oldServer && legacy.data && ledger.data
-    ? { revision: ledger.data.revision, quotes: legacy.data, totals: {}, marks: {}, issues: [] }
+  const outdated = oldServer || !!(quotes.data && !quotes.data.fees);
+  const valuation: Valuation | null = outdated && ledger.data
+    ? { revision: ledger.data.revision, quotes: legacy.data ?? quotes.data?.quotes ?? {}, totals: {}, fees: {}, marks: {}, issues: [] }
     : quotes.data?.revision === ledger.data?.revision ? quotes.data : null;
   const strategy = useApiResource<PositionsResponse>(showManual ? "/api/v1/position-watch" : null, refreshKey);
   const [selected, setSelected] = useState("");
@@ -156,10 +160,12 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
       accounts ? <AccountPortfolio refreshKey={refreshKey} onRetry={onRetry} choices={book.choices} funds={view === "funds"}/> : <>
       <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
       {book.sandbox_imports && <ImportLab/>}
-      <p className="ledger-note">累计总盈亏含浮动和已实现盈亏，按全部有效流水计算，含已清仓记录。摊薄成本价为累计净投入除以剩余数量，已计入交易费用。</p>
+      {!outdated && <p className="ledger-note">累计总盈亏 = 浮动盈亏 + 已实现毛盈亏 − 累计佣金及费用。均价和摊薄成本价不计单列费用。汇总含已清仓记录。</p>}
+      {book.history.some(r => !r.cancelled && r.kind === "opening" && !r.fee) &&
+        <p className="ledger-note">若旧期初均价已含费用，仍沿用原价，未单列的费用不会再次扣除。</p>}
       {valuation?.issues.map(issue => <p key={issue} role="alert">{issue}</p>)}
       {quotes.data && !valuation && !quotes.loading && <ErrorBlock message="持仓流水已变化，请刷新估值" onRetry={onRetry}/>}
-      {oldServer && <p role="alert">当前后端版本较旧，重启后端后可查看摊薄成本价和累计总盈亏。</p>}
+      {outdated && <p role="alert">当前后端版本较旧，成本和已实现盈亏仍含费用。请重启后端后再录入。</p>}
       {(oldServer ? legacy.error : quotes.error) && <ErrorBlock message={"行情暂不可用 · " + (oldServer ? legacy.error : quotes.error)} onRetry={onRetry}/>}
       {strategy.error && <ErrorBlock message={"策略暂不可用 · " + strategy.error} onRetry={onRetry}/>}
       {["USD", "CNY", "XXX"].map(currency => {
@@ -177,12 +183,12 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
       {!!book.history.length && <section className="workspace-section">
         <SectionHeader title="持仓流水" subtitle="按录入顺序倒排 · 可撤销每个标的的最后一笔"/>
         {error && <ErrorBlock message={error} onRetry={onRetry}/>}
-        <Records headers={["标的", "日期", "类型", "数量", "单价", "费用", "已实现盈亏", "状态"]}
+        <Records headers={["标的", "日期", "类型", "数量", "单价", "佣金及费用", "已实现毛盈亏", "状态"]}
           rows={book.history.map(row => {
             const balance = balancesBySymbol.get(row.symbol);
             return [<>{row.symbol}<small>{balance?.currency ?? choices.find(a => a.symbol === row.symbol)?.currency}</small></>,
               row.day, kinds[row.kind], decimal(row.quantity), decimal(row.price, 2),
-              row.kind === "opening" ? "已含" : decimal(row.fee, 2), row.realized == null || !balance ? "—" : gain(row.realized, balance.currency),
+              decimal(row.fee, 2), row.realized == null || !balance ? "—" : gain(row.realized, balance.currency),
               row.cancelled ? "已撤销" : balance?.last_id === row.id && balance.listed
                 ? <button className="text-command" disabled={busy} onClick={() => undo(row, book.revision)}>撤销</button> : "已记录"];
           })}/>

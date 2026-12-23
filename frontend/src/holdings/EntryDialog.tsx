@@ -24,7 +24,7 @@ export function EntryDialog({ book, initial, close, saved }: {
   const selling = kind === "sell";
   const opening = kind === "opening";
   const remaining = held + Number(quantity) * (selling ? -1 : 1);
-  const amount = Number(quantity) * Number(price) + (opening ? 0 : Number(fee) * (selling ? -1 : 1));
+  const amount = Number(quantity) * Number(price) + Number(fee) * (selling ? -1 : 1);
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   function selectAsset(next: string) {
@@ -40,7 +40,7 @@ export function EntryDialog({ book, initial, close, saved }: {
       if (busy || (sellOnly && !selling)) return;
       setBusy(true);
       try {
-        await submitLocal("holdings", { symbol, revision: book.revision, kind, day, quantity, price, fee: opening ? "0" : fee });
+        await submitLocal("holdings", { symbol, revision: book.revision, kind, day, quantity, price, fee });
         saved();
       } catch (err) {
         setError((err as Error).message);
@@ -68,15 +68,16 @@ export function EntryDialog({ book, initial, close, saved }: {
       <div className="entry-fields">
         <label>数量<input type="number" step="0.000001" min="0.000001" max={selling ? held : undefined} required
           value={quantity} onChange={e => setQuantity(e.target.value)}/></label>
-        <label>{opening ? "含费成本均价" : "成交单价"}（{asset.currency}）
+        <label>{opening ? "期初均价（不含费）" : "成交单价"}（{asset.currency}）
           <input type="number" step="0.000001" min="0.000001" required value={price} onChange={e => setPrice(e.target.value)}/></label>
       </div>
-      {!opening && <label>交易费用（{asset.currency}）<input type="number" required step="0.000001" min="0"
-        value={fee} onChange={e => setFee(e.target.value)}/></label>}
+      <label>佣金及费用合计（{asset.currency}）<input type="number" required step="0.000001" min="0"
+        value={fee} onChange={e => setFee(e.target.value)}/></label>
+      <p className="ledger-note">单价不含费用。费用按本笔总额填写，只在累计总盈亏中扣除。</p>
       <div className="ledger-note">当前持有 {decimal(held)}
         {selling && <button type="button" className="text-command" onClick={() => setQuantity(String(held))}>全部卖出</button>}
         {quantity && <> · 记录后 {decimal(remaining)}</>}
-        {quantity && price && <> · {selling ? "净收入" : opening ? "总成本" : "总支出"} {asset.currency === "XXX" ? decimal(amount, 2) : money(amount, asset.currency)}</>}
+        {quantity && price && <> · {selling ? "净收入" : "含费总支出"} {asset.currency === "XXX" ? decimal(amount, 2) : money(amount, asset.currency)}</>}
       </div>
       {error && <div role="alert">{error}</div>}
       <footer><span className="ledger-note">仅本地记账，不会下单</span><button className="primary-button" disabled={busy}>

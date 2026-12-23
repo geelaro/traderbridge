@@ -17,8 +17,8 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.14.0
-pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs','holding_totals')); print(m.__version__)"
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.15.0
+pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs','holding_totals','holding_breakdown')); print(m.__version__)"
 pipenv run pytest tests/web/test_holdings.py tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
 
@@ -78,3 +78,5 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 0.11.0 增加 `compare_positions` 与 `compare_fills`。前者返回标的、来源数量、账本数量。后者接收同一账户及币种下的来源版本与账本有效成交，时间字段统一换为当地日期序号。按原始编号选取最新连续修订，输出两侧行下标及差异字段。缺行的下标为空。比较价格、费用和数量沿用六位定点值。
 
 0.14.0 增加 `holding_totals`。同一币种按标的传入收盘价与全部有效手工流水，数量、价格、费用使用最多六位小数，乘积保留十二位，输出按分四舍五入。累计净投入等于期初及买入支出减卖出收入再加全部费用，除以剩余数量得到摊薄成本价。累计总盈亏等于市值减累计净投入。清仓后保留盈亏，重新开仓继续累计。缺价不汇总，撤销流水不参与。仅含已录入交易，不含未录入股息、税费及预估退出费用。
+
+0.15.0 手工账本使用 `holding_breakdown`。期初、买入、卖出单价均不含单列费用。摊薄成本价为（期初金额 + 买入成交额 − 卖出成交额）÷ 剩余数量。累计总盈亏为浮动盈亏加已实现毛盈亏再扣全部有效流水的费用，费用按标的和币种分别汇总。缺价时保留费用和摊薄成本。已含在旧期初单价中的费用无法推断，保留原值。历史复盘快照不重写。旧接口 `holding_totals` 保持 0.14 的含费口径。

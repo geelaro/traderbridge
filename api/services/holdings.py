@@ -32,18 +32,18 @@ def overview(config, cache):
     with holdings.ledger(cache.db_path) as db:
         rows = holdings.entries(db)
     balances = []
-    for symbol, pos in holdings.balances(rows).items():
+    for symbol, pos in holdings.balances(rows, separate_fees=True).items():
         asset = asset_for(assets, symbol)
         balances.append({**asset, **pos})
     return dict(choices=choices, balances=balances, history=rows[::-1],
                 revision=holdings.revision(rows))
 
 
-def validate_change(change, config):
+def validate_change(change, config, *, separate_fees=False):
     if change.kind != "undo":
         if change.day > date.today():
             raise HTTPException(422, "日期不能晚于今天")
-        if change.kind == "opening" and change.fee:
+        if not separate_fees and change.kind == "opening" and change.fee:
             raise HTTPException(422, "期初均价应已包含费用")
     current = instruments(config).get(change.symbol)
     if not current or not current["listed"]:
@@ -58,7 +58,7 @@ def save(change, cache):
     # Re-read under the same lock as the settings editor to avoid a stale selector.
     with local_actions.config_lock:
         config = load_toml(local_actions.WATCHLIST)
-        validate_change(change, config)
+        validate_change(change, config, separate_fees=True)
         # A legacy balance can still be reduced or its last entry undone.
         # Ledger validation rejects oversells and unrelated undo requests.
         try:
@@ -91,13 +91,13 @@ def valuation(config, cache, provider):
         rows = holdings.entries(db)
     positions = holdings.balances(rows)
     prices = _prices(choices, positions, provider)
-    result = dict(revision=holdings.revision(rows), quotes=prices, marks={}, totals={}, issues=[])
+    result = dict(revision=holdings.revision(rows), quotes=prices, marks={}, totals={}, fees={}, issues=[])
     try:
         core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "holding_totals", None)):
+        if core.API_VERSION != 1 or not callable(getattr(core, "holding_breakdown", None)):
             raise ImportError
     except (ImportError, AttributeError, OSError):
-        result["issues"].append("摊薄成本和累计总盈亏需要兼容的 pios_core 0.14.0 或更新版本")
+        result["issues"].append("摊薄成本、累计费用和总盈亏需要兼容的 pios_core 0.15.0 或更新版本")
         return result
     trades = {symbol: [] for symbol in positions}
     for row in rows:
@@ -111,10 +111,11 @@ def valuation(config, cache, provider):
         try:
             inputs = [(format(Decimal(str(prices[s]["close"])), ".6f") if s in prices else None,
                        trades[s]) for s in symbols]
-            marks, total = core.holding_totals(inputs)
-            result["marks"].update({s: dict(adjusted=cost, cumulative=pnl)
-                                    for s, (cost, pnl) in zip(symbols, marks, strict=True)})
+            marks, total, fees, fee_total = core.holding_breakdown(inputs)
+            result["marks"].update({s: dict(adjusted=cost, cumulative=pnl, fees=fee)
+                                    for s, (cost, pnl), fee in zip(symbols, marks, fees, strict=True)})
             result["totals"][currency] = total
+            result["fees"][currency] = fee_total
         except (ValueError, OverflowError, TypeError, RuntimeError):
             result["issues"].append(currency + " 摊薄成本和累计总盈亏计算失败，请核对流水和行情")
     return result
