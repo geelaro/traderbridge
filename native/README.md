@@ -17,7 +17,7 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.16.0
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.17.0
 pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs','holding_totals','holding_breakdown','intraday_report')); print(m.__version__)"
 pipenv run pytest tests/web/test_intraday.py tests/web/test_holdings.py tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
@@ -82,3 +82,9 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 0.15.0 手工账本使用 `holding_breakdown`。期初、买入、卖出单价均不含单列费用。摊薄成本价为（期初金额 + 买入成交额 − 卖出成交额）÷ 剩余数量。累计总盈亏为浮动盈亏加已实现毛盈亏再扣全部有效流水的费用，费用按标的和币种分别汇总。缺价时保留费用和摊薄成本。已含在旧期初单价中的费用无法推断，保留原值。历史复盘快照不重写。旧接口 `holding_totals` 保持 0.14 的含费口径。
 
 0.16.0 增加 `intraday_report`。每次只处理一个币种，每组为同标的、同交易日的有效买卖，按流水编号递增。每笔输入编号、是否买入、数量、单价、费用，后三项为最多六位小数的十进制字符串。金额乘积保留十二位，按累计配对量比例将费用四舍五入到百万分之一，前后累计值相减得到本次分摊。全部配完时恰好等于原费用。净收益率按含费买入金额计算，四舍五入到 0.01 个百分点。每组按顺序输出买卖编号、数量、买卖费用、毛收益、净收益和净收益率，并列出未配数量。错误组单独报告，不计入汇总。该函数不改变任何持仓成本。
+
+## 手工持仓周期
+
+0.17.0 增加 `holding_cycles(entries, closes)`。一次只处理一个手工账本。调用方排除撤销和分析日之后的记录，按流水编号递增传入七元组（编号、标准标的、交易日序数、类型、数量、单价、单列费用）。交易日序数对应 Python 的 `date.toordinal()`。收盘价按标的传入，缺价省略该键。金额、价格、数量均传十进制字符串，最多六位小数。
+
+数量使用六位定点，成交金额保留十二位。部分卖出按比例结转到十二位，末笔清仓结转全部余值。展示金额按分四舍五入，负数半分远离零。累计盈亏直接用未舍入的市值、净投入和单列费用计算。退回 0.16.0 后周期接口返回 503，原持仓和做 T 接口仍可独立使用。
