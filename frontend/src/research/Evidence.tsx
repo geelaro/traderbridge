@@ -23,6 +23,7 @@ function BoardView({targetDate,refreshKey,onRetry,minute,setMinute,asset,filter}
   const {data,error,loading}=useApiResource<Board>(url,refresh+refreshKey);
   useEffect(()=>{
     if(!data) return;
+    if(asset && !Object.hasOwn(data.assets, asset)) filter("");
     const focus=draft?document.querySelector<HTMLElement>(".ev-editor h3"):heading.current;
     focus?.focus({preventScroll:true});
     if(draft || record || notice) window.scrollTo(0,0);
@@ -80,7 +81,7 @@ function BoardView({targetDate,refreshKey,onRetry,minute,setMinute,asset,filter}
 
 function Day(props:Props) {
   const [minute,setMinute]=useState("");
-  const [asset,filter]=useState("");
+  const [asset,filter]=useState(() => new URLSearchParams(window.location.search).get("asset") ?? "");
   return <BoardView key={minute} {...props} minute={minute} setMinute={setMinute} asset={asset} filter={filter}/>;
 }
 

@@ -1,3 +1,4 @@
+import ResearchFocus from "./ResearchFocus";
 import { ReturnsPanel, useReturns } from "./Returns";
 import { useEffect, useRef, useState } from "react";
 import { postLocal, useApiResource } from "../api";
@@ -43,8 +44,7 @@ function Dashboard({r}:{r:Result}) {
         <div>{groups.map(g=><p key={g.name}><span style={{color:g.color}}>● </span>{g.name}　{pct(g.share)}</p>)}</div>
       </div>:<div className="w-empty">暂无完整的资产权重</div>}</section>
     </div>
-    <section><div className="w-row"><h2>重点研究与投资机会</h2><a href="/research/catalog">投资研究 ↗</a></div>
-      <p>尚未接入研究进度和机会状态</p></section>
+    <ResearchFocus/>
     <div className="w-pair"><section><h2>每日投资简报</h2><p>08:00 / 14:00　<a href="/research/briefings">查看与导入 ↗</a></p></section>
       <section><h2>投资复盘</h2><p>决策与结果验证　<a href="/research/reviews">查看机会复盘 ↗</a></p></section></div>
   </>;

@@ -1,12 +1,8 @@
 import { useState } from "react";
 import { postLocal, useApiResource } from "../api";
 
-export const categories = {
-  fact: ["客观事实","原始资料能直接验证什么？"],
-  consensus: ["市场共识","谁在何时给出了什么一致预期？"],
-  inference: ["研究推论","证据支持怎样的推断？"],
-  judgment: ["主观判断","你个人如何权衡这些信息？"],
-};
+import { categories } from "./labels";
+export { categories };
 const grades = {high:"高",medium:"中",low:"低",unverified:"待核实"};
 const states = {current:"当前",delayed:"延迟",historical:"历史",missing:"缺失"};
 const notes = {bull:"多头逻辑",bear:"空头逻辑与最强反证",bias:"潜在偏差",assumption:"关键假设",invalidation:"可观察的失效条件"};

@@ -1,3 +1,4 @@
+import { pools, type Horizon } from "./labels";
 import OpportunityReviews from "./OpportunityReviews";
 import Comparison from "./Comparison";
 import SimulationOrders from "./SimulationOrders";
@@ -9,10 +10,9 @@ import "./evidence.css";
 import "./opportunities.css";
 
 const root = "research/opportunities";
-const pools = { short: "短线", medium: "中期", core: "长期核心" };
 const periods = { short: "数日到数周", medium: "数月到一年", core: "五至十年或更久" };
 const cases = [["bear","悲观"], ["base","基准"], ["bull","乐观"]] as const;
-type Horizon = keyof typeof pools;
+
 type Scenario = { target:string; probability_pct:string; assumption:string; basis:string };
 type Estimate = Record<"bear"|"base"|"bull", Scenario> & {
   current:string; source:string; fees:string|null; dividend:string|null;
@@ -134,13 +134,24 @@ function Editor({board,horizon,prior,today,close,saved}:{
 }
 
 function Pool({targetDate,refreshKey,onRetry}:Props) {
-  const [horizon,pick] = useState<Horizon>("short");
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get("horizon");
+  const [horizon,pick] = useState<Horizon>(requested === "medium" || requested === "core" ? requested : "short");
+  const target = useRef<HTMLElement>(null);
+  const [asset,selectAsset] = useState(params.get("asset"));
   const [compare,toggleCompare] = useState(false);
   const [decisions,refreshDecisions] = useState(0);
   const [edit,setEdit] = useState<{prior?:Revision}|null>(null);
   const [version,reload] = useState(0);
   const [message,notify] = useState("");
   const {data,loading,error} = useApiResource<Board>("/api/v1/"+root+"?day="+targetDate, refreshKey+version);
+  useEffect(() => {
+    if (data && target.current) {
+      target.current.focus({preventScroll:true});
+      target.current.scrollIntoView({block:"center"});
+      selectAsset(null);
+    }
+  }, [data]);
   if (loading) return <LoadingBlock/>;
   if (!data) return <ErrorBlock message={error ?? "读取失败"} onRetry={onRetry}/>;
   const rows = data.rows.filter(r=>r.item.horizon===horizon);
@@ -171,7 +182,7 @@ function Pool({targetDate,refreshKey,onRetry}:Props) {
       {!ids.length && <div className="ev-empty">截至 {targetDate}，暂无{pools[horizon]}机会</div>}
       {ids.map(id=>{
         const [latest,...past] = rows.filter(r=>r.item.asset_id===id);
-        return <article key={id}>
+        return <article key={id} ref={id===asset ? target : undefined} tabIndex={-1}>
           <div className="ev-heading">
             <h3>{data.assets[id]} <small>V{latest.version} · {latest.item.due} 到期</small></h3>
             {data.can_edit && <button onClick={()=>{setEdit({prior:latest}); notify("");}}>修订判断</button>}

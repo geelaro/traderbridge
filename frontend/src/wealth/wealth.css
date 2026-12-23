@@ -108,3 +108,19 @@ html:has(.pios),body:has(.pios) {min-width:0}
   .pios .stress-table {font-size:13px}
   .pios .stress-table :is(th,td) {padding:9px 2px}
 }
+.pios .w-focus-row {
+  display:grid; grid-template-columns:100px minmax(180px,1fr) minmax(220px,1.5fr);
+  align-items:center; gap:8px 24px; padding:14px 0; border-top:1px solid #324657;
+}
+.pios .w-focus-row:last-child {padding-bottom:0}
+.pios .w-focus-row>a {font-weight:600}
+.pios .w-focus-meter {display:flex; gap:12px; align-items:center; max-width:260px}
+.pios .w-focus-meter progress {min-width:0}
+.pios .w-focus-dates {display:flex; flex-wrap:wrap; gap:2px 20px; font-variant-numeric:tabular-nums}
+.pios .w-focus-dates a {padding:6px 0; font-size:13px}
+@media (max-width:720px) {
+  .pios .w-focus-row {grid-template-columns:1fr}
+  .pios .w-focus-meter {max-width:none}
+  .pios .w-focus-dates a {padding:10px 0}
+}
+.pios .w-focus-meter small {white-space:nowrap; font-variant-numeric:tabular-nums}
