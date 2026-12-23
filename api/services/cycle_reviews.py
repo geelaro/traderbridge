@@ -126,7 +126,8 @@ def book(config, cache, day, provider):
         summaries.append(dict(symbol=symbol, currency=asset["currency"], intraday=totals, **report))
     pending = _attach(items, by_id, notes, legacy, rows)
     visible_days = {(r["symbol"], r["day"]) for r in by_id.values()}
-    orphaned = [dict(symbol=s, day=d) for (s, d), (_, pairs) in saved.items()
-                if pairs and d <= cutoff and (s, d) not in visible_days]
+    orphaned = intraday.orphaned_matches(saved, visible_days, cutoff)
+    for entry in orphaned:
+        entry["currency"] = asset_for(assets, entry["symbol"], day)["currency"]
     return dict(target_date=day, revision=holdings.revision(rows), items=items,
                 history=list(reversed(by_id.values())), summaries=summaries, pending=pending, orphaned=orphaned)

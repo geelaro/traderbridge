@@ -320,9 +320,11 @@ def decision_cards() -> dict:
 
 
 @router.get("/decision-cards/cycles", dependencies=[Depends(private_research)])
-def cycle_cards(target_date: date | None = Query(default=None, alias="date"),
+def cycle_cards(request: Request, target_date: date | None = Query(default=None, alias="date"),
                 config=Depends(get_config), cache=Depends(get_cache), provider=Depends(get_provider)):
-    return cycle_reviews.book(config, cache, target_date or date.today(), provider)
+    report = cycle_reviews.book(config, cache, target_date or date.today(), provider)
+    report["writable"] = getattr(request.state, "dashboard_role", None) != "reader"
+    return report
 
 
 @router.get("/decision-cards", response_model=ReviewBook)

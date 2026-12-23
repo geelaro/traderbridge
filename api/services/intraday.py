@@ -43,6 +43,7 @@ def _eligible(fills):
 def _detail(key, fills, version, manual, output):
     pairs, remaining, error = output
     return dict(symbol=key[0], day=key[1], version=version, manual=manual is not None,
+                invalid_pairs=[dict(buy_id=b, sell_id=s, quantity=q) for b, s, q in (manual or [])] if error else [],
                 issue=error, pairs=[dict(zip(PAIR, row, strict=True)) for row in pairs],
                 fills=[dict(id=i, buy=buy, quantity=q, price=p, fee=f) for i, buy, q, p, f in fills],
                 remaining=[dict(id=i, quantity=q) for i, q in remaining])
@@ -139,3 +140,10 @@ def review_matches(rows, saved, *, details=True):
     days = [_detail(k, fills, saved.get(k, (0, None))[0], manual, output)
             for k, (fills, manual), output in zip(keys, inputs, outputs, strict=True)] if details else []
     return dict(days=days, totals=dict(zip(SUMMARY, totals, strict=True)))
+
+
+def orphaned_matches(saved, visible_days, cutoff):
+    """Return enough context to preview resetting stale choices without any trades."""
+    missing = sorted((key for key, (_, pairs) in saved.items()
+                      if pairs and key[1] <= cutoff and key not in visible_days), reverse=True)
+    return [_detail(key, [], *saved[key], ([], [], "原买卖流水已不存在")) for key in missing]

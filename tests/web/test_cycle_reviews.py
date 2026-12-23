@@ -120,8 +120,23 @@ def test_stale_pairs_excluded_and_orphans_visible(client, sample):
     assert stale["items"][1]["intraday"]["days"][0]["issue"]
     assert stale["summaries"][0]["intraday"]["count"] == 0
     assert client.post(URL, json=dict(symbol="KO", revision=5, kind="undo", entry_id=3)).is_success
-    assert report(client)["orphaned"] == [dict(symbol="KO", day=DAY)]
+    before = report(client)
+    assert before["writable"]
+    orphan, = before["orphaned"]
+    assert (orphan["symbol"], orphan["day"], orphan["currency"]) == ("KO", DAY, "USD")
+    assert orphan["invalid_pairs"] == pair["pairs"] and orphan["version"] == 1
+    assert not orphan["fills"] and not orphan["pairs"]
+    assert stale["items"][1]["intraday"]["days"][0]["invalid_pairs"] == pair["pairs"]
     assert not report(client, OPEN["day"])["orphaned"]
+    reset = dict(pair, revision=before["revision"], version=orphan["version"], pairs=None, save=False)
+    path = URL + "/intraday"
+    preview = client.post(path, json=reset)
+    assert preview.is_success and preview.json()["totals"]["net"] == "0.00"
+    assert report(client) == before
+    assert client.post(path, json=dict(reset, revision=5, save=True)).status_code == 409
+    assert client.post(path, json=dict(reset, save=True)).is_success
+    assert client.post(path, json=dict(reset, save=True)).status_code == 409
+    assert report(client) == dict(before, orphaned=[])
 
 
 def test_unavailable_extension_fails_closed_for_cycle_writes(client, monkeypatch):
@@ -131,3 +146,24 @@ def test_unavailable_extension_fails_closed_for_cycle_writes(client, monkeypatch
     assert client.get(PATH, params={"date": DAY}).status_code == 503
     assert client.post(CARDS, json=note(1, "blocked", revision=1)).status_code == 503
     assert client.get(CARDS, params={"date": DAY}).json()["items"][0]["reviews"] == []
+
+def test_historical_repair_changes_only_attribution(client, sample):
+    sale = dict(OPEN, kind="sell", day=DAY, quantity=5, price=110, revision=4)
+    assert client.post(URL, json=sale).is_success
+    assert client.post(CARDS, json=note(3, "closed", revision=5)).is_success
+    old = report(client)
+    cycle = old["items"][1]
+    assert cycle["closed"]
+    day, = cycle["intraday"]["days"]
+    match = dict(symbol=day["symbol"], day=day["day"], revision=old["revision"], version=day["version"],
+                 pairs=[dict(buy_id=3, sell_id=4, quantity="2")])
+    path = URL + "/intraday"
+    preview = client.post(path, json=match).json()
+    assert report(client) == old
+    assert client.post(path, json=dict(match, save=True)).is_success
+    new = report(client)
+    assert new["items"][1]["intraday"]["totals"] == preview["totals"]
+    assert new["summaries"][0]["intraday"] != old["summaries"][0]["intraday"]
+    for book in (old, new):
+        del book["items"][1]["intraday"], book["summaries"][0]["intraday"]
+    assert old == new
