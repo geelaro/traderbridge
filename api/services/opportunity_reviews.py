@@ -17,7 +17,7 @@ def _key(note):
     return note["asset_id"], note["horizon"], note["opportunity_version"]
 
 
-def _cases(db, source, now, target=None):
+def _cases(db, source, now, reviews, target=None):
     cases = {}
     for opp in pool.history(source, now.isoformat(timespec="microseconds")):
         item = opp["item"]
@@ -26,6 +26,18 @@ def _cases(db, source, now, target=None):
             continue
         cases[key] = dict(opportunity=opp, symbol=opportunities.ASSETS.get(key[0], key[0]),
                           links=[], traded=False)
+    unavailable = set()
+
+    def linked_case(key, original):
+        case = cases.get(key)
+        if not case or case["opportunity"] != original:
+            unavailable.add(key)
+            return None
+        return case
+
+    for row in reviews:
+        snap = row["snapshot"]
+        linked_case(_key(snap["note"]), snap["case"]["opportunity"])
     events = defaultdict(list)
     for row in ledger.sim_events(db):
         if row["plan_id"] is not None:
@@ -35,16 +47,19 @@ def _cases(db, source, now, target=None):
         plans[row["decision_id"]].append(row)
     for decision in ledger.decisions(db):
         snap = decision["snapshot"]
-        case = cases.get(_key(snap["action"]))
+        key = _key(snap["action"])
+        if target and key != target:
+            continue
+        case = linked_case(key, snap["opportunity"])
         if not case:
             continue
-        if case["opportunity"] != snap["opportunity"]:
-            raise HTTPException(409, "原始机会与决策快照不一致，请核对研究库")
         for plan in plans.get(decision["id"], [None]):
             rows = events[plan["id"]] if plan else []
             case["traded"] |= any(row["kind"] == "fill" for row in rows)
             case["links"].append(dict(decision=decision, plan=plan, events=rows))
-    return cases
+    for key in unavailable:
+        cases.pop(key, None)
+    return cases, unavailable
 
 
 def _week(rows, day):
@@ -67,8 +82,8 @@ def board(path, source, day=None):
         raise HTTPException(409, "请先在真实持仓登记分户账户")
     with ledger.transaction(path) as db:
         rows = ledger.opportunity_reviews(db)
-        cases = _cases(db, source, now)
-    return dict(today=now.date(), cases=list(cases.values()), history=rows,
+        cases, unavailable = _cases(db, source, now, rows)
+    return dict(today=now.date(), cases=list(cases.values()), history=rows, unavailable=len(unavailable),
                 week=_week(rows, day or now.date()))
 
 
@@ -77,7 +92,10 @@ def _review(db, source, note, now):
     rows = ledger.opportunity_reviews(db, key)
     if note["previous"] != (rows[0]["version"] if rows else 0):
         raise HTTPException(409, "复盘已有新版本，请刷新后重试")
-    case = _cases(db, source, now, key).get(key)
+    cases, unavailable = _cases(db, source, now, rows, key)
+    if key in unavailable:
+        raise HTTPException(409, "原始机会缺失或与账本快照不一致，请核对研究库")
+    case = cases.get(key)
     if not case:
         raise HTTPException(404, "未找到对应的机会版本")
     today = now.date().isoformat()

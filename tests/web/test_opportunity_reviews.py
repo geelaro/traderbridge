@@ -96,3 +96,33 @@ def test_simulated_fill_requires_new_preview_and_survives_restore(scenario, book
         assert historical["week"] == board["week"]
         assert historical["cases"] == []
         assert not (tmp_path/"offline.db").exists()
+
+
+def test_research_mismatch_preserves_history_and_blocks_only_affected_edits(ready, tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from .test_decisions import URL as decisions
+
+    c, item = ready
+    save(c, URL, note(item))
+    save(c, decisions, dict(item, status="defer"))
+    short = dict(item, horizon="short")
+    from .test_opportunities import ITEM
+    save(c, POOL, dict(ITEM, horizon="short"))
+    save(c, URL, note(short))
+    initial = c.get(URL).json()
+    assert initial["unavailable"] == 0
+    edit = note(item, previous=1)
+    token = preview(c, URL, edit)
+    with closing(sqlite3.connect(tmp_path / "research.db")) as db, db:
+        db.execute("DELETE FROM opportunities WHERE horizon='medium'")
+    assert c.post(URL + "/confirm", json=token).status_code == 409
+    board = c.get(URL).json()
+    assert board["unavailable"] == 1 and board["history"] == initial["history"]
+    assert [case["opportunity"]["item"]["horizon"] for case in board["cases"]] == ["short"]
+    save(c, URL, note(short, previous=1))
+    with closing(sqlite3.connect(tmp_path / "research.db")) as db, db:
+        db.execute("UPDATE opportunities SET recorded_at='2000-01-01' WHERE horizon='short'")
+    board = c.get(URL).json()
+    assert board["unavailable"] == 2 and not board["cases"] and len(board["history"]) == 3
+    assert c.post(URL + "/preview", json=note(short, previous=2)).status_code == 409

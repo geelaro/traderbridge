@@ -23,11 +23,16 @@ type Note = {realized_scenario?:keyof typeof scenarios|null;judgment:keyof typeo
   evidence:string;cause:keyof typeof causes;lesson:string;proposal:string|null};
 type Snapshot = {case:Case;note:Note;day:string};
 type Row = {id:number;version:number;snapshot:Snapshot};
-type Board = {today:string;cases:Case[];history:Row[];week:{
+type Board = {unavailable:number;today:string;cases:Case[];history:Row[];week:{
   start:string;end:string;ids:number[];traded:number;pending:number;proposals:number;
 }};
 const keyOf = (c:Case)=>JSON.stringify([c.opportunity.item.asset_id,c.opportunity.item.horizon,c.opportunity.version]);
 const label = (c:Case)=>[c.symbol,horizons[c.opportunity.item.horizon],"V"+c.opportunity.version,c.traded?"模拟成交":"未交易"].join(" · ");
+
+function LinkWarning({count}:{count:number}) {
+  if (!count) return null;
+  return <p role="alert">有 {count} 个机会版本缺失或与账本不一致，已暂停相关复盘编辑。请核对研究库和分户账本的备份。已保存的复盘仍可在个人知识库查阅。</p>;
+}
 
 function Basis({subject:c}:{subject:Case}) {
   const item = c.opportunity.item;
@@ -159,6 +164,7 @@ function Panel({refreshKey=0}:{refreshKey?:number}) {
   const summary = data.week;
   const ids = new Set(summary.ids);
   return <>
+    <LinkWarning count={data.unavailable}/>
     <div className="ev-tools">
       <button aria-pressed={!weekly} onClick={()=>setWeekly(false)}>逐笔复盘</button>
       <button aria-pressed={weekly} onClick={()=>setWeekly(true)}>周复盘</button>
@@ -187,7 +193,7 @@ function Panel({refreshKey=0}:{refreshKey?:number}) {
       <Editor key={keyOf(subject)} subject={subject} today={data.today}
         history={data.history.filter(r=>keyOf(r.snapshot.case)===keyOf(subject))}
         done={()=>{notify(true);select(keyOf(subject));reload(n=>n+1);}}/>
-    </> : <p>请先在机会池保存判断。</p>}
+    </> : data.unavailable ? <a href="/research/knowledge">查看已保存的复盘 ↗</a> : <p>请先在机会池保存判断。</p>}
   </>;
 }
 
@@ -226,6 +232,7 @@ export function KnowledgePage({refreshKey,onRetry}:{refreshKey:number;onRetry:()
     <div className="ev-heading"><h2>个人知识库</h2><a href="/wealth">返回投资总览</a></div>
     <Suspense fallback={<LoadingBlock rows={1}/>}><Journal sources={sources} refreshKey={refreshKey}/></Suspense>
     <h3>复盘案例</h3>
+    <LinkWarning count={data.unavailable}/>
     <p>按保存版本查阅复盘经验，展开可核对当时的判断与成交记录。</p>
     <div className="ev-tools">
       <label>检索复盘<input type="search" placeholder="标的、判断、经验或提案"
