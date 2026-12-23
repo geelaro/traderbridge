@@ -33,3 +33,7 @@ httpx = "*"
 
 [requires]
 python_version = "3.10"
+
+[scripts]
+install-core = "python -m pip install --no-deps --force-reinstall ./native/bindings/python"
+check-core = "python scripts/check_core.py"

@@ -150,6 +150,9 @@
 # Python 3.10+
 pip install pipenv
 pipenv install --dev
+# 手工持仓及周期复盘需要 Rust stable 和本机编译工具链
+pipenv run install-core
+pipenv run check-core
 pipenv run pytest -q   # 1411 passed / 2 skipped
 ```
 

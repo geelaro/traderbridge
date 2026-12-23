@@ -23,7 +23,7 @@ def _report(rows, quote=None):
             closes[quote["symbol"]] = format(Decimal(str(quote["close"])), ".6f")
         return core.holding_summary(cycle_trades(rows), closes)
     except (AttributeError, ImportError, OSError) as exc:
-        raise HTTPException(503, "周期复盘需要 pios_core 0.19.0 或更新版本") from exc
+        raise HTTPException(503, "周期复盘需要 pios_core 0.19.0 或更新版本。请在项目根目录运行 pipenv run install-core，完成后重启 API。") from exc
     except (TypeError, ValueError, ArithmeticError, RuntimeError) as exc:
         raise HTTPException(409, "请核对周期流水或行情") from exc
 

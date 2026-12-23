@@ -149,7 +149,7 @@ def cycles(config, cache, provider, day, *, current=False):
             raise ImportError
     except (ImportError, AttributeError, OSError) as exc:
         version = "0.18.0" if current else "0.17.0"
-        raise HTTPException(503, f"持仓周期需要兼容的 pios_core {version} 或更新版本") from exc
+        raise HTTPException(503, f"持仓周期需要兼容的 pios_core {version} 或更新版本。请在项目根目录运行 pipenv run install-core，完成后重启 API。") from exc
 
     rows = holdings.read_entries(cache.db_path)
     active = [r for r in rows if not r["cancelled"] and r["day"] <= day.isoformat()]

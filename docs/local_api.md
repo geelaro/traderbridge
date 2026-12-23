@@ -26,6 +26,9 @@
 
 ```bash
 pipenv install --dev
+# 手工持仓及周期复盘需要 Rust stable 和本机编译工具链
+pipenv run install-core
+pipenv run check-core
 pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 

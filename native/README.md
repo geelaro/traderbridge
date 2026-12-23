@@ -2,6 +2,20 @@
 
 从仓库根目录运行。使用稳定版 Rust、CPython 3.10 和 Pipenv 项目环境。Windows 可使用 MSVC C++ 工具链，也可使用经过本地验证的 x86_64-pc-windows-gnu 工具链。先执行 `pipenv install --dev`。构建机另装 maturin 1.16.0，确保其命令可用。运行机器只需安装对应平台的 wheel。
 
+### 更新手工持仓与复盘内核
+
+先停止旧 API。在项目根目录运行以下命令。需要 Rust stable（含 cargo）与系统链接器，Windows 可安装 Visual Studio Build Tools 的 C++ 桌面开发组件。pip 使用本仓库的 PyO3 项目构建，首次构建需能下载构建依赖。
+
+```sh
+pipenv run install-core
+pipenv run check-core
+pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+仅拉取代码或运行 `pipenv install --dev` 不会更新已安装的本地扩展。检查命令会显示解释器、模块位置、版本和缺少的接口。当前代码构建 0.19.0，持仓页使用 0.18.0 引入的 `current_holdings`，复盘页还需要 `holding_summary`。若检查通过但页面仍报错，请核对启动 API 的解释器并完整重启进程。
+
+### 独立构建及离线安装
+
 Windows 如果使用项目本地 rustup 和独立构建环境，先在 PowerShell 设置当前会话。以下路径位于忽略目录，新克隆需自行准备对应工具。构建时将下文的 `-i python` 换成 `-i $env:PYO3_PYTHON`，确保绑定项目解释器。
 
 ```powershell
