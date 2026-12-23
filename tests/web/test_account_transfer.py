@@ -100,3 +100,26 @@ def test_assignment_refuses_conflicts_and_stale_preview(origin):
     assert c.post(account+"/confirm", json=preview(c, account)).is_success
     assert c.post(A, json=body).status_code == 409
     assert not c.get(BASE).json()["assigned"]
+
+
+def test_other_account_changes_and_cancelled_note(origin):
+    c = origin
+    account, other = register(c), register(c, "另一户")
+    body = dict(account=account.split("/")[-1], symbol="GOOGL")
+    listing = "/api/v1/decision-cards/sources"
+    assert not c.get(listing, auth=READER).json()["accounts"]
+    assert len(c.get(listing).json()["accounts"]) == 2
+    note = dict(day=DAY, symbol="GOOGL", revision=4, cycle_id=3, previous_id=0, fields=dict(reason="已撤销"))
+    assert c.post(C, json=note).is_success
+    for key in (4, 3):
+        assert c.post(H, json=dict(kind="undo", symbol="GOOGL", revision=8-key, entry_id=key)).is_success
+    token = c.post(A, json=body).json()["token"]
+    assert c.post(other+"/confirm", json=preview(c, other)).is_success
+    assert c.post(A, json=dict(body, token=token)).status_code == 409
+    plan = c.post(A, json=body).json()
+    assert plan["others"] == ["另一户"]
+    assert c.post(A, json=dict(body, token=plan["token"])).is_success
+    report = c.get(account+"/cycles?day="+DAY).json()
+    assert report["pending"][0]["fields"]["reason"] == "已撤销"
+    assert not report["items"][0]["reviews"]
+    assert report["items"][0]["cumulative"] == "-105.00"

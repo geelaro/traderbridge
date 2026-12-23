@@ -66,17 +66,24 @@ def record(db, account, symbol, batch, source):
     def mapped(key):
         return ids.get(key, -key)
 
+    pending = []
     for note in reversed(source["notes"]):
         refs = [[mapped(i), count] for i, count in note["entries"]]
         if note["cycle_id"] in ids:
             append(db, account, symbol, mapped(note["cycle_id"]), note["day"], note["fields"],
                    note, refs, note["created_at"])
-    legacy = [dict(n, first_entry=mapped(n["first_entry"])) for n in source["legacy"]]
+        else:
+            # A cancelled opening cannot be a foreign key in the live account ledger.
+            pending.append(dict(note, id=-note["id"], cycle_id=mapped(note["cycle_id"]), entries=refs))
+    legacy = []
+    for note in source["legacy"]:
+        changed = any(r["cancelled"] and r["day"] <= note["day"] for r in source["rows"])
+        legacy.append(dict(note, first_entry=-note["first_entry"] if changed else mapped(note["first_entry"])))
     edits = {mapped(r["id"]): r["edit_count"] for r in source["rows"] if r.get("edit_count")}
     pairs = {day: (version, None if choices is None else
                    [(mapped(b), mapped(s), q) for b, s, q in choices])
              for day, (version, choices) in source["pairs"].items()}
-    snapshot = dict(legacy=legacy, edits=edits, pairs=pairs)
+    snapshot = dict(legacy=legacy + pending, edits=edits, pairs=pairs)
     db.execute("INSERT INTO pios_origins(symbol,account_id,batch,snapshot) VALUES (?,?,?,?)",
                (symbol, account, batch, json.dumps(snapshot)))
 

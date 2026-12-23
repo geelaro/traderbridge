@@ -22,7 +22,10 @@ def _snapshot(manual, db, account, symbol):
     if not any(not r["cancelled"] for r in rows):
         raise HTTPException(409, "没有可归户的有效流水")
     cutoff = date.max.isoformat()
-    return dict(rows=rows, target=holdings.revision(history), config=local_actions.revision(config),
+    others = {a["id"]: (a["alias"], trades) for a in account_ledger.accounts(db) if a["id"] != account
+              if (trades := [r["id"] for r in account_ledger.history(db, a["id"])
+                             if r["symbol"] == symbol and not r["cancelled"]])}
+    return dict(rows=rows, others=others, target=holdings.revision(history), config=local_actions.revision(config),
                 notes=[n for n in holdings.cycle_notes(manual, cutoff) if n["symbol"] == symbol],
                 legacy=[n for n in holdings.review_history(manual, cutoff) if n["symbol"] == symbol],
                 pairs={d: v for (s, d), v in intraday.selections(manual).items() if s == symbol})
@@ -44,9 +47,7 @@ def transfer(path, cache, account, symbol, token):
                 return dict(token=local_actions.remember(key, source), balance=balance,
                             count=len(active), first=active[0]["day"], last=active[-1]["day"],
                             reviews=len(source["notes"]) + len(source["legacy"]),
-                            others=[a["alias"] for a in account_ledger.accounts(db)
-                                    if a["id"] != account and any(r["symbol"] == symbol and not r["cancelled"]
-                                                                 for r in account_ledger.history(db, a["id"]))])
+                            others=[alias for alias, _ in source["others"].values()])
             if source != expected:
                 raise HTTPException(409, "流水、复盘或账户已变化，请重新预览")
             batch = account_ledger.insert(db, account, [
