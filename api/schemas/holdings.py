@@ -161,3 +161,32 @@ class IntradayChange(Change):
     version: int = Field(ge=0, strict=True)
     pairs: list[IntradayPair] | None
     save: bool = Field(default=False, strict=True)
+
+
+class HoldingCycle(BaseModel):
+    cycle_id: int
+    symbol: str
+    currency: str
+    entry_ids: list[int]
+    opened: date
+    last: date
+    closed: bool
+    closed_on: date | None
+    quantity: str
+    basis: str
+    average: str | None
+    adjusted: str | None
+    breakeven: str | None
+    fees: str
+    realized: str
+    sales: list[tuple[int, str]]
+    quote: Quote | None
+    value: str | None
+    floating: str | None
+    cumulative: str | None
+
+
+class CycleReport(BaseModel):
+    day: date
+    revision: int
+    cycles: list[HoldingCycle]

@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, Request, Response
 
 from api.dependencies import get_cache, get_config, get_provider
-from api.schemas.holdings import Correction, DirectoryItem, Entry, Holdings, IntradayChange, Quote, Undo, Valuation
+from api.schemas.holdings import Correction, CycleReport, DirectoryItem, Entry, Holdings, IntradayChange, Quote, Undo, Valuation
 from api.services import holdings, intraday, local_actions
 
 router = APIRouter()
@@ -60,3 +60,10 @@ def intraday_board(request: Request, response: Response, symbol: str | None = No
 @router.post("/holdings/intraday", dependencies=[Depends(local_actions.require_local)])
 def intraday_adjust(body: IntradayChange, config=Depends(get_config), cache=Depends(get_cache)):
     return intraday.adjust(cache.db_path, config, body)
+
+
+@router.get("/holdings/cycles", response_model=CycleReport)
+def cycles(response: Response, day: date | None = None, config=Depends(get_config),
+           cache=Depends(get_cache), provider=Depends(get_provider)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return holdings.cycles(config, cache, provider, day)

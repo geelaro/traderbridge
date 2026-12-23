@@ -160,3 +160,15 @@ def append_review(db, change, position):
         (change.symbol, change.day.isoformat(), change.fields.model_dump_json(),
          str(position["quantity"]), str(position["basis"]), str(position["realized"]),
          position["first_entry"]))
+
+
+def read_entries(path):
+    """Snapshot manual rows without initializing tables on a new research database."""
+    if not path.exists():
+        return []
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_entries'").fetchone():
+            return []
+        return entries(db)

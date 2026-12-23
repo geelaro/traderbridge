@@ -85,9 +85,9 @@ def quotes(config, cache, provider):
     return _prices(choices, positions, provider)
 
 
-def _prices(choices, positions, provider):
+def _prices(choices, positions, provider, *, day=None):
     symbols = [s for s, pos in positions.items() if pos["quantity"] and choices.get(s, {}).get("eligible")]
-    today = date.today()
+    today = day or date.today()
     prices, days = fetch_closes(symbols, (today - timedelta(days=30)).isoformat(),
                                 today.isoformat(), provider, min_samples=1)
     return {s: {"day": day, "close": prices[s].dropna().iloc[-1]}
@@ -129,3 +129,38 @@ def valuation(config, cache, provider):
         except (ValueError, OverflowError, TypeError, RuntimeError):
             result["issues"].append(currency + " 摊薄成本和累计总盈亏计算失败，请核对流水和行情")
     return result
+
+
+def cycles(config, cache, provider, day):
+    """Replay only effective rows as of the trading day, preserving the full edit token."""
+    day = day or date.today()
+    if day > date.today():
+        raise HTTPException(422, "请选择今天或之前的日期")
+    try:
+        core = import_module("pios_core")
+        if core.API_VERSION != 1 or not callable(getattr(core, "holding_cycles", None)):
+            raise ImportError
+    except (ImportError, AttributeError, OSError) as exc:
+        raise HTTPException(503, "持仓周期需要兼容的 pios_core 0.17.0 或更新版本") from exc
+
+    rows = holdings.read_entries(cache.db_path)
+    active = [r for r in rows if not r["cancelled"] and r["day"] <= day.isoformat()]
+    assets = instruments(config, day)
+    try:
+        # Use the existing quote selector only to avoid fetching closed symbols.
+        prices = _prices(assets, holdings.balances(active, separate_fees=True), provider, day=day)
+        closes = {s: format(Decimal(str(q["close"])), ".6f") for s, q in prices.items()}
+        trades = [(r["id"], r["symbol"], date.fromisoformat(r["day"]).toordinal(), r["kind"],
+                   *(format(Decimal(r[k]).normalize(), "f") for k in ("quantity", "price", "fee")))
+                  for r in active]
+        items = core.holding_cycles(trades, closes)
+    except (ValueError, TypeError, ArithmeticError, RuntimeError) as exc:
+        raise HTTPException(409, "持仓周期核算失败，请核对流水和行情") from exc
+    for item in items:
+        symbol = item["symbol"]
+        item["currency"] = asset_for(assets, symbol, day)["currency"]
+        item["opened"] = date.fromordinal(item["opened"])
+        item["last"] = date.fromordinal(item["last"])
+        item["closed_on"] = item["last"] if item["closed"] else None
+        item["quote"] = None if item["closed"] else prices.get(symbol)
+    return dict(day=day, revision=holdings.revision(rows), cycles=items)
