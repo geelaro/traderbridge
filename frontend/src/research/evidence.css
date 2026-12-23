@@ -51,3 +51,12 @@
   .ev-editor,.ev-history {padding:12px}
   .evidence :is(input:not([type=checkbox]),select,textarea) {font-size:16px}
 }
+
+.ev-alerts {border-block:1px solid var(--line); padding:12px 0; margin-bottom:20px}
+.ev-alerts label {display:flex; align-items:center; gap:6px; min-height:40px; cursor:pointer}
+.ev-alerts input {accent-color:var(--accent); width:16px; height:16px}
+.ev-alert-row {display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--line)}
+.ev-alert-row > div:first-child {flex:1 1 260px; min-width:0}
+.ev-alert-row > div:last-child {display:flex; flex-wrap:wrap; gap:8px; max-width:100%}
+.evidence .ev-alert-row button:not(.primary-button) {font-size:13px; color:var(--accent); text-align:left}
+.ev-alert-row button:hover {text-decoration:underline}

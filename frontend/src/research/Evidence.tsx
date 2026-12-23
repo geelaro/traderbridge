@@ -10,9 +10,47 @@ type Props = {targetDate:string;refreshKey:number;onRetry:()=>void};
 type Board = {assets:Assets;cutoff:string;rows:Revision[];can_edit:boolean};
 type Draft = {category:Category;prior?:Revision};
 
+const labels = {missing:"资料缺失", delayed:"资料延迟", low:"可信度低", unverified:"待核实"};
+type Issue = {kind:keyof typeof labels; first_version:number; recorded_at:string};
+type Alerts = {notices:{id:string; version:number; issues:Issue[]}[]};
+
+function QualityAlerts({cutoff,assets,rows,inspect}:Pick<Board,"cutoff"|"assets"|"rows"> & {
+  inspect:(id:string,version:number)=>void;
+}) {
+  const [today,setToday]=useState(false);
+  const [retry,reload]=useState(0);
+  const url="/api/v1/"+root+"/alerts?"+new URLSearchParams({as_of:cutoff});
+  const {data,error,loading}=useApiResource<Alerts>(url,retry);
+  if(loading) return <LoadingBlock rows={2}/>;
+  if(error) return <ErrorBlock message={error} onRetry={()=>reload(n=>n+1)}/>;
+  if(!data) return null;
+  const byId=new Map(rows.map(row=>[row.id,row]));
+  const entries=data.notices.flatMap(item=>{
+    const row=byId.get(item.id);
+    if(!row || item.version!==row.version) return [];
+    // Both timestamps are returned in Singapore time, including the midnight boundary.
+    const issues=item.issues.filter(issue=>!today || issue.recorded_at.slice(0,10)===cutoff.slice(0,10));
+    return issues.length?[{row,issues}]:[];
+  });
+  return <section className="ev-alerts" aria-label="证据质量提醒">
+    <div className="ev-column-title">
+      <h3>存在问题的证据 <small aria-live="polite">{entries.length} 条</small></h3>
+      <label><input type="checkbox" checked={today} onChange={e=>setToday(e.target.checked)}/> 仅看当日新增</label>
+    </div>
+    {!entries.length && <p>{today?"当日没有新增且仍未解决的问题。":"当前范围没有未解决的问题。"}</p>}
+    {entries.map(({row,issues})=><div className="ev-alert-row" key={row.id}>
+      <div><b>{assets[row.asset_id]} · V{row.version}</b><p>{row.statement}</p></div>
+      <div>{issues.map(issue=><button key={issue.kind} onClick={()=>inspect(row.id,issue.first_version)}>
+        {labels[issue.kind]} · {stamp(issue.recorded_at)} 起 · 查看 V{issue.first_version}
+      </button>)}</div>
+    </div>)}
+  </section>;
+}
+
 function BoardView({targetDate,refreshKey,onRetry,minute,setMinute,asset,filter}:Props & {
   minute:string;setMinute:(s:string)=>void;asset:string;filter:(s:string)=>void;
 }) {
+  const [alerts,showAlerts]=useState(false);
   const [draft,edit]=useState<Draft|null>(null);
   const [record,open]=useState("");
   const [version,pick]=useState(0);
@@ -47,8 +85,12 @@ function BoardView({targetDate,refreshKey,onRetry,minute,setMinute,asset,filter}
         {Object.entries(data?.assets??{}).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
       <label>回放至该分钟末<input type="time" value={minute} onChange={e=>setMinute(e.target.value)}/></label>
       {minute && <button onClick={()=>setMinute("")}>清除时点</button>}
+      <button aria-expanded={alerts} onClick={()=>showAlerts(!alerts)}>{alerts?"收起提醒":"质量提醒"}</button>
       {data && <small>{data.can_edit?"当前视图":"只读视图"} · 截至 {stamp(data.cutoff)} · {rows.length} 条</small>}
     </div>}
+    {alerts && !locked && data && !loading && !error &&
+      <QualityAlerts key={data.cutoff} cutoff={data.cutoff} assets={data.assets} rows={rows}
+        inspect={(id,v)=>{notify("");pick(v);open(id)}}/>}
     {notice && <p role="status">{notice}</p>}
     {loading?<LoadingBlock rows={5}/>:error?<ErrorBlock message={error} onRetry={onRetry}/>:!data?null:
       draft?<EvidenceEditor {...draft} day={targetDate} assets={data.assets} asset={asset} cancel={close} done={save}/>:
