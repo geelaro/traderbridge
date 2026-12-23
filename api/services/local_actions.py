@@ -1,6 +1,7 @@
 """Explicit local dashboard writes. No trading or broker dependencies."""
 
 from collections import OrderedDict
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
@@ -97,14 +98,23 @@ def revision(config):
     return sha256(encoded).hexdigest()
 
 
-def assigned(path):
+def is_assigned(path, symbol):
     if path is None or not path.exists():
-        return {}
+        return False
     try:
         with account_ledger.transaction(path) as db:
-            return account_origins.links(db)
+            return account_origins.is_assigned(db, symbol)
     except (sqlite3.Error, holdings.LedgerConflict) as exc:
         raise HTTPException(409, "分户账本不可用，请先核对账户归属") from exc
+
+
+@contextmanager
+def manual_write(path, accounts_db, symbol):
+    # Acquire the same manual write lock as transfer() BEFORE checking ownership.
+    with holdings.ledger(path, writing=True) as db:
+        if is_assigned(accounts_db, symbol):
+            raise HTTPException(409, "此标的已归户，请切换到券商账户操作")
+        yield db
 
 
 def _check_account_positions(path, symbol):
@@ -143,7 +153,7 @@ def change_watchlist(change: WatchlistChange, cache, accounts_db=None):
                 _check_account_positions(accounts_db, key)
                 with holdings.ledger(cache.db_path) as db:
                     position = holdings.balances(holdings.entries(db)).get(key)
-                if position and position["quantity"] > 0 and key not in assigned(accounts_db):
+                if position and position["quantity"] > 0 and not is_assigned(accounts_db, key):
                     raise HTTPException(409, f"{key} 仍有真实持仓，清仓前不能删除或更改代码")
         if change.operation == "delete":
             del rows[index]

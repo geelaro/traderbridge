@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from api.schemas.holdings import ReviewFields
 from api.services import intraday
 from api.services.card_valuations import card_valuations
+from api.services import local_actions
 from api.services.holdings import asset_for, cycle_trades, instruments
 from data import account_ledger, account_origins, holdings
 from data.intraday import selections
@@ -40,8 +41,8 @@ def _matches(note, refs):
     return bool(saved) and saved == refs[:len(saved)]
 
 
-def save(cache, change):
-    with holdings.ledger(cache.db_path, writing=True) as db:
+def save(cache, change, *, accounts_db=None):
+    with local_actions.manual_write(cache.db_path, accounts_db, change.symbol) as db:
         rows = holdings.entries(db)
         day = change.day.isoformat()
         cycle, refs = _validate(rows, change, holdings.cycle_notes(db, day))

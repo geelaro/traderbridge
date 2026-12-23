@@ -6,6 +6,7 @@ import sqlite3
 
 from fastapi import HTTPException
 
+from api.services import local_actions
 from api.services.holdings import asset_for, cycle_trades, instruments
 from data import account_ledger, account_origins, holdings, intraday
 
@@ -103,12 +104,13 @@ def board(path, config, symbol, writable, *, current=False, cycle_id=None):
                 sections=sections, writable=writable)
 
 
-def adjust(path, config, body, *, account=None):
+def adjust(path, config, body, *, account=None, accounts_db=None):
     key = body.symbol, body.day.isoformat()
     selections = None if body.pairs is None else [
         (p.buy_id, p.sell_id, format(p.quantity, "f")) for p in body.pairs]
     try:
-        transaction = account_ledger.transaction(path, write=True) if account else holdings.ledger(path, writing=True)
+        transaction = (account_ledger.transaction(path, write=True) if account else
+                       local_actions.manual_write(path, accounts_db, body.symbol))
         with transaction as db:
             if account:
                 rows = account_ledger.history(db, account)

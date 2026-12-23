@@ -38,6 +38,10 @@ def links(db):
     return {r["symbol"]: r["account_id"] for r in db.execute("SELECT symbol,account_id FROM pios_origins")}
 
 
+def is_assigned(db, symbol):
+    return enabled(db) and db.execute("SELECT 1 FROM pios_origins WHERE symbol=?", (symbol,)).fetchone() is not None
+
+
 def protected(db, batch):
     return enabled(db) and db.execute("SELECT 1 FROM pios_origins WHERE batch=?", (batch,)).fetchone() is not None
 

@@ -64,13 +64,11 @@ def save(change, cache, *, correcting=False, accounts_db=None):
     # Re-read under the same lock as the settings editor to avoid a stale selector.
     with local_actions.config_lock:
         config = load_toml(local_actions.WATCHLIST)
-        if change.symbol in local_actions.assigned(accounts_db):
-            raise HTTPException(409, "此标的已归户，请在券商账户中记账")
         validate_change(change, config, separate_fees=True)
         # A legacy balance can still be reduced or its last entry undone.
         # Ledger validation rejects oversells and unrelated undo requests.
         try:
-            with holdings.ledger(cache.db_path, writing=True) as db:
+            with local_actions.manual_write(cache.db_path, accounts_db, change.symbol) as db:
                 if correcting:
                     holdings.correct(db, change)
                 else:

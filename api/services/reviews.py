@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from api.schemas.holdings import ReviewFields
 from api.services.card_valuations import card_valuations
+from api.services import local_actions
 from api.services.holdings import asset_for, instruments
 from data import holdings
 
@@ -41,8 +42,8 @@ def valuations(cache, day, provider, config):
     return dict(card_valuations(day, provider, active, priced), revision=revision)
 
 
-def save(cache, change):
-    with holdings.ledger(cache.db_path, writing=True) as db:
+def save(cache, change, *, accounts_db=None):
+    with local_actions.manual_write(cache.db_path, accounts_db, change.symbol) as db:
         revision, _, positions = _snapshot(db, change.day)
         pos = positions.get(change.symbol)
         if not pos:

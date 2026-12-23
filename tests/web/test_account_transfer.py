@@ -123,3 +123,26 @@ def test_other_account_changes_and_cancelled_note(origin):
     assert report["pending"][0]["fields"]["reason"] == "已撤销"
     assert not report["items"][0]["reviews"]
     assert report["items"][0]["cumulative"] == "-105.00"
+
+
+def test_assignment_cannot_overtake_pending_review(origin, monkeypatch):
+    # Model a successful transfer just before the pending review obtains its write lock.
+    from data import holdings
+
+    c = origin
+    target = register(c).split("/")[-1]
+    body = dict(account=target, symbol="GOOGL")
+    token = c.post(A, json=body).json()["token"]
+    ledger = holdings.ledger
+
+    def interleave(path, *, writing=False):
+        if writing:
+            monkeypatch.setattr(holdings, "ledger", ledger)
+            assert c.post(A, json=dict(body, token=token)).is_success
+        return ledger(path, writing=writing)
+
+    monkeypatch.setattr(holdings, "ledger", interleave)
+    note = dict(day=DAY, symbol="GOOGL", revision=4, cycle_id=3, previous_id=0, fields=dict(reason="旧页面"))
+    response = c.post(C, json=note)
+    assert response.status_code == 409 and "已归户" in response.text
+    assert not c.get(C+"/cycles?date="+DAY).json()["items"][1]["reviews"]

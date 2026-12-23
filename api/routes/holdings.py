@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import HTTPException, APIRouter, Body, Depends, Request, Response
+from fastapi import APIRouter, Body, Depends, Request, Response
 
 from api.dependencies import get_cache, get_config, get_provider
 from api.schemas.holdings import Correction, CurrentReport, CycleReport, DirectoryItem, Entry, Holdings, IntradayChange, Quote, Undo, Valuation
@@ -63,9 +63,7 @@ def intraday_board(request: Request, response: Response, symbol: str | None = No
 
 @router.post("/holdings/intraday", dependencies=[Depends(local_actions.require_local)])
 def intraday_adjust(request: Request, body: IntradayChange, config=Depends(get_config), cache=Depends(get_cache)):
-    if body.symbol in local_actions.assigned(getattr(request.app.state, "accounts_db", None)):
-        raise HTTPException(409, "此标的已归户，请切换到券商账户调整配对")
-    return intraday.adjust(cache.db_path, config, body)
+    return intraday.adjust(cache.db_path, config, body, accounts_db=getattr(request.app.state, "accounts_db", None))
 
 
 @router.get("/holdings/cycles", response_model=CycleReport)
