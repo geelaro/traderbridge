@@ -226,3 +226,81 @@ def test_simultaneous_manual_receipts_keep_one_result(tmp_path, conflict):
     assert ("conflict" if conflict else False) in outcomes
     report = store.delivery_status(path, "fixture", day=DAY, history=True)[0]
     assert len(report["attempts"]) == 1 and report["status"] == results[outcomes.index(True)]
+
+
+def test_restore_comparison_detects_receipt_and_edition_drift(tmp_path):
+    import json
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    current = tmp_path / "current.db"
+    restored = tmp_path / "restored.db"
+    script = Path(__file__).resolve().parents[1] / "scripts" / "briefing_status.py"
+    save(current)
+    restored.write_bytes(current.read_bytes())
+
+    def compare(code, destination="fixture"):
+        before = current.read_bytes(), restored.read_bytes()
+        cmd = [sys.executable, str(script), current.name, "--compare-restored", restored.name,
+               "--destination", destination]
+        proc = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=15)
+        assert proc.returncode == code, proc.stderr
+        assert before == (current.read_bytes(), restored.read_bytes())
+        assert not any(value in proc.stdout + proc.stderr for value in ("private", "fixture", "v1"))
+        return json.loads(proc.stdout)
+
+    assert compare(1) == dict(checked=0, issues=[])
+    attempt = store.reserve_delivery(current, DAY, "08:00", 1, "fixture")["attempt"]
+    issue = dict(day=DAY, slot="08:00", missing=1, extra=0, changed=0, edition_changed=False, unknown=True)
+    assert compare(1) == dict(checked=1, issues=[issue])
+    restored.write_bytes(current.read_bytes())
+    issue.update(missing=0)
+    assert compare(1)["issues"] == [issue]
+    store.resolve_delivery(current, attempt, "delivered", "private receipt")
+    issue.update(changed=1)
+    assert compare(1)["issues"] == [issue]
+    store.resolve_delivery(restored, attempt, "delivered", "private different")
+    issue.update(unknown=False)
+    assert compare(1)["issues"] == [issue]
+    restored.write_bytes(current.read_bytes())
+    store.reserve_delivery(restored, DAY, "08:00", 1, "other")
+    assert compare(0) == dict(checked=1, issues=[])
+    assert compare(1, "other")["issues"][0]["extra"] == 1
+    save(current, digest="v2")
+    issue.update(changed=0, edition_changed=True)
+    assert compare(1)["issues"] == [issue]
+
+
+def test_restore_comparison_rejects_bad_inputs(tmp_path):
+    from scripts.briefing_status import main
+
+    path = tmp_path / "book.db"
+    other = tmp_path / "other.db"
+    save(path)
+    args = [str(path), "--destination", "fixture", "--compare-restored"]
+    for flags in ([str(path)], [str(other)], [str(other), "--history"], [str(other), "--day", DAY]):
+        with pytest.raises(SystemExit) as exc:
+            main(args + flags)
+        assert exc.value.code == 2
+    assert not other.exists()
+    other.write_bytes(path.read_bytes())
+    store.reserve_delivery(other, DAY, "08:00", 1, "fixture")
+    with closing(sqlite3.connect(other)) as db, db:
+        db.execute("DELETE FROM research_briefings")
+    with pytest.raises(SystemExit) as exc:
+        main(args + [str(other)])
+    assert exc.value.code == 2
+
+
+def test_restored_unknown_slots_do_not_change_each_others_counts(tmp_path):
+    current, restored = tmp_path / "current.db", tmp_path / "copy.db"
+    save(current)
+    save(current, slot="14:00")
+    store.reserve_delivery(current, DAY, "08:00", 1, "fixture")
+    restored.write_bytes(current.read_bytes())
+    store.reserve_delivery(current, DAY, "14:00", 1, "fixture")
+    report = store.compare_delivery(current, restored, "fixture")
+    assert report["checked"] == 2
+    assert [(i["slot"], i["missing"], i["changed"], i["unknown"]) for i in report["issues"]] == [
+        ("08:00", 0, 0, True), ("14:00", 1, 0, True)]

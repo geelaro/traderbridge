@@ -129,7 +129,7 @@ def _checked_attempts(db, destination, day=None, slot=None):
     rows = db.execute("""WITH attempts AS (
         SELECT *,count(*) OVER (PARTITION BY evidence) AS uses
         FROM briefing_attempts WHERE destination=?)
-        SELECT a.*,b.version AS saved FROM attempts a LEFT JOIN research_briefings b
+        SELECT a.*,b.version AS saved,b.digest AS edition_digest FROM attempts a LEFT JOIN research_briefings b
         ON a.day=b.day AND a.slot=b.slot AND a.version=b.version
         WHERE (? IS NULL OR a.day=?) AND (? IS NULL OR a.slot=?)
         ORDER BY a.day,a.slot,a.id""", (destination, day, day, slot, slot))
@@ -188,6 +188,48 @@ def delivery_status(path, destination, *, day=None, history=False):
                 report["attempts"] = attempts.get((date, slot), [])
             reports.append(report)
         return reports
+
+
+def _receipt_snapshot(path, destination):
+    """Include private references in memory only, never in the comparison report."""
+    with _transaction(path) as db:
+        if db is None:
+            raise ValueError("找不到已保存简报的研究库")
+        latest = {(row["day"], row["slot"]): (row["version"], row["digest"])
+                  for row in db.execute("""SELECT day,slot,version,digest FROM research_briefings
+                      JOIN (SELECT day,slot,max(version) AS version FROM research_briefings
+                            GROUP BY day,slot) USING(day,slot,version)""")}
+        attempts = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_attempts'").fetchone():
+            for row in _checked_attempts(db, destination):
+                key = row["day"], row["slot"]
+                # The derived "uses" column can vary when another slot is still unresolved.
+                attempts.setdefault(key, {})[row["id"]] = dict(
+                    version=row["version"], digest=row["edition_digest"], started_at=row["started_at"],
+                    result=row["result"], evidence=row["evidence"], resolved_at=row["resolved_at"])
+        return latest, attempts
+
+
+def compare_delivery(current, restored, destination):
+    """Inspect slots attempted in either database before switching to a restored copy."""
+    _check_destination(destination)
+    if current.samefile(restored):
+        raise ValueError("请使用独立的研究库和恢复副本")
+    versions, attempts = _receipt_snapshot(current, destination)
+    old_versions, old_attempts = _receipt_snapshot(restored, destination)
+    keys = attempts.keys() | old_attempts.keys()
+    issues = []
+    for key in sorted(keys):
+        left, right = attempts.get(key, {}), old_attempts.get(key, {})
+        missing = len(left.keys() - right.keys())
+        extra = len(right.keys() - left.keys())
+        changed = sum(left[n] != right[n] for n in left.keys() & right.keys())
+        edition_changed = versions.get(key) != old_versions.get(key)
+        unknown = any(row["result"] is None for group in (left, right) for row in group.values())
+        if missing or extra or changed or edition_changed or unknown:
+            issues.append(dict(day=key[0], slot=key[1], missing=missing, extra=extra,
+                               changed=changed, edition_changed=edition_changed, unknown=unknown))
+    return dict(checked=len(keys), issues=issues)
 
 
 def reserve_delivery(path, day, slot, version, destination):
