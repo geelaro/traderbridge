@@ -1,0 +1,102 @@
+"""Read-only trade analysis. Manual pair changes update attribution metadata only."""
+from collections import defaultdict
+from decimal import Decimal
+from importlib import import_module
+import sqlite3
+
+from fastapi import HTTPException
+
+from api.services.holdings import asset_for, instruments
+from data import holdings, intraday
+
+PAIR = ("buy_id", "sell_id", "quantity", "buy_fee", "sell_fee", "gross", "net", "return_pct")
+SUMMARY = ("count", "wins", "gross", "fees", "net")
+
+
+def _calculate(groups):
+    try:
+        core = import_module("pios_core")
+        if core.API_VERSION != 1 or not callable(getattr(core, "intraday_report", None)):
+            raise ImportError
+        return core.intraday_report(groups)
+    except (ImportError, AttributeError, OSError) as exc:
+        raise HTTPException(503, "做 T 统计需要兼容的 pios_core 0.16.0 或更新版本") from exc
+    except (ValueError, TypeError, OverflowError, RuntimeError) as exc:
+        raise HTTPException(422, "做 T 计算失败，请核对流水金额和数量") from exc
+
+
+def _fills(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        if row["cancelled"] or row["kind"] not in ("buy", "sell"):
+            continue
+        groups[row["symbol"], row["day"]].append(
+            (row["id"], row["kind"] == "buy", *(format(Decimal(row[k]), "f")
+                                                for k in ("quantity", "price", "fee"))))
+    return groups
+
+
+def _eligible(fills):
+    return len({r[1] for r in fills}) == 2
+
+
+def _detail(key, fills, version, manual, output):
+    pairs, remaining, error = output
+    return dict(symbol=key[0], day=key[1], version=version, manual=manual is not None,
+                issue=error, pairs=[dict(zip(PAIR, row, strict=True)) for row in pairs],
+                fills=[dict(id=i, buy=buy, quantity=q, price=p, fee=f) for i, buy, q, p, f in fills],
+                remaining=[dict(id=i, quantity=q) for i, q in remaining])
+
+
+def board(path, config, symbol, writable):
+    with holdings.ledger(path) as db:
+        db.execute("BEGIN")
+        rows = holdings.entries(db)
+        saved = intraday.selections(db)
+    groups = _fills(rows)
+    keys = {k for k, v in groups.items() if _eligible(v)}
+    keys.update(k for k, (_, manual) in saved.items() if manual)
+    assets = instruments(config)
+    by_currency = defaultdict(list)
+    for key in sorted(keys, key=lambda k: (k[1], k[0]), reverse=True):
+        if symbol and key[0] != symbol:
+            continue
+        currency = asset_for(assets, key[0])["currency"]
+        by_currency[currency].append(key)
+    sections = []
+    for currency, selected in by_currency.items():
+        inputs = [(groups[k], saved.get(k, (0, None))[1]) for k in selected]
+        outputs, totals = _calculate(inputs)
+        days = [_detail(k, fills, saved.get(k, (0, None))[0], manual, output)
+                for k, (fills, manual), output in zip(selected, inputs, outputs, strict=True)]
+        sections.append(dict(currency=currency, days=days,
+                             totals=dict(zip(SUMMARY, totals, strict=True)) if currency != "XXX" else None))
+    return dict(revision=holdings.revision(rows), symbols=sorted({k[0] for k in keys}),
+                sections=sections, writable=writable)
+
+
+def adjust(path, config, body):
+    key = body.symbol, body.day.isoformat()
+    selections = None if body.pairs is None else [
+        (p.buy_id, p.sell_id, format(p.quantity, "f")) for p in body.pairs]
+    try:
+        with holdings.ledger(path, writing=True) as db:
+            rows = holdings.entries(db)
+            version, prior = intraday.selections(db).get(key, (0, None))
+            if body.revision != holdings.revision(rows) or body.version != version:
+                raise HTTPException(409, "流水或配对已变化，请刷新后重新调整")
+            fills = _fills(rows)[key]
+            if not _eligible(fills) and not (prior and selections is None):
+                raise HTTPException(409, "当日没有可配对的买卖流水")
+            if selections is not None and asset_for(instruments(config), body.symbol)["currency"] == "XXX":
+                raise HTTPException(409, "请先核对标的币种")
+            outputs, totals = _calculate([(fills, selections)])
+            detail = _detail(key, fills, version, selections, outputs[0])
+            if detail["issue"]:
+                raise HTTPException(422, detail["issue"])
+            if body.save:
+                intraday.append(db, key, version, body.revision, selections)
+                detail["version"] += 1
+            return dict(day=detail, totals=dict(zip(SUMMARY, totals, strict=True)))
+    except sqlite3.Error as exc:
+        raise HTTPException(409, "配对暂时无法保存，请刷新后重试") from exc

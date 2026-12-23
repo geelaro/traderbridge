@@ -13,6 +13,7 @@ def test_only_explicit_non_trading_writes():
         ("/api/v1/config/watchlist", "POST"),
         ("/api/v1/holdings", "POST"),
         ("/api/v1/holdings/correct", "POST"),
+        ("/api/v1/holdings/intraday", "POST"),
         ("/api/v1/decision-cards", "POST"),
         ("/api/v1/research/briefings/preview", "POST"),
         ("/api/v1/research/briefings/confirm", "POST"),

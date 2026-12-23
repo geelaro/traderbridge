@@ -147,3 +147,17 @@ class ReviewBook(BaseModel):
     target_date: date
     items: list[ReviewCard]
     history: list[History]
+
+
+class IntradayPair(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    buy_id: int = Field(gt=0, strict=True, le=2**63-1)
+    sell_id: int = Field(gt=0, strict=True, le=2**63-1)
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
+
+
+class IntradayChange(Change):
+    day: date
+    version: int = Field(ge=0, strict=True)
+    pairs: list[IntradayPair] | None
+    save: bool = Field(default=False, strict=True)

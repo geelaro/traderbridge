@@ -25,6 +25,7 @@ def test_credentials_required_before_validation(secured):
         assert "Basic" in denied.headers["www-authenticate"]
         assert secured.get(path, auth=("owner", "wrong")).status_code == 401
     assert secured.get("/api/v1/holdings", auth=READER).status_code == 200
+    assert secured.post("/api/v1/holdings/intraday", auth=READER, json={}).status_code == 403
     assert secured.post("/api/v1/holdings/correct", auth=READER, json={},
                         headers={"Origin": "http://127.0.0.1:8000",
                                  "X-TraderBridge-Action": "confirm"}).status_code == 403
