@@ -60,7 +60,7 @@ export function LedgerRows({book,rows,sales,saved,onRetry}:{
   </>;
 }
 
-export function ReviewLedger({symbol,day,revision,saved}:{symbol:string;day:string;revision:number;saved:()=>void}) {
+export function ReviewLedger({ids,revision,saved}:{ids:Set<number>;revision:number;saved:()=>void}) {
   const [open,toggle]=useState(false);
   const {data,error,loading}=useApiResource<Book>(open?"/api/v1/holdings":null, revision);
   return <div className="ledger">
@@ -69,7 +69,7 @@ export function ReviewLedger({symbol,day,revision,saved}:{symbol:string;day:stri
     </button>
     {open && (loading?<LoadingBlock/>:!data || data.revision!==revision?
       <ErrorBlock message={error??"流水已变化，请刷新复盘"} onRetry={saved}/>:
-      <LedgerRows book={data} rows={data.history.filter(r=>r.symbol===symbol && r.day<=day)}
+      <LedgerRows book={data} rows={data.history.filter(r=>ids.has(r.id))}
         saved={saved} onRetry={saved}/>)}
   </div>;
 }

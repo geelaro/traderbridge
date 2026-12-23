@@ -1,8 +1,9 @@
+import { Details, type Day } from "../holdings/Intraday";
 import { ReviewLedger } from "../holdings/LedgerRows";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { submitLocal, useApiResource } from "../api";
-import { decimal, kinds, type Balance, type Entry } from "../holdings/book";
+import { decimal, kinds, type Entry } from "../holdings/book";
 import { money, percent, shortDate, signedTone } from "../format";
 import { Metrics, Records } from "../components/Records";
 import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
@@ -15,11 +16,22 @@ const labels = {
 };
 type Field = keyof typeof labels;
 const fields = Object.keys(labels) as Field[];
-type Note = Pick<Balance, "quantity" | "basis" | "realized"> & {
-  id: number; day: string; created_at: string; fields: Record<Field, string>;
+type Note = {
+  id:number; symbol:string; cycle_id:number; day:string; created_at:string; fields:Record<Field,string>;
+  quantity:string; basis:string; realized:string; fees:string|null; legacy:boolean;
 };
-type Card = Balance & { reviews: Note[] };
-type Book = { items: Card[]; revision: number; target_date: string; history: Entry[] };
+type Result = {fees:string; cumulative:string|null};
+type Card = Result & {
+  cycle_id:number; symbol:string; name:string; currency:string; opened:string; closed_on:string|null;
+  quantity:string; average:string|null; basis:string; value:string|null; floating:string|null; realized:string;
+  holding_days:number; entry_ids:number[]; sales:[number,string][]; quote:Quote|null;
+  reviews:Note[]; previous_id:number; intraday:{days:Day[];totals:{net:string}};
+};
+type Summary = {symbol:string;currency:string;historical:Result;current:Result;combined:Result;intraday:{net:string}};
+type Book = {
+  items:Card[]; revision:number; target_date:string; history:Entry[]; summaries:Summary[];
+  pending:Note[]; orphaned:{symbol:string;day:string}[];
+};
 type Quote = {
   symbol: string; price_date: string | null; close: number | null;
   adjusted_pe: number | null; implied_growth_pct: number | null;
@@ -41,14 +53,14 @@ function Editor({card, book, close, saved}: {card: Card; book: Book; close: () =
       setBusy(true);
       try {
         await submitLocal("decision-cards", {symbol: card.symbol, day: book.target_date,
-          revision: book.revision, previous_id: last?.id ?? 0, fields: values});
+          revision: book.revision, cycle_id: card.cycle_id, previous_id: card.previous_id, fields: values});
         saved();
       } catch (err) { setError((err as Error).message); setBusy(false); }
     }}>
       <header><h2 id="review-title">{card.symbol} · 记录复盘</h2>
         <button type="button" className="icon-button" aria-label="关闭" onClick={close} disabled={busy}><X size={18}/></button>
       </header>
-      <p>复盘日期 {book.target_date} · 保存为新版本，保留原记录。</p>
+      <p>建仓 {card.opened} · 复盘日期 {book.target_date} · 保存为新版本，保留原记录。</p>
       {fields.map(key => <label key={key}>{labels[key]}{key === "reason" && "（必填）"}
         <textarea name={key} required={key === "reason"} rows={2} maxLength={3000}
           defaultValue={key === "reason" || key === "outcome" ? "" : last?.fields[key] ?? ""}/>
@@ -87,89 +99,143 @@ function Scenario({close, pe}: {close:number; pe:number}) {
   </details>;
 }
 
-function Review({book, card, quote, saved}: {book: Book; card: Card; quote?: Quote; saved: () => void}) {
-  const [editing, setEditing] = useState(false);
-  const rows = book.history.filter(row => row.symbol === card.symbol);
-  const latest = card.reviews[0];
-  const amount = (n: number | null) => money(n, card.currency);
-  const value = quote?.close == null ? null : quote.close * card.quantity;
-  const pnl = value == null ? null : value - card.basis;
-  const active = card.quantity > 0;
+function result(value:string|null) {
+  if(value==null) return "缺少报价";
+  return <ToneValue tone={signedTone(Number(value))}>{Number(value)>0?"+":""}{value}</ToneValue>;
+}
+
+function Snapshot({note}:{note:Note}) {
+  return <details className="cycle-note">
+    <summary>{note.symbol} · {note.day} · {note.fields.reason}</summary>
+    <p className="ledger-note">保存于 {note.created_at} UTC · {note.legacy?"旧版快照":"周期 #"+note.cycle_id}
+      {" · "}数量 {note.quantity} · 成本 {note.basis} · 已实现 {note.realized}
+      {note.fees!=null && " · 费用 "+note.fees}</p>
+    <Notes note={note}/>
+  </details>;
+}
+
+function Review({book,card,saved}:{book:Book;card:Card;saved:()=>void}) {
+  const [editing,setEditing]=useState(false);
+  const ids=new Set(card.entry_ids);
+  const rows=book.history.filter(row=>ids.has(row.id));
+  const sales=new Map(card.sales);
+  const latest=card.reviews[0];
+  const quote=card.quote;
+  const dates=card.opened+" 至 "+(card.closed_on??book.target_date)+" · "+card.holding_days+" 天";
   return <article>
-    <SectionHeader title={card.symbol} subtitle={card.name + " · " + card.currency + (active ? "" : " · 已清仓")}>
+    <SectionHeader title={card.symbol+" · "+card.currency} subtitle={dates}>
       <button className="primary-button" onClick={()=>setEditing(true)}>记录复盘</button>
     </SectionHeader>
-    <Metrics items={active ? {
-      持有数量: decimal(card.quantity), 成本均价: decimal(card.basis / card.quantity, 2),
-      持仓市值: amount(value), 浮动盈亏: <ToneValue tone={signedTone(pnl)}>{amount(pnl)}</ToneValue>,
-      已实现毛盈亏: amount(card.realized),
-    } : {首次记录: rows[rows.length-1].day, 清仓日期: card.last_day, 已实现毛盈亏: amount(card.realized)}}/>
-    {active && <p className="ledger-note">{quote?.close != null ?
-      shortDate(quote.price_date)+" 收盘 "+amount(quote.close) : "暂无有效收盘价"}
-      {quote?.adjusted_pe != null && <> · 调整后市盈率 {quote.adjusted_pe.toFixed(2)} 倍 · 隐含利润年增速 {percent(quote.implied_growth_pct,2)}
+    <Metrics items={card.closed_on ? {
+      最终净盈亏:result(card.cumulative), 已实现毛盈亏:result(card.realized), 交易费用:card.fees,
+      "做 T 净收益":result(card.intraday.totals.net),
+    } : {
+      累计盈亏:result(card.cumulative), 持有数量:decimal(Number(card.quantity)), 成本均价:card.average,
+      持仓市值:card.value, 浮动盈亏:result(card.floating), 已实现毛盈亏:result(card.realized), 交易费用:card.fees,
+    }}/>
+    {!card.closed_on && <p className="ledger-note">{quote?.close!=null?
+      shortDate(quote.price_date)+" 收盘 "+money(quote.close,card.currency):"暂无有效收盘价"}
+      {quote?.adjusted_pe!=null && <> · 调整后市盈率 {quote.adjusted_pe.toFixed(2)} 倍 · 隐含利润年增速 {percent(quote.implied_growth_pct,2)}
         <br/>按 2026 年第三季度财务快照、持有 5 年、要求年回报 10% 和期末 25 倍市盈率测算。</>}
     </p>}
-    {active && quote?.close != null && quote.adjusted_pe != null &&
-      <Scenario close={quote.close} pe={quote.adjusted_pe}/>}
+    {quote?.close!=null && quote.adjusted_pe!=null && <Scenario close={quote.close} pe={quote.adjusted_pe}/>}
     <section className="workspace-section">
-      <SectionHeader title="投资判断" subtitle={latest ? "最近复盘 "+latest.day : "暂无复盘"}/>
-      {latest ? <Notes note={latest}/> : <p className="ledger-note">记录持有或卖出的理由、关键假设和失效条件，便于下次对照。</p>}
+      <SectionHeader title="投资判断" subtitle={latest?"最近复盘 "+latest.day:"暂无复盘"}/>
+      {latest?<Notes note={latest}/>:<p className="ledger-note">记录建仓依据、执行偏差与后续结果。</p>}
+      {card.reviews.length>0 && <h3>复盘记录 · {card.reviews.length} 个版本</h3>}
+      {card.reviews.map(n=><Snapshot key={String(n.legacy)+n.id} note={n}/>)}
     </section>
     <section className="workspace-section">
-      <SectionHeader title="真实持仓流水" subtitle="仅显示截至分析日期的有效记录"/>
-      <ReviewLedger key={card.symbol+book.target_date} symbol={card.symbol} day={book.target_date} revision={book.revision} saved={saved}/>
-      <Records headers={["日期","类型","数量","单价","佣金及费用","已实现毛盈亏"]} rows={rows.map(row=>[
-        row.day, kinds[row.kind], decimal(row.quantity), decimal(row.price,2),
-        decimal(row.fee,2), amount(row.realized),
+      <SectionHeader title="真实持仓流水" subtitle={"周期 #"+card.cycle_id+" · "+rows.length+" 笔"}/>
+      <ReviewLedger ids={ids} revision={book.revision} saved={saved}/>
+      <Records headers={["日期","类型","数量","单价","交易费用","已实现毛盈亏"]} rows={rows.map(row=>[
+        row.day,kinds[row.kind],decimal(row.quantity),decimal(row.price,2),decimal(row.fee,2),sales.get(row.id),
       ])}/>
     </section>
-    {!!latest && <section className="workspace-section">
-      <SectionHeader title="复盘记录" subtitle={card.reviews.length+" 个版本"}/>
-      {card.reviews.map(note => <details key={note.id}>
-        <summary>{note.day} · {note.fields.reason}</summary>
-        <p className="ledger-note">保存于 {note.created_at} UTC · 数量 {decimal(note.quantity)} · 成本 {amount(note.basis)} · 已实现盈亏 {amount(note.realized)}</p>
-        <Notes note={note}/>
-      </details>)}
-    </section>}
+    <section className="workspace-section trip-board">
+      <SectionHeader title="做 T 明细" subtitle={"净收益 "+card.intraday.totals.net+" · 仅作归因，已计入交易结果"}/>
+      {!card.intraday.days.length && <p className="ledger-note">此周期没有可配对的成交。</p>}
+      {card.intraday.days.map(d=><div key={d.day}>
+        <h4>{d.day} · {d.manual?"手动配对":"自动配对"}</h4>
+        {d.issue?<p role="alert">{d.issue}，此日未计入做 T 汇总。</p>:<Details day={d}/>}
+      </div>)}
+    </section>
     {editing && <Editor card={card} book={book} close={()=>setEditing(false)} saved={saved}/>}
   </article>;
 }
 
-export default function DecisionCards({targetDate, refreshKey, onRetry}: ViewProps) {
-  const [version, setVersion] = useState(0);
-  const [symbol, setSymbol] = useState(() => new URLSearchParams(location.search).get("symbol") ?? "");
-  const [archive, setArchive] = useState(false);
-  const {data,loading,error} = useApiResource<Book>("/api/v1/decision-cards?date="+targetDate,refreshKey+version);
-  const quotes = useApiResource<{items:Quote[];revision:number}>(
-    data?.items.some(p=>p.quantity) ? "/api/v1/decision-cards/valuations?date="+targetDate : null, refreshKey+version);
-  if (loading) return <LoadingBlock/>;
-  if (!data) return <ErrorBlock message={error ?? "复盘卡不可用"} onRetry={onRetry}/>;
-  const held = data.items.filter(p=>p.quantity>0);
-  const closed = data.items.filter(p=>!p.quantity);
-  const archived = !held.length || (archive && !!closed.length);
-  const items = archived ? closed : held;
-  const card = items.find(c=>c.symbol===symbol) ?? items[0];
-  const stale = quotes.data && quotes.data.revision !== data.revision;
-  return <section className="reviews">
-    <SectionHeader title="真实持仓复盘卡" subtitle={"截至 "+data.target_date}>
-      <a className="secondary-button" href="/holdings">管理真实持仓</a>
-    </SectionHeader>
-    {!card ? <EmptyState title="截至该日暂无真实持仓记录" detail="请先录入期初持仓或买入流水，或选择其他分析日期。"/> : <>
+type Tab="open"|"closed"|"summary";
+
+function SummaryView({book,select}:{book:Book;select:(c:Card)=>void}) {
+  const currencies=[...new Set(book.summaries.map(s=>s.currency))];
+  return <>{currencies.map(currency=><section key={currency} className="workspace-section">
+    <SectionHeader title={currency==="XXX"?"币种待核对":currency} subtitle="按原币核算 · 做 T 仅作归因"/>
+    <Records headers={["标的","历史净盈亏","当前净盈亏","合计净盈亏","交易费用","做 T 净收益","周期明细"]}
+      rows={book.summaries.filter(s=>s.currency===currency).map(s=>{
+        const cycles=book.items.filter(c=>c.symbol===s.symbol);
+        return [s.symbol,result(s.historical.cumulative),result(s.current.cumulative),
+          result(s.combined.cumulative),<>{s.combined.fees}<small>历史 {s.historical.fees} · 当前 {s.current.fees}</small></>,result(s.intraday.net),
+          <div className="cycle-links">{cycles.map(c=><button key={c.cycle_id} className="text-command"
+            onClick={()=>select(c)}>{c.opened} · {c.closed_on?"已清仓":"持有中"}</button>)}</div>];
+      })}/>
+  </section>)}</>;
+}
+
+function CycleBook({book,focus,saved}:{book:Book;focus?:number;saved:(id:number)=>void}) {
+  const open=book.items.filter(c=>!c.closed_on);
+  const closed=book.items.filter(c=>c.closed_on).reverse();
+  const initial=new URLSearchParams(location.search).get("symbol");
+  const selected=book.items.find(c=>c.cycle_id===focus);
+  const beginClosed=selected ? !!selected.closed_on : !open.length ||
+    (!open.some(c=>c.symbol===initial) && closed.some(c=>c.symbol===initial));
+  const [tab,switchTab]=useState<Tab>(beginClosed?"closed":"open");
+  const [id,pick]=useState<number|undefined>(focus);
+  const items=tab==="closed"?closed:open;
+  const card=items.find(c=>c.cycle_id===id)??items.find(c=>c.symbol===initial)??items[0];
+  function select(c:Card) {
+    pick(c.cycle_id);
+    switchTab(c.closed_on?"closed":"open");
+  }
+  const tabs:Record<Tab,string>={open:"持仓复盘 "+open.length,closed:"历史周期 "+closed.length,summary:"标的汇总"};
+  return <>
+    {(book.pending.length>0 || book.orphaned.length>0) && <details className="cycle-note">
+      <summary>待核对 · {book.pending.length} 条复盘、{book.orphaned.length} 日配对</summary>
+      <p className="ledger-note">原流水已变化或旧记录跨越多个周期。以下记录保留原值，未自动归入其他周期。</p>
+      {book.pending.map(n=><Snapshot key={String(n.legacy)+n.id} note={n}/>)}
+      {book.orphaned.map(o=><p key={o.symbol+o.day}>{o.symbol} · {o.day} 手动配对缺少原流水</p>)}
+    </details>}
+    {!book.items.length?<EmptyState title="截至该日暂无真实持仓记录" detail="请先录入持仓或切换分析日期。"/>:<>
       <div className="review-toolbar">
-        <div className="segmented-control" role="group" aria-label="持仓范围">
-          <button className={archived?"":"active"} disabled={!held.length} aria-pressed={!archived}
-            onClick={()=>setArchive(false)}>持有中 {held.length}</button>
-          <button className={archived?"active":""} disabled={!closed.length} aria-pressed={archived}
-            onClick={()=>setArchive(true)}>已清仓 {closed.length}</button>
+        <div className="segmented-control" role="group" aria-label="复盘范围">
+          {(Object.keys(tabs) as Tab[]).map(k=><button key={k} aria-pressed={tab===k} className={tab===k?"active":""}
+            onClick={()=>switchTab(k)}>{tabs[k]}</button>)}
         </div>
-        <select aria-label="复盘标的" value={card.symbol} onChange={e=>setSymbol(e.target.value)}>
-          {items.map(c=><option key={c.symbol} value={c.symbol}>{c.symbol} · {c.name}</option>)}
-        </select>
+        {tab!=="summary" && card && <select aria-label="选择持仓周期" value={card.cycle_id} onChange={e=>pick(Number(e.target.value))}>
+          {items.map(c=><option key={c.cycle_id} value={c.cycle_id}>{c.symbol} · {c.opened} 至 {c.closed_on??"持有中"}</option>)}
+        </select>}
         <button className="text-command" onClick={()=>window.print()}>打印 / 保存 PDF</button>
       </div>
-      {(quotes.error || stale) && !archived && <ErrorBlock message={quotes.error ?? "持仓已变化，请刷新"} onRetry={onRetry}/>}
-      <Review key={card.symbol} card={card} book={data} saved={()=>setVersion(v=>v+1)}
-        quote={stale ? undefined : quotes.data?.items.find(q=>q.symbol===card.symbol)}/>
+      {tab==="summary"?<SummaryView book={book} select={select}/>:<>
+        {tab==="closed" && closed.length>0 && <Records headers={["标的","建仓日","清仓日","持有天数","已实现毛盈亏","费用","最终净盈亏"]}
+          rows={closed.map(c=>[<button className="text-command" aria-pressed={card===c} onClick={()=>select(c)}>
+            {c.symbol} · {c.currency} #{c.cycle_id}</button>,c.opened,c.closed_on,c.holding_days,result(c.realized),c.fees,result(c.cumulative)])}/>}
+        {card?<Review key={card.cycle_id} card={card} book={book} saved={()=>saved(card.cycle_id)}/>:
+          <p className="ledger-note">{tab==="open"?"当前没有持仓。":"截至该日没有已清仓周期。"}</p>}
+      </>}
     </>}
+  </>;
+}
+
+export default function DecisionCards({targetDate,refreshKey,onRetry}:ViewProps) {
+  const [version,reload]=useState(0);
+  const [focus,remember]=useState<{day:string;id:number}>();
+  const {data,loading,error}=useApiResource<Book>("/api/v1/decision-cards/cycles?date="+targetDate,refreshKey+version);
+  return <section className="reviews">
+    <SectionHeader title="真实持仓复盘卡" subtitle={"截至 "+targetDate}>
+      <a className="secondary-button" href="/holdings">管理真实持仓</a>
+    </SectionHeader>
+    {loading?<LoadingBlock/>:!data?<ErrorBlock message={error??"复盘卡不可用"} onRetry={onRetry}/>:
+      <CycleBook key={targetDate} book={data} focus={focus?.day===targetDate?focus.id:undefined}
+        saved={id=>{remember({day:targetDate,id});reload(v=>v+1)}}/>}
   </section>;
 }

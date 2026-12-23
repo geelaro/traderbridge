@@ -10,7 +10,7 @@ const endpoint = "holdings/intraday";
 type Fill = {id:number; buy:boolean; quantity:string; price:string; fee:string};
 type Link = {buy_id:number; sell_id:number; quantity:string};
 type Match = Link & {gross:string; net:string; buy_fee:string; sell_fee:string; return_pct:string};
-type Day = {
+export type Day = {
   symbol:string; day:string; version:number; manual:boolean; issue:string|null;
   pairs:Match[]; fills:Fill[]; remaining:{id:number; quantity:string}[];
 };
@@ -24,7 +24,7 @@ function gain(amount:string) {
   return <ToneValue tone={signedTone(Number(amount))}>{Number(amount)>0 ? "+" : ""}{amount}</ToneValue>;
 }
 
-function Details({day}:{day:Day}) {
+export function Details({day}:{day:Day}) {
   const byId = new Map(day.fills.map(f=>[f.id,f]));
   return <>
     {!day.pairs.length && <p className="ledger-note">没有已配对的成交，当日不计入做 T 收益。</p>}

@@ -1180,3 +1180,16 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .fund-section .records tr:has(> :nth-child(7)) > td:first-child { white-space: nowrap; }
   .fund-section .records tr:has(> :nth-child(7)) > td:last-child { width: 18%; }
 }
+
+.cycle-note {padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.cycle-note summary {cursor:pointer;color:var(--accent);font-size:14px}
+.cycle-links {display:grid;justify-items:start;gap:4px}
+.reviews .records button[aria-pressed=true] {text-decoration:underline;text-underline-offset:4px}
+.review-toolbar .segmented-control {flex-wrap:wrap;max-width:100%}
+.review-toolbar .segmented-control button {min-height:40px}
+.reviews .trip-match {margin-bottom:12px}
+@media(max-width:520px) {
+  .review-toolbar .segmented-control {display:grid;grid-template-columns:repeat(3,1fr);width:100%}
+  .review-toolbar .segmented-control button {padding:6px 2px;font-size:13px;white-space:normal}
+}
+.reviews .records td small {display:block;font-size:12px;color:var(--muted);margin-top:4px}
