@@ -287,3 +287,62 @@ def test_restart_without_native_extension_preserves_receipts_and_orders(book, tm
                     assert row["status"] == expected and len(row["attempts"]) == 1
                     assert row["latest_attempt"]["attempt"] == attempt["attempt"]
             assert before == (book.read_bytes(), research.read_bytes())
+
+
+def test_interrupted_upgrade_and_separate_v8_rollback(book, tmp_path, monkeypatch):
+    """R14B: exercise the v10 table rebuild with populated plans, checks and events."""
+    from data import account_ledger as ledger
+    from data.ledger_backup import compare_accounts
+
+    pytest.importorskip("pios_core")
+    research = tmp_path / "migration-research.db"
+    vault = tmp_path / "v8.tbvault"
+    restored = tmp_path / "rollback.pios.db"
+
+    def deny(*args, **kwargs):
+        pytest.fail("Migration attempted a broker or outbound connection")
+
+    monkeypatch.setattr("broker.futu.FutuBroker.__init__", deny)
+    monkeypatch.setattr("broker.mock.MockBroker.__init__", deny)
+    with connect() as c, monkeypatch.context() as network:
+        network.setattr(socket.socket, "connect", deny)
+        c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=research)
+        day = exercise(c)
+        baseline = audit(c, day)
+        backup(book, vault, "test-vault-passphrase", accounts=True)
+        before = book.read_bytes()
+
+        # Interrupt after the new plan table is populated, before removing the old tables.
+        denied = []
+
+        def interrupt(action, table, column, database, trigger):
+            if action == sqlite3.SQLITE_DROP_TABLE and table == "old_events":
+                denied.append(table)
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        with pytest.raises(sqlite3.DatabaseError):
+            with ledger.transaction(book, write=True) as db:
+                assert db.execute("PRAGMA user_version").fetchone()[0] == 8
+                db.set_authorizer(interrupt)
+                ledger.enable_journal(db)
+        assert denied == ["old_events"]
+        assert book.read_bytes() == before
+        assert audit(c, day) == baseline
+
+        diary = dict(kind="diary", day=day, text="迁移后记录", minutes=5, previous=0)
+        save(c, BASE + "/journal", diary)
+        assert audit(c, day) == baseline
+
+    upgraded = book.read_bytes()
+    restore(vault, restored, "test-vault-passphrase", accounts=True)
+    assert compare_accounts(restored, book) == dict(
+        restored_version=8, current_version=11, reordered=False,
+        changes={"pios_journal": dict(added=1, missing=0, changed=0)})
+    monkeypatch.setenv("TRADERBRIDGE_ACCOUNTS_DB", str(restored))
+    with connect() as c, monkeypatch.context() as network:
+        network.setattr(socket.socket, "connect", deny)
+        c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=research)
+        assert audit(c, day) == baseline
+        assert c.get(BASE + "/journal").json()["history"] == []
+    assert book.read_bytes() == upgraded
