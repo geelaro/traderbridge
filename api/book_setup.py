@@ -51,13 +51,14 @@ class LocalOwner:
     def _derive(token, salt):
         return salt + hashlib.pbkdf2_hmac("sha256", token, salt, 600_000)
 
+    def cached(self, token):
+        return self.accepted is not None and compare_digest(self.accepted, hashlib.sha256(token).digest())
+
     def verify(self, token):
         if self.verifier is None or not token.startswith(base64.b64encode(b"owner:")):
             return False
-        if self.accepted is not None and compare_digest(self.accepted, token):
-            return True
         if compare_digest(self._derive(token, self.verifier[:16]), self.verifier):
-            self.accepted = token
+            self.accepted = hashlib.sha256(token).digest()
             return True
         return False
 
@@ -78,4 +79,4 @@ class LocalOwner:
         except OSError as exc:
             raise HTTPException(409, "无法保存所有者配置，请检查账本目录写权限") from exc
         self.verifier = verifier
-        self.accepted = token
+        self.accepted = hashlib.sha256(token).digest()

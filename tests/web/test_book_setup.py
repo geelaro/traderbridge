@@ -82,3 +82,18 @@ def test_preconfigured_owner_and_path(local, monkeypatch, tmp_path):
         assert c.app.state.accounts_db == custom
         assert c.post(BASE, auth=OWNER, json=dict(broker="FUTU", alias="保留")).is_success
         assert custom.exists() and not path.exists()
+
+
+def test_restored_book_does_not_expose_manual_archive(local, monkeypatch):
+    client, path = local
+    path.touch()
+    with client() as c:
+        assert c.get("/api/v1/health").is_success
+        for url in (HOLDINGS, "/api/v1/decision-cards/cycles", "/api/v1/holdings/current", "/"):
+            result = c.get(url)
+            assert result.status_code == 403 and "no-store" in result.headers["cache-control"]
+        assert c.post(HOLDINGS, json={}).status_code == 403
+    monkeypatch.setenv("TRADERBRIDGE_OWNER_PASSWORD", OWNER[1])
+    with client() as c:
+        assert c.get(HOLDINGS).status_code == 401
+        assert c.get(HOLDINGS, auth=OWNER).is_success
