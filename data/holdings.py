@@ -1,5 +1,6 @@
 """Manual long-only ledger. No interaction with order or simulated position tables."""
 
+import json
 import sqlite3
 from contextlib import closing, contextmanager
 from decimal import Decimal
@@ -116,12 +117,7 @@ def correct(db, change):
             and all(Decimal(before[k]) == Decimal(target[k]) for k in ("quantity", "price", "fee"))):
         raise LedgerConflict("流水内容没有变化")
     balances(rows, separate_fees=True)
-    db.execute("""CREATE TABLE IF NOT EXISTS manual_entry_edits (
-        id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL REFERENCES manual_entries(id),
-        changed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-        day TEXT NOT NULL, kind TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL, fee TEXT NOT NULL
-    )""")
-    db.execute("CREATE INDEX IF NOT EXISTS manual_edits_entry ON manual_entry_edits(entry_id)")
+    init_edits(db)
     db.execute("""INSERT INTO manual_entry_edits(entry_id,day,kind,quantity,price,fee)
                   VALUES (:id,:day,:kind,:quantity,:price,:fee)""", before)
     db.execute("""UPDATE manual_entries SET day=:day, kind=:kind, quantity=:quantity,
@@ -172,3 +168,35 @@ def read_entries(path):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_entries'").fetchone():
             return []
         return entries(db)
+
+
+def init_edits(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS manual_entry_edits (
+        id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL REFERENCES manual_entries(id),
+        changed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        day TEXT NOT NULL, kind TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL, fee TEXT NOT NULL
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS manual_edits_entry ON manual_entry_edits(entry_id)")
+
+
+def init_cycle_reviews(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS manual_cycle_reviews (
+        id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, cycle_id INTEGER NOT NULL REFERENCES manual_entries(id),
+        day TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        fields TEXT NOT NULL, snapshot TEXT NOT NULL, entries TEXT NOT NULL)""")
+
+
+def cycle_notes(db, day):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='manual_cycle_reviews' AND type='table'").fetchone():
+        return []
+    return [dict(row, entries=json.loads(row["entries"]), **json.loads(row["snapshot"]))
+            for row in db.execute("SELECT * FROM manual_cycle_reviews WHERE day<=? ORDER BY day DESC,id DESC", (day,))]
+
+
+def append_cycle_note(db, change, cycle, entries):
+    init_cycle_reviews(db)
+    snapshot = {key: cycle[key] for key in ("quantity", "basis", "realized", "fees")}
+    db.execute("""INSERT INTO manual_cycle_reviews(symbol,cycle_id,day,fields,snapshot,entries)
+                  VALUES (?,?,?,?,?,?)""",
+               (change.symbol, change.cycle_id, change.day.isoformat(), change.fields.model_dump_json(),
+                json.dumps(snapshot), json.dumps(entries)))

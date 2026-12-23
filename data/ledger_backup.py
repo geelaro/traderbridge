@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
 
-from data import account_ledger, funds, holdings, ledger_imports
+from data import account_ledger, funds, holdings, intraday, ledger_imports
 
 MAGIC = b"TBLEDGER\x01"
 ACCOUNT_MAGIC = b"TBACCOUNTS\x01"
@@ -25,6 +25,12 @@ ACCOUNT_TABLES = tuple(ACCOUNT_COLUMNS)
 FUND_COLUMNS = ("id", "account_id", "external_id", "day", "kind", "currency", "amount",
                 "debt", "peer", "target_currency", "received", "created_at", "undone_at")
 TABLES = ("manual_entries", "manual_reviews")
+OPTIONAL_MANUAL = {
+    "manual_imports": ledger_imports.init_imports,
+    "manual_entry_edits": holdings.init_edits,
+    "manual_intraday": intraday.init_intraday,
+    "manual_cycle_reviews": holdings.init_cycle_reviews,
+}
 
 
 def _cipher(password, salt, nonce, magic):
@@ -221,9 +227,11 @@ def _restore_snapshot(db, snapshot, accounts):
     if accounts and "pios_journal" in snapshot:
         account_ledger.enable_journal(db)
         tables += ("pios_journal",)
-    if not accounts and "manual_imports" in snapshot:
-        ledger_imports.init_imports(db)
-        tables += ("manual_imports",)
+    if not accounts:
+        for table, initialize in OPTIONAL_MANUAL.items():
+            if table in snapshot:
+                initialize(db)
+                tables += (table,)
     for table in tables:
         columns = [col[0] for col in db.execute(f"SELECT * FROM {table} LIMIT 0").description]
         if snapshot[table]["columns"] != columns:
@@ -262,9 +270,8 @@ def backup(source: Path, target: Path, password: str, *, accounts=False):
     else:
         with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.execute("BEGIN")
-            tables = TABLES
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_imports'").fetchone():
-                tables += ("manual_imports",)
+            existing = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            tables = TABLES + tuple(t for t in OPTIONAL_MANUAL if t in existing)
             snapshot = _snapshot(db, tables)
     payload = json.dumps(snapshot, ensure_ascii=False).encode()
     magic = ACCOUNT_MAGIC if accounts else MAGIC

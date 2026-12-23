@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from pydantic import AwareDatetime
 
 from api.schemas.opportunities import Opportunity
-from api.services import opportunities
+from api.services import cycle_reviews, opportunities
 from api.services import company
 from api.dependencies import get_cache, get_config, get_provider
 from api.schemas.research import (
@@ -319,6 +319,12 @@ def decision_cards() -> dict:
     return {"files": files}
 
 
+@router.get("/decision-cards/cycles", dependencies=[Depends(private_research)])
+def cycle_cards(target_date: date | None = Query(default=None, alias="date"),
+                config=Depends(get_config), cache=Depends(get_cache), provider=Depends(get_provider)):
+    return cycle_reviews.book(config, cache, target_date or date.today(), provider)
+
+
 @router.get("/decision-cards", response_model=ReviewBook)
 def review_cards(response: Response, target_date: date | None = Query(default=None, alias="date"),
                  config=Depends(get_config), cache=Depends(get_cache)):
@@ -328,7 +334,10 @@ def review_cards(response: Response, target_date: date | None = Query(default=No
 
 @router.post("/decision-cards", dependencies=[Depends(local_actions.require_local)])
 def save_review(change: Review, cache=Depends(get_cache)):
-    reviews.save(cache, change)
+    if change.cycle_id is None:
+        reviews.save(cache, change)
+    else:
+        cycle_reviews.save(cache, change)
     return {"message": "已保存复盘"}
 
 

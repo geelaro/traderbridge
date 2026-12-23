@@ -127,3 +127,15 @@ def adjust(path, config, body):
             return dict(day=detail, totals=dict(zip(SUMMARY, totals, strict=True)))
     except sqlite3.Error as exc:
         raise HTTPException(409, "配对暂时无法保存，请刷新后重试") from exc
+
+
+def review_matches(rows, saved, *, details=True):
+    """Same-day pairs cannot cross cycle boundaries. Never update the saved choices."""
+    groups = _fills(rows)
+    keys = sorted({(r["symbol"], r["day"]) for r in rows}, reverse=True)
+    keys = [k for k in keys if _eligible(groups[k]) or saved.get(k, (0, None))[1]]
+    inputs = [(groups[k], saved.get(k, (0, None))[1]) for k in keys]
+    outputs, totals = _calculate(inputs)
+    days = [_detail(k, fills, saved.get(k, (0, None))[0], manual, output)
+            for k, (fills, manual), output in zip(keys, inputs, outputs, strict=True)] if details else []
+    return dict(days=days, totals=dict(zip(SUMMARY, totals, strict=True)))

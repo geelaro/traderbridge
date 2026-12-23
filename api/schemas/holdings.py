@@ -123,6 +123,7 @@ class ReviewFields(BaseModel):
 
 
 class Review(Change):
+    cycle_id: int | None = Field(default=None, gt=0, strict=True)
     day: date
     previous_id: int = Field(ge=0)
     fields: ReviewFields
