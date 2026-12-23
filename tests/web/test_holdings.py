@@ -142,3 +142,46 @@ def test_legacy_indicator_can_be_reduced_and_undone(client):
     assert client.post(URL, json=dict(OPEN, symbol="510300", kind="sell", revision=1)).is_success
     assert client.post(URL, json=dict(symbol="510300", kind="undo", entry_id=2, revision=2)).is_success
     assert client.get(URL).json()["balances"][0]["quantity"] == 10
+
+
+def test_manual_round_trip_cumulative_and_undo(client, monkeypatch):
+    import pandas as pd
+    from api.main import get_provider
+    from api.services import holdings as service
+
+    pytest.importorskip("pios_core")
+    today = date.today()
+
+    class Provider:
+        def get_daily(self, symbol, start, end):
+            day = today if symbol == "KO" else today - timedelta(days=1)
+            return pd.DataFrame({"Close": [90]}, index=pd.to_datetime([day]))
+
+    app.dependency_overrides[get_provider] = Provider
+    entry = dict(OPEN, day=str(today), price="100")
+    for revision, (kind, price, fee) in enumerate([
+        ("opening", 100, 0), ("buy", 80, 1), ("sell", 82, 1)
+    ]):
+        assert client.post(URL, json=dict(entry, kind=kind, price=price, fee=fee, revision=revision)).is_success
+    response = client.get(URL + "/valuation")
+    assert "no-store" in response.headers["Cache-Control"]
+    report = response.json()
+    assert report["revision"] == 3 and not report["issues"]
+    assert report["marks"]["KO"] == {"adjusted": "98.20", "cumulative": "-82.00"}
+    assert report["totals"] == {"USD": "-82.00"}
+    pos, = client.get(URL).json()["balances"]
+    assert pos["basis"] == 900.5 and pos["realized"] == -81.5
+    assert client.post(URL, json=dict(entry, kind="sell", revision=3, price=90)).is_success
+    closed = client.get(URL + "/valuation").json()
+    assert closed["marks"]["KO"] == {"adjusted": None, "cumulative": "-82.00"}
+    assert closed["totals"] == report["totals"]
+    last = client.get(URL).json()["balances"][0]["last_id"]
+    assert client.post(URL, json=dict(kind="undo", symbol="KO", revision=4, entry_id=last)).is_success
+    assert client.post(URL, json=dict(entry, symbol="600519", revision=5)).is_success
+    marked = client.get(URL + "/valuation").json()
+    assert marked["totals"] == {"USD": "-82.00", "CNY": None}
+    assert marked["marks"]["600519"] == {"adjusted": "100.00", "cumulative": None}
+    monkeypatch.setattr(service, "import_module", lambda _: None)
+    unavailable = client.get(URL + "/valuation").json()
+    assert unavailable["issues"] and unavailable["quotes"]["KO"]["close"] == 90
+    assert not unavailable["marks"] and not unavailable["totals"]

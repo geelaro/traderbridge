@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, Request, Response
 
 from api.dependencies import get_cache, get_config, get_provider
-from api.schemas.holdings import DirectoryItem, Entry, Holdings, Quote, Undo
+from api.schemas.holdings import DirectoryItem, Entry, Holdings, Quote, Undo, Valuation
 from api.services import holdings, local_actions
 
 router = APIRouter()
@@ -28,6 +28,13 @@ def portfolio(request: Request, response: Response, config=Depends(get_config), 
 def record(change: Annotated[Entry | Undo, Body(discriminator="kind")], cache=Depends(get_cache)):
     holdings.save(change, cache)
     return {"message": "已撤销记录" if change.kind == "undo" else "已保存持仓记录"}
+
+
+@router.get("/holdings/valuation", response_model=Valuation)
+def valuation(response: Response, config=Depends(get_config), cache=Depends(get_cache),
+              provider=Depends(get_provider)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return holdings.valuation(config, cache, provider)
 
 
 @router.get("/holdings/quotes", response_model=dict[str, Quote])

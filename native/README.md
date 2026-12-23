@@ -17,9 +17,9 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.13.0
-pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs')); print(m.__version__)"
-pipenv run pytest tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.14.0
+pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs','holding_totals')); print(m.__version__)"
+pipenv run pytest tests/web/test_holdings.py tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
 
 - `daily_grid` 是默认构建目标。它沿用独立进程和 TBG1，默认回测仍走 Python。
@@ -76,3 +76,5 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 0.12.0 增加 `evidence_notices`，输入为证据编号、研究对象、来源、修订号、资料状态、可信度六元组列表。输出为最新行下标及各活跃问题首次出现的行下标，按证据编号和问题代码排序。按编号整理连续版本，完全相同的输入重放取首次下标，同版本字段冲突、版本缺口和对象改变会报错。来源改变时重新开始记录。降级至 0.11.0 后可继续使用基础人工预览，证据提醒停用。
 
 0.11.0 增加 `compare_positions` 与 `compare_fills`。前者返回标的、来源数量、账本数量。后者接收同一账户及币种下的来源版本与账本有效成交，时间字段统一换为当地日期序号。按原始编号选取最新连续修订，输出两侧行下标及差异字段。缺行的下标为空。比较价格、费用和数量沿用六位定点值。
+
+0.14.0 增加 `holding_totals`。同一币种按标的传入收盘价与全部有效手工流水，数量、价格、费用使用最多六位小数，乘积保留十二位，输出按分四舍五入。累计净投入等于期初及买入支出减卖出收入再加全部费用，除以剩余数量得到摊薄成本价。累计总盈亏等于市值减累计净投入。清仓后保留盈亏，重新开仓继续累计。缺价不汇总，撤销流水不参与。仅含已录入交易，不含未录入股息、税费及预估退出费用。

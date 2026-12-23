@@ -1,6 +1,8 @@
 """Read and record local manual holdings. Strategy results stay independent."""
 
 from datetime import date, timedelta
+from decimal import Decimal
+from importlib import import_module
 
 from fastapi import HTTPException
 
@@ -71,9 +73,48 @@ def quotes(config, cache, provider):
     choices = instruments(config)
     with holdings.ledger(cache.db_path) as db:
         positions = holdings.balances(holdings.entries(db))
+    return _prices(choices, positions, provider)
+
+
+def _prices(choices, positions, provider):
     symbols = [s for s, pos in positions.items() if pos["quantity"] and choices.get(s, {}).get("eligible")]
     today = date.today()
     prices, days = fetch_closes(symbols, (today - timedelta(days=30)).isoformat(),
                                 today.isoformat(), provider, min_samples=1)
     return {s: {"day": day, "close": prices[s].dropna().iloc[-1]}
             for s, day in days.items() if day >= positions[s]["last_day"]}
+
+
+def valuation(config, cache, provider):
+    choices = instruments(config)
+    with holdings.ledger(cache.db_path) as db:
+        rows = holdings.entries(db)
+    positions = holdings.balances(rows)
+    prices = _prices(choices, positions, provider)
+    result = dict(revision=holdings.revision(rows), quotes=prices, marks={}, totals={}, issues=[])
+    try:
+        core = import_module("pios_core")
+        if core.API_VERSION != 1 or not callable(getattr(core, "holding_totals", None)):
+            raise ImportError
+    except (ImportError, AttributeError, OSError):
+        result["issues"].append("摊薄成本和累计总盈亏需要兼容的 pios_core 0.14.0 或更新版本")
+        return result
+    trades = {symbol: [] for symbol in positions}
+    for row in rows:
+        if not row["cancelled"]:
+            trades[row["symbol"]].append((row["kind"], *(format(Decimal(row[k]), "f")
+                                            for k in ("quantity", "price", "fee"))))
+    for currency in ("USD", "CNY"):
+        symbols = [s for s in positions if asset_for(choices, s)["currency"] == currency]
+        if not symbols:
+            continue
+        try:
+            inputs = [(format(Decimal(str(prices[s]["close"])), ".6f") if s in prices else None,
+                       trades[s]) for s in symbols]
+            marks, total = core.holding_totals(inputs)
+            result["marks"].update({s: dict(adjusted=cost, cumulative=pnl)
+                                    for s, (cost, pnl) in zip(symbols, marks, strict=True)})
+            result["totals"][currency] = total
+        except (ValueError, OverflowError, TypeError, RuntimeError):
+            result["issues"].append(currency + " 摊薄成本和累计总盈亏计算失败，请核对流水和行情")
+    return result

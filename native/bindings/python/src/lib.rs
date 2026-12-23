@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(holding_totals, module)?)?;
     module.add_function(wrap_pyfunction!(reconcile_fills, module)?)?;
     module.add_function(wrap_pyfunction!(compare_positions, module)?)?;
     module.add_function(wrap_pyfunction!(compare_fills, module)?)?;
@@ -433,6 +434,13 @@ fn portfolio_returns(py: Python<'_>, rows: Vec<Observation>) -> PyResult<Py<PyDi
     result.set_item("sharpe", s.sharpe)?;
     result.set_item("curve", s.curve)?;
     Ok(result.unbind())
+}
+
+#[pyfunction]
+fn holding_totals(
+    rows: Vec<pios_risk::holdings::Position>,
+) -> PyResult<pios_risk::holdings::Report> {
+    pios_risk::holdings::totals(rows).map_err(PyValueError::new_err)
 }
 
 #[pyfunction]

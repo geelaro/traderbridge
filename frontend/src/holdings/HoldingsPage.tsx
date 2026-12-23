@@ -12,6 +12,25 @@ import { EntryDialog } from "./EntryDialog";
 import { AccountPortfolio } from "./AccountPortfolio";
 
 type Quotes = Record<string, { day: string; close: number }>;
+type Valuation = {
+  revision: number; quotes: Quotes; issues: string[];
+  marks: Record<string, { adjusted: string | null; cumulative: string | null }>;
+  totals: Record<string, string | null>;
+};
+
+function exactMoney(value: string | null | undefined, currency: string) {
+  if (value == null || currency === "XXX") return "—";
+  const [whole, cents] = value.replace(/^-/, "").split(".");
+  return (value.startsWith("-") ? "-" : "") + (currency === "USD" ? "$" : "¥")
+    + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + cents;
+}
+
+function cumulative(value: string | null | undefined, currency: string) {
+  if (value == null) return "—";
+  return <ToneValue tone={signedTone(value === "0.00" ? 0 : value.startsWith("-") ? -1 : 1)}>
+    {exactMoney(value,currency)}
+  </ToneValue>;
+}
 
 function reference(item?: PositionItem) {
   if (!item || item.direction === "UNKNOWN" || item.status === "数据不可用") return "数据不足";
@@ -33,14 +52,14 @@ function gain(value: number | null, currency: string) {
   return <ToneValue tone={signedTone(value)}>{money(value, currency)}</ToneValue>;
 }
 
-function CurrencyGroup({ balances, signals, loading, quotes, pricing, edit }: {
-  quotes: Quotes | null; pricing: boolean;
+function CurrencyGroup({ balances, signals, loading, valuation, pricing, edit }: {
+  valuation: Valuation | null; pricing: boolean;
   balances: Balance[]; signals: Map<string, PositionItem>; loading: boolean; edit: (symbol: string) => React.ReactNode;
 }) {
   const currency = balances[0].currency;
   const positions = balances.filter(p => p.quantity > 0).map(p => {
     const signal = signals.get(p.symbol);
-    const quote = quotes?.[p.symbol];
+    const quote = valuation?.quotes[p.symbol];
     const price = quote && quote.day >= p.last_day ? quote.close : null;
     const value = price == null ? null : price * p.quantity;
     return { ...p, signal, quote, price, value, pnl: value == null ? null : value - p.basis };
@@ -52,18 +71,22 @@ function CurrencyGroup({ balances, signals, loading, quotes, pricing, edit }: {
   return <section className="workspace-section">
     <SectionHeader title={currency === "CNY" ? "人民币 · CNY" : currency === "USD" ? "美元 · USD" : "币种待核对"} subtitle={positions.length + " 项持仓"} />
     <Metrics items={{
+      累计总盈亏: cumulative(valuation?.totals[currency], currency),
       持仓市值: money(total, currency), 持仓成本: money(basis, currency),
       浮动盈亏: gain(total == null ? null : total - basis, currency), 累计已实现盈亏: gain(realized, currency),
     }}/>
     {!!missing && <p className="ledger-note">{pricing ? "正在获取收盘价…" :
-      missing + " 项缺少最近一笔记录当日或之后的收盘价，暂不汇总市值和浮动盈亏。"}</p>}
-    {!!positions.length && <Records headers={["标的", "数量 / 均价", "收盘价", "市值 / 币种内占比", "浮动盈亏", "策略持仓", "操作"]}
+      missing + " 项缺少有效收盘价，暂不汇总市值、浮动盈亏和累计总盈亏。"}</p>}
+    {!!positions.length && <Records headers={["标的 / 数量", "摊薄成本价", "收盘价", "市值 / 币种内占比", "累计总盈亏", "策略持仓", "操作"]}
       rows={positions.map(p => [
-        <>{p.symbol}<small>{p.name}</small></>,
-        <>{decimal(p.quantity)}<small>{decimal(p.basis / p.quantity, 2)}</small></>,
+        <>{p.symbol} · {decimal(p.quantity)}<small>{p.name}</small></>,
+        <><strong>{exactMoney(valuation?.marks[p.symbol]?.adjusted, currency)}</strong>
+          <small>均价 {money(p.basis / p.quantity, currency)}</small></>,
         <>{p.price == null ? "—" : decimal(p.price, 2)}<small>{p.quote?.day}</small></>,
         <>{money(p.value, currency)}<small>{total && p.value != null ? percent(p.value / total * 100) : "—"}</small></>,
-        <>{gain(p.pnl, currency)}<small>{p.pnl == null ? "—" : percent(p.pnl / p.basis * 100, 2, true)}</small></>,
+        <><strong>{cumulative(valuation?.marks[p.symbol]?.cumulative, currency)}</strong>
+          <small>浮动 {gain(p.pnl, currency)} {p.pnl == null ? "" : percent(p.pnl / p.basis * 100, 2, true)}</small>
+          <small>已实现 {gain(p.realized, currency)}</small></>,
         loading ? "计算中…" : reference(p.signal),
         <div className="holding-actions">{edit(p.symbol)}
           <a href={"/research/cards?symbol="+encodeURIComponent(p.symbol)} aria-label={"复盘 "+p.symbol}>复盘</a>
@@ -79,7 +102,12 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
   const manual = view === "manual";
   const accounts = !!ledger.data?.account_books && !manual;
   const showManual = !!ledger.data && !accounts;
-  const quotes = useApiResource<Quotes>(showManual ? "/api/v1/holdings/quotes" : null, refreshKey + version);
+  const quotes = useApiResource<Valuation>(showManual ? "/api/v1/holdings/valuation" : null, refreshKey + version);
+  const oldServer = showManual && (quotes.error === "Not Found" || !!quotes.error?.includes("(404)"));
+  const legacy = useApiResource<Quotes>(oldServer ? "/api/v1/holdings/quotes" : null, refreshKey + version);
+  const valuation: Valuation | null = oldServer && legacy.data && ledger.data
+    ? { revision: ledger.data.revision, quotes: legacy.data, totals: {}, marks: {}, issues: [] }
+    : quotes.data?.revision === ledger.data?.revision ? quotes.data : null;
   const strategy = useApiResource<PositionsResponse>(showManual ? "/api/v1/position-watch" : null, refreshKey);
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
@@ -128,12 +156,16 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
       accounts ? <AccountPortfolio refreshKey={refreshKey} onRetry={onRetry} choices={book.choices} funds={view === "funds"}/> : <>
       <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
       {book.sandbox_imports && <ImportLab/>}
-      {quotes.error && <ErrorBlock message={"行情暂不可用 · " + quotes.error} onRetry={onRetry}/>}
+      <p className="ledger-note">累计总盈亏含浮动和已实现盈亏，按全部有效流水计算，含已清仓记录。摊薄成本价为累计净投入除以剩余数量，已计入交易费用。</p>
+      {valuation?.issues.map(issue => <p key={issue} role="alert">{issue}</p>)}
+      {quotes.data && !valuation && !quotes.loading && <ErrorBlock message="持仓流水已变化，请刷新估值" onRetry={onRetry}/>}
+      {oldServer && <p role="alert">当前后端版本较旧，重启后端后可查看摊薄成本价和累计总盈亏。</p>}
+      {(oldServer ? legacy.error : quotes.error) && <ErrorBlock message={"行情暂不可用 · " + (oldServer ? legacy.error : quotes.error)} onRetry={onRetry}/>}
       {strategy.error && <ErrorBlock message={"策略暂不可用 · " + strategy.error} onRetry={onRetry}/>}
       {["USD", "CNY", "XXX"].map(currency => {
         const balances = book.balances.filter(p => p.currency === currency);
         return balances.length ? <CurrencyGroup key={currency} balances={balances} signals={signals}
-          quotes={quotes.data} pricing={quotes.loading} loading={strategy.loading} edit={edit}/> : null;
+          valuation={valuation} pricing={quotes.loading || legacy.loading} loading={strategy.loading} edit={edit}/> : null;
       })}
       {!held && <section className="workspace-section">
         <SectionHeader title="从观察列表录入" subtitle="当前没有未平仓记录">

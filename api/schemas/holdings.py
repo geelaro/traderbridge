@@ -78,6 +78,19 @@ class Quote(BaseModel):
     close: float = Field(gt=0)
 
 
+class HoldingMark(BaseModel):
+    adjusted: str | None
+    cumulative: str | None
+
+
+class Valuation(BaseModel):
+    revision: int
+    quotes: dict[str, Quote]
+    marks: dict[str, HoldingMark]
+    totals: dict[str, str | None]
+    issues: list[str]
+
+
 class ReviewFields(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, str_max_length=3000)
     thesis: str = ""
