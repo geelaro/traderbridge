@@ -13,7 +13,7 @@ fn units(text: &str) -> Result<i128, &'static str> {
 }
 
 // Round half away from zero, once at the display boundary.
-fn cents(value: i128, divisor: i128) -> String {
+pub(super) fn cents(value: i128, divisor: i128) -> String {
     let n = (value.unsigned_abs() + divisor as u128 / 2) / divisor as u128;
     let sign = if value < 0 && n > 0 { "-" } else { "" };
     format!("{sign}{}.{:02}", n / 100, n % 100)

@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(holding_cycles, module)?)?;
     module.add_function(wrap_pyfunction!(intraday_report, module)?)?;
     module.add_function(wrap_pyfunction!(holding_totals, module)?)?;
     module.add_function(wrap_pyfunction!(holding_breakdown, module)?)?;
@@ -590,4 +591,46 @@ fn intraday_report(
     groups: Vec<pios_risk::intraday::Group>,
 ) -> PyResult<pios_risk::intraday::Report> {
     pios_risk::intraday::report(groups).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn holding_cycles<'py>(
+    py: Python<'py>,
+    entries: Vec<pios_risk::holding_cycles::Entry>,
+    closes: std::collections::HashMap<String, String>,
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
+    let cycles = pios_risk::holding_cycles::replay(entries).map_err(PyValueError::new_err)?;
+    let mut rows = Vec::with_capacity(cycles.len());
+    for cycle in cycles {
+        let mark = cycle
+            .mark(closes.get(&cycle.symbol).map(String::as_str))
+            .map_err(PyValueError::new_err)?;
+        let row = PyDict::new(py);
+        row.set_item("cycle_id", cycle.ids[0])?;
+        row.set_item("entry_ids", cycle.ids)?;
+        row.set_item("symbol", cycle.symbol)?;
+        row.set_item("opened", cycle.opened)?;
+        row.set_item("last", cycle.last)?;
+        row.set_item("closed", cycle.quantity == 0)?;
+        row.set_item(
+            "quantity",
+            format!(
+                "{}.{:06}",
+                cycle.quantity / 1_000_000,
+                cycle.quantity % 1_000_000
+            ),
+        )?;
+        row.set_item("sales", cycle.sales)?;
+        row.set_item("basis", mark.basis)?;
+        row.set_item("average", mark.average)?;
+        row.set_item("adjusted", mark.adjusted)?;
+        row.set_item("breakeven", mark.breakeven)?;
+        row.set_item("fees", mark.fees)?;
+        row.set_item("realized", mark.realized)?;
+        row.set_item("value", mark.value)?;
+        row.set_item("floating", mark.floating)?;
+        row.set_item("cumulative", mark.cumulative)?;
+        rows.push(row);
+    }
+    Ok(rows)
 }

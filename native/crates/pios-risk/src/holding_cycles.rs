@@ -1,4 +1,5 @@
 //! Replay one manual ledger in immutable entry order. Days are calendar ordinals.
+use super::holdings::cents;
 use pios_types::Money;
 use std::collections::HashMap;
 
@@ -15,6 +16,11 @@ pub struct Cycle {
     pub opened: u32,
     pub last: u32,
     pub quantity: i128,
+    // Products retain twelve decimal places, fees retain six.
+    basis: i128,
+    net: i128,
+    fees: i128,
+    pub sales: Vec<(i64, String)>,
 }
 
 fn units(text: &str) -> Result<i128, &'static str> {
@@ -66,10 +72,85 @@ pub fn replay(entries: Vec<Entry>) -> Result<Vec<Cycle>, &'static str> {
             }
             _ => return Err(INVALID),
         };
+        if kind != "split" {
+            let amount = q.checked_mul(p).ok_or(OVERFLOW)?;
+            cycle.fees = cycle.fees.checked_add(f).ok_or(OVERFLOW)?;
+            if kind == "sell" {
+                // Split quotient and remainder before multiplying to avoid overflow
+                // for large lots. A final sale always consumes all remaining basis.
+                let removed = if held == q {
+                    cycle.basis
+                } else {
+                    let remainder = (cycle.basis % held)
+                        .checked_mul(q)
+                        .and_then(|v| v.checked_add(held / 2))
+                        .ok_or(OVERFLOW)?;
+                    cycle.basis / held * q + remainder / held
+                };
+                cycle.basis -= removed;
+                cycle.net = cycle.net.checked_sub(amount).ok_or(OVERFLOW)?;
+                cycle.sales.push((id, money(amount - removed)));
+            } else {
+                cycle.basis = cycle.basis.checked_add(amount).ok_or(OVERFLOW)?;
+                cycle.net = cycle.net.checked_add(amount).ok_or(OVERFLOW)?;
+            }
+        }
         cycle.ids.push(id);
         cycle.last = day;
     }
     Ok(cycles)
+}
+
+fn money(value: i128) -> String {
+    cents(value, 10_000_000_000)
+}
+
+#[derive(Debug)]
+pub struct Mark {
+    pub basis: String,
+    pub average: Option<String>,
+    pub adjusted: Option<String>,
+    pub breakeven: Option<String>,
+    pub realized: String,
+    pub fees: String,
+    pub value: Option<String>,
+    pub floating: Option<String>,
+    pub cumulative: Option<String>,
+}
+
+impl Cycle {
+    pub fn mark(&self, close: Option<&str>) -> Result<Mark, &'static str> {
+        let value = match close {
+            _ if self.quantity == 0 => Some(0),
+            Some(price) => {
+                let p = units(price)?;
+                if p == 0 {
+                    return Err("无效收盘价");
+                }
+                Some(self.quantity.checked_mul(p).ok_or(OVERFLOW)?)
+            }
+            None => None,
+        };
+        let divisor = self.quantity.checked_mul(10_000).ok_or(OVERFLOW)?;
+        let per_share = |amount| (divisor > 0).then(|| cents(amount, divisor));
+        let outlay = self
+            .net
+            .checked_add(self.fees.checked_mul(SCALE).ok_or(OVERFLOW)?)
+            .ok_or(OVERFLOW)?;
+        Ok(Mark {
+            basis: money(self.basis),
+            average: per_share(self.basis),
+            adjusted: per_share(self.net),
+            breakeven: per_share(outlay),
+            realized: money(self.basis.checked_sub(self.net).ok_or(OVERFLOW)?),
+            fees: cents(self.fees, 10_000),
+            value: value.map(money),
+            floating: value.map(|v| money(v - self.basis)),
+            cumulative: value
+                .map(|v| v.checked_sub(outlay).map(money).ok_or(OVERFLOW))
+                .transpose()?,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -128,5 +209,75 @@ mod tests {
         }
         let split = replay(vec![a, row(2, "A", 3, "split", "2")]).unwrap();
         assert_eq!(split[0].quantity, 2 * SCALE);
+    }
+
+    #[test]
+    fn fee_and_profit_reconcile_across_cycles() {
+        let mut trades: Vec<Entry> = [
+            ("opening", "10", "100", "2"),
+            ("sell", "10", "90", "3"),
+            ("buy", "10", "100", "2"),
+            ("sell", "5", "104", "1"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, &(kind, q, p, f))| {
+            let mut trade = row(i as i64 + 1, "A", 1 + (i >= 2) as u32, kind, q);
+            trade.5 = p.into();
+            trade.6 = f.into();
+            trade
+        })
+        .collect();
+        let cycles = replay(trades.clone()).unwrap();
+        let closed = cycles[0].mark(None).unwrap();
+        assert_eq!(
+            (closed.average, closed.adjusted, closed.breakeven),
+            (None, None, None)
+        );
+        assert_eq!(closed.floating.as_deref(), Some("0.00"));
+        assert_eq!(closed.realized, "-100.00");
+        assert_eq!(closed.fees, "5.00");
+        assert_eq!(closed.cumulative.as_deref(), Some("-105.00"));
+        let active = &cycles[1];
+        let missing = active.mark(None).unwrap();
+        assert_eq!(
+            (missing.floating, missing.cumulative, missing.value),
+            (None, None, None)
+        );
+        let mark = active.mark(Some("110")).unwrap();
+        assert_eq!(mark.realized, "20.00");
+        assert_eq!(mark.fees, "3.00");
+        assert_eq!(mark.adjusted.as_deref(), Some("96.00"));
+        assert_eq!(mark.breakeven.as_deref(), Some("96.60"));
+        assert_eq!(mark.floating.as_deref(), Some("50.00"));
+        assert_eq!(mark.cumulative.as_deref(), Some("67.00"));
+        trades[2].2 = 1;
+        let same = replay(trades).unwrap();
+        assert_eq!(same.len(), 1);
+        let combined = same[0].mark(Some("110")).unwrap();
+        assert_eq!(combined.fees, "8.00");
+        assert_eq!(combined.cumulative.as_deref(), Some("-38.00"));
+    }
+
+    #[test]
+    fn weighted_basis_split_and_final_sale() {
+        let mut add = row(2, "A", 2, "buy", "1");
+        add.5 = "11".into();
+        let mut trades = vec![
+            row(1, "A", 1, "buy", "2"),
+            add,
+            row(3, "A", 2, "split", "2"),
+            row(4, "A", 2, "sell", "1"),
+        ];
+        let c = replay(trades.clone()).unwrap();
+        let m = c[0].mark(Some("10")).unwrap();
+        assert_eq!(m.basis, "25.83");
+        assert_eq!(m.average.as_deref(), Some("5.17"));
+        assert_eq!(m.realized, "4.83");
+        assert_eq!(m.cumulative.as_deref(), Some("29.00"));
+        trades.push(row(5, "A", 3, "sell", "5"));
+        let closed = replay(trades).unwrap()[0].mark(None).unwrap();
+        assert_eq!(closed.basis, "0.00");
+        assert_eq!(closed.realized, "29.00");
     }
 }
