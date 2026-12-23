@@ -54,3 +54,15 @@ def test_fractional_positions_negative_cost_and_overflow():
         core.holding_cycles(entries, {"A": "0"})
     with pytest.raises(ValueError):
         core.holding_cycles([(1, "A", 1, "buy", "9999999999999999", "9999999999999999", "0")], {})
+
+
+def test_summary_sums_unrounded_cycles_and_rejects_mixed_symbols():
+    rows = [(1, "KO", 1, "buy", "1", "1", "0.004"),
+            (2, "KO", 1, "sell", "1", "2", "0"),
+            (3, "KO", 2, "buy", "1", "1", "0.004")]
+    report = core.holding_summary(rows, {"KO": "2"})
+    assert report["combined"]["fees"] == "0.01"
+    assert report["combined"]["cumulative"] == "1.99"
+    assert report["current"]["cumulative"] == report["historical"]["cumulative"] == "1.00"
+    with pytest.raises(ValueError):
+        core.holding_summary(rows + [(4, "OTHER", 2, "buy", "1", "1", "0")], {})

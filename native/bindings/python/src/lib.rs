@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(holding_summary, module)?)?;
     module.add_function(wrap_pyfunction!(current_holdings, module)?)?;
     module.add_function(wrap_pyfunction!(holding_cycles, module)?)?;
     module.add_function(wrap_pyfunction!(intraday_report, module)?)?;
@@ -663,4 +664,22 @@ fn set_amounts(row: &Bound<'_, PyDict>, mark: pios_risk::holding_cycles::Mark) -
     row.set_item("floating", mark.floating)?;
     row.set_item("cumulative", mark.cumulative)?;
     Ok(())
+}
+
+#[pyfunction]
+fn holding_summary<'py>(
+    py: Python<'py>,
+    entries: Vec<pios_risk::holding_cycles::Entry>,
+    closes: std::collections::HashMap<String, String>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (cycles, marks) =
+        pios_risk::holding_cycles::summary(entries, &closes).map_err(PyValueError::new_err)?;
+    let result = PyDict::new(py);
+    for (key, mark) in ["historical", "current", "combined"].into_iter().zip(marks) {
+        let row = PyDict::new(py);
+        set_amounts(&row, mark)?;
+        result.set_item(key, row)?;
+    }
+    result.set_item("cycles", cycle_rows(py, cycles, &closes)?)?;
+    Ok(result)
 }

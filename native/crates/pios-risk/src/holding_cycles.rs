@@ -167,9 +167,34 @@ pub fn current(
 ) -> Result<(Vec<Cycle>, Mark), &'static str> {
     let mut cycles = replay(entries)?;
     cycles.retain(|c| c.quantity > 0);
+    let totals = aggregate(cycles.iter(), closes)?;
+    Ok((cycles, totals))
+}
+
+/// Caller groups trades by symbol (and thus currency) before replay.
+pub fn summary(
+    entries: Vec<Entry>,
+    closes: &HashMap<String, String>,
+) -> Result<(Vec<Cycle>, [Mark; 3]), &'static str> {
+    let cycles = replay(entries)?;
+    if cycles.iter().any(|c| c.symbol != cycles[0].symbol) {
+        return Err("标的汇总不允许混合标的");
+    }
+    let marks = [
+        aggregate(cycles.iter().filter(|c| c.quantity == 0), closes)?,
+        aggregate(cycles.iter().filter(|c| c.quantity > 0), closes)?,
+        aggregate(cycles.iter(), closes)?,
+    ];
+    Ok((cycles, marks))
+}
+
+fn aggregate<'a>(
+    cycles: impl Iterator<Item = &'a Cycle>,
+    closes: &HashMap<String, String>,
+) -> Result<Mark, &'static str> {
     let mut totals = Cycle::default();
     let mut value = Some(0_i128);
-    for c in &cycles {
+    for c in cycles {
         totals.basis = totals.basis.checked_add(c.basis).ok_or(OVERFLOW)?;
         totals.net = totals.net.checked_add(c.net).ok_or(OVERFLOW)?;
         totals.fees = totals.fees.checked_add(c.fees).ok_or(OVERFLOW)?;
@@ -181,7 +206,7 @@ pub fn current(
             _ => None,
         };
     }
-    Ok((cycles, totals.mark_value(value)?))
+    totals.mark_value(value)
 }
 
 #[cfg(test)]
@@ -282,6 +307,15 @@ mod tests {
         assert_eq!(mark.breakeven.as_deref(), Some("96.60"));
         assert_eq!(mark.floating.as_deref(), Some("50.00"));
         assert_eq!(mark.cumulative.as_deref(), Some("67.00"));
+        let (_, [history, open, total]) =
+            summary(trades.clone(), &HashMap::from([("A".into(), "110".into())])).unwrap();
+        assert_eq!(history.cumulative, closed.cumulative);
+        assert_eq!(open.cumulative, mark.cumulative);
+        assert_eq!(total.cumulative.as_deref(), Some("-38.00"));
+        assert_eq!(total.fees, "8.00");
+        let (_, [history, _, total]) = summary(trades.clone(), &HashMap::new()).unwrap();
+        assert_eq!(history.cumulative.as_deref(), Some("-105.00"));
+        assert!(total.cumulative.is_none());
         trades[2].2 = 1;
         let same = replay(trades).unwrap();
         assert_eq!(same.len(), 1);
