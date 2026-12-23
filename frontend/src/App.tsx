@@ -1,17 +1,20 @@
-import { useEffect, useState } from "react";
+import { lazy, useEffect, useState } from "react";
 import { Activity, ChartNoAxesCombined, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck, Wallet } from "lucide-react";
 import { useApiResource } from "./api";
 import { localToday } from "./format";
 import type { DecisionSummary, MarketState, PositionsResponse, SignalsResponse } from "./types";
 import MarketSection from "./today/MarketSection";
 import PositionsSection from "./today/PositionsSection";
-import HoldingsPage from "./holdings/HoldingsPage";
-import SettingsPage from "./settings/SettingsPage";
-import RiskPage from "./risk/RiskPage";
-import PerformancePage from "./performance/PerformancePage";
-import ResearchPage from "./research/ResearchPage";
 import { ProximitySection, SignalsSection } from "./today/SignalsSection";
 import SummaryBand from "./today/SummaryBand";
+
+import PageBoundary from "./components/PageBoundary";
+
+const HoldingsPage = lazy(() => import("./holdings/HoldingsPage"));
+const SettingsPage = lazy(() => import("./settings/SettingsPage"));
+const RiskPage = lazy(() => import("./risk/RiskPage"));
+const PerformancePage = lazy(() => import("./performance/PerformancePage"));
+const ResearchPage = lazy(() => import("./research/ResearchPage"));
 
 const pages = [
   { path: "/", title: "今日", icon: LayoutDashboard, component: null, dated: true },
@@ -71,7 +74,9 @@ export default function App() {
           </div>
         </div>
       </header>
-      {Page ? <Page targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} /> :
+      {Page ? <PageBoundary>
+        <Page targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} />
+      </PageBoundary> :
         <main className="main-content today-content">
           <h1 className="visually-hidden">今日</h1>
           <SummaryBand data={summary.data} loading={summary.loading} error={summary.error} onRetry={refresh} />
