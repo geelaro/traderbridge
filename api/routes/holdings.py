@@ -18,8 +18,10 @@ def assets(day: date | None = None, config=Depends(get_config)):
 @router.get("/holdings", response_model=Holdings)
 def portfolio(request: Request, response: Response, config=Depends(get_config), cache=Depends(get_cache)):
     response.headers["Cache-Control"] = "private, no-store"
+    setup = getattr(request.app.state, "owner_setup", None)
     return {**holdings.overview(config, cache, writable=getattr(request.state, "dashboard_role", None) != "reader"),
             "sandbox_imports": hasattr(request.app.state, "import_root"),
+            "account_setup": bool(setup and setup.available(request)),
             "account_books": (hasattr(request.app.state, "accounts_db")
                               and getattr(request.state, "dashboard_role", None) == "owner")}
 

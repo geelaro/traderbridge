@@ -134,6 +134,11 @@ _SCHEMA_DDL = [
 # ======================================================================
 
 
+def default_db_path() -> Path:
+    """Resolve the primary database without opening SQLite."""
+    return Path(os.getenv("TRADERBRIDGE_DB") or os.getenv("MYTRADER_DB") or "trading_data.db").resolve()
+
+
 class _CacheBase:
     """Shared connection lifecycle, schema init, commit control.
 
@@ -142,15 +147,7 @@ class _CacheBase:
     """
 
     def __init__(self, db_path: str | None = None):
-        if db_path is None:
-            # Resolution order: TRADERBRIDGE_DB (new) → MYTRADER_DB (legacy
-            # for pre-rename .env files / docker-compose) → default file.
-            db_path = (
-                os.environ.get("TRADERBRIDGE_DB")
-                or os.environ.get("MYTRADER_DB")
-                or "trading_data.db"
-            )
-        self.db_path = Path(db_path).resolve()
+        self.db_path = default_db_path() if db_path is None else Path(db_path).resolve()
         self._conn: Optional[sqlite3.Connection] = None
         self._batch_mode = False
         self._lock = threading.RLock()

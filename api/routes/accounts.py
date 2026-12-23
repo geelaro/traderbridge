@@ -1,10 +1,11 @@
-"""Owner-only endpoints for explicitly enabled local account books."""
+"""Local setup and owner-only endpoints for broker accounts."""
 
 import sqlite3
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request, Response
+from pydantic import SecretStr
 
 from api.dependencies import get_cache, get_config, get_provider
 from api.schemas.holdings import CurrentReport, IntradayChange, Review as CycleReview
@@ -30,6 +31,12 @@ from utils.env import load_toml
 
 router = APIRouter(prefix="/accounts")
 local = [Depends(local_actions.require_local)]
+
+
+@router.post("/setup", dependencies=local)
+def setup_owner(request: Request, password: SecretStr = Body(embed=True)):
+    request.app.state.owner_setup.configure(request, password.get_secret_value())
+    return {"message": "已启用券商账户，请用 owner 登录"}
 
 
 def owner_book(request: Request, response: Response):

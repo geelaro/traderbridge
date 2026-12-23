@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 .env
 *.db
+*.pios.db.owner
 *.db-shm
 *.db-wal
 logs/

@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 from utils.logging import AccessLogFilter
 from api.access import DashboardAccess
+from api.book_setup import LocalOwner, book_path
 from api.archive_scheduler import lifespan as archive_lifespan
 from api.today_warmup import warm_today
 from api.dependencies import get_cache, get_config, get_provider
@@ -67,19 +68,16 @@ def mount_dashboard(application: FastAPI, dist: Path) -> None:
 def create_app() -> FastAPI:
     """Keep middleware and dependency overrides local to each application."""
     application = FastAPI(title="TraderBridge Local API", version="1.0.0", lifespan=lifespan)
-    application.add_middleware(DashboardAccess)
+    path = book_path()
+    setup = LocalOwner(path) if path else None
+    application.state.owner_setup = setup
+    application.add_middleware(DashboardAccess, setup=setup)
     application.add_api_route("/api/v1/health", health, methods=["GET"])
     for section in (today, holdings, research, performance, risk, settings):
         application.include_router(section.router, prefix="/api/v1")
-    accounts_db = os.getenv("TRADERBRIDGE_ACCOUNTS_DB")
-    if accounts_db and os.getenv("TRADERBRIDGE_SANDBOX") != "1":
+    if path:
         from api.routes.accounts import router
-        path = Path(accounts_db)
-        if (not path.is_absolute() or not path.resolve().name.endswith(".pios.db")
-                or any(path.resolve() == Path(os.environ[key]).resolve()
-                       for key in ("TRADERBRIDGE_DB", "MYTRADER_DB") if os.getenv(key))):
-            raise RuntimeError("分户账本须使用独立的 .pios.db 绝对路径")
-        application.state.accounts_db = path.resolve()
+        application.state.accounts_db = path
         application.include_router(router, prefix="/api/v1")
     mount_dashboard(application, Path(__file__).resolve().parents[1] / "frontend" / "dist")
     return application

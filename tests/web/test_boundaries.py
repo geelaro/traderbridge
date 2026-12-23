@@ -7,9 +7,20 @@ from api.main import app
 def test_only_explicit_non_trading_writes():
     from fastapi.routing import iter_route_contexts
 
+    account_actions = (
+        "", "/setup", "/assign", "/{account}/preview", "/{account}/confirm", "/{account}/undo",
+        "/{account}/cycles", "/{account}/intraday", "/funds/preview", "/funds/confirm", "/funds/undo",
+        "/wealth/preview", "/wealth/confirm", "/wealth/exposure", "/wealth/stress/preview",
+        "/wealth/stress/confirm", "/budget/preview", "/budget/confirm", "/decisions/size",
+        "/decisions/preview", "/decisions/confirm", "/opportunity-reviews/preview",
+        "/opportunity-reviews/confirm", "/sim-orders/preview", "/sim-orders/confirm",
+        "/sim-plans/preview", "/sim-plans/confirm", "/sim-plans/{plan_id}/check",
+        "/journal/preview", "/journal/confirm",
+    )
     assert {(route.path, method) for route in iter_route_contexts(app.routes)
             if (route.path or "").startswith("/api/v1/")
             for method in route.original_route.methods - {"GET", "HEAD"}} == {
+        *(("/api/v1/accounts" + action, "POST") for action in account_actions),
         ("/api/v1/config/watchlist", "POST"),
         ("/api/v1/holdings", "POST"),
         ("/api/v1/holdings/correct", "POST"),
@@ -43,3 +54,20 @@ def test_api_does_not_import_ui_or_trading_layers():
                 ) for alias in node.names), path
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 assert node.func.attr != "submit_order", path
+
+
+def test_account_routes_require_owner_except_local_setup():
+    from fastapi.routing import iter_route_contexts
+
+    from api.routes.accounts import owner_book
+    from api.services.local_actions import require_local
+
+    for route in iter_route_contexts(app.routes):
+        if not (route.path or "").startswith("/api/v1/accounts"):
+            continue
+        endpoint = route.original_route
+        guards = {dep.call for dep in endpoint.dependant.dependencies}
+        if "POST" in endpoint.methods:
+            assert require_local in guards, route.path
+        if route.path != "/api/v1/accounts/setup":
+            assert owner_book in guards, route.path

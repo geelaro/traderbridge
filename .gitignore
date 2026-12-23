@@ -26,6 +26,7 @@ output/
 
 # DB
 *.db
+*.pios.db.owner
 *.db-shm
 *.db-wal
 *.pios.db-journal

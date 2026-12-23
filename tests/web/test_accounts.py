@@ -67,7 +67,8 @@ def test_access_and_isolation(book, monkeypatch):
     monkeypatch.delenv("TRADERBRIDGE_SANDBOX")
     monkeypatch.delenv("TRADERBRIDGE_ACCOUNTS_DB")
     with connect() as c:
-        assert c.get(BASE).status_code == 404
+        # Default path is enabled, but no account data is accessible before login.
+        assert c.get(BASE).status_code == 403
     for path in ("x.pios.db", str(book.with_suffix(".sqlite")), str(book)):
         monkeypatch.setenv("TRADERBRIDGE_ACCOUNTS_DB", path)
         monkeypatch.setenv("TRADERBRIDGE_DB", str(book))
