@@ -13,19 +13,34 @@ sys.path.insert(0, str(ROOT))
 from utils.bootstrap import setup_runtime
 setup_runtime()
 
+from analysis.briefing_delta import content_digest
+from data.research_links import verify_links
 from data.ledger_backup import backup, compare_accounts, restore
 
 
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog="compare --accounts 恢复副本.pios.db 当前账本.pios.db 只读比对，退出码 0 一致、1 有差异、2 失败。",
+        epilog="compare --accounts 恢复副本.pios.db 当前账本.pios.db 或 verify-links --accounts 分户账本.pios.db 研究库.db。"
+               "退出码 0 一致、1 有差异或无引用、2 失败。",
     )
-    parser.add_argument("action", choices=["backup", "restore", "compare"])
+    parser.add_argument("action", choices=["backup", "restore", "compare", "verify-links"])
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--accounts", action="store_true", help="使用独立分户账本格式")
     args = parser.parse_args()
+    if args.action == "verify-links":
+        if not args.accounts or not args.source.name.endswith(".pios.db"):
+            parser.error("核对请使用 verify-links --accounts 分户账本.pios.db 研究库.db")
+        try:
+            report = verify_links(args.source, args.target, content_digest=content_digest)
+        except (ValueError, LookupError, TypeError, AttributeError, ArithmeticError, OSError, sqlite3.Error):
+            parser.error("核对失败，请检查两个库的路径、版本及数据完整性")
+        print(json.dumps(report))
+        if not any(r["checked"] for r in report.values()) or any(
+                r["missing"] or r["mismatch"] for r in report.values()):
+            raise SystemExit(1)
+        return
     if args.action == "compare":
         if not args.accounts or not all(p.name.endswith(".pios.db") for p in (args.source, args.target)):
             parser.error("比对请使用 --accounts 恢复副本.pios.db 当前账本.pios.db")

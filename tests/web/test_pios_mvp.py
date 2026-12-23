@@ -346,3 +346,57 @@ def test_interrupted_upgrade_and_separate_v8_rollback(book, tmp_path, monkeypatc
         assert audit(c, day) == baseline
         assert c.get(BASE + "/journal").json()["history"] == []
     assert book.read_bytes() == upgraded
+
+
+def test_verify_restored_research_links(book, tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+    from scripts import ledger_backup as cli
+
+    pytest.importorskip("pios_core")
+    source = tmp_path / "research.db"
+
+    def deny(*args, **kwargs):
+        pytest.fail("Link verification attempted a broker or outbound connection")
+
+    monkeypatch.setattr("broker.futu.FutuBroker.__init__", deny)
+    monkeypatch.setattr("broker.mock.MockBroker.__init__", deny)
+    with connect() as c, monkeypatch.context() as network:
+        network.setattr(socket.socket, "connect", deny)
+        c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=source)
+        exercise(c)
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["ledger_backup", "verify-links", "--accounts", str(book), str(source)])
+
+    def verify(code):
+        before = book.read_bytes(), source.read_bytes()
+        if code:
+            with pytest.raises(SystemExit) as exc:
+                cli.main()
+            assert exc.value.code == code
+        else:
+            cli.main()
+        assert before == (book.read_bytes(), source.read_bytes())
+        output = capsys.readouterr().out
+        assert "GOOGL" not in output and str(book) not in output
+        return json.loads(output)
+
+    expected = {key: dict(checked=count, missing=0, mismatch=0)
+                for key, count in (("opportunities", 2), ("evidence", 3), ("briefings", 1))}
+    assert verify(0) == expected
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute("""INSERT INTO opportunities SELECT asset_id,horizon,2,recorded_at,payload
+                      FROM opportunities WHERE horizon='medium'""")
+    assert verify(0) == expected
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute("DELETE FROM opportunities WHERE horizon='short'")
+        db.execute("UPDATE opportunities SET recorded_at='different' WHERE version=1")
+        db.execute("DELETE FROM research_evidence WHERE rowid=(SELECT min(rowid) FROM research_evidence)")
+        db.execute("UPDATE research_evidence SET recorded_at='different'")
+        db.execute("UPDATE research_briefings SET content='changed'")
+    assert verify(1) == dict(opportunities=dict(checked=2, missing=1, mismatch=1),
+                             evidence=dict(checked=3, missing=1, mismatch=2),
+                             briefings=dict(checked=1, missing=0, mismatch=1))
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute("DROP TABLE research_briefings")
+    assert verify(1)["briefings"] == dict(checked=1, missing=1, mismatch=0)

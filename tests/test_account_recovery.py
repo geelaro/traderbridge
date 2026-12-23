@@ -275,3 +275,16 @@ def test_compare_registration_order_and_schema_only(book, tmp_path, monkeypatch,
         cli.main()
     assert exc.value.code == 1
     assert json.loads(capsys.readouterr().out)["reordered"]
+
+
+def test_verify_links_no_references_or_invalid_source(book, tmp_path, monkeypatch, capsys):
+    source = tmp_path / "research.db"
+    monkeypatch.setattr(sys, "argv", ["ledger_backup", "verify-links", "--accounts", str(book), str(source)])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2 and not source.exists()
+    source.touch()
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    assert all(not row["checked"] for row in json.loads(capsys.readouterr().out).values())
