@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { postLocal, useApiResource } from "../api";
 import { ErrorBlock, LoadingBlock } from "../components/Shared";
 import type { Account } from "../wealth/PlanEditor";
@@ -161,7 +161,7 @@ function OrderRow({order,alias,done}:{order:Order;alias:string;done:Done}) {
   </article>;
 }
 
-function Ledger() {
+export function Ledger({refreshKey = 0, children}: {refreshKey?: number; children?: ReactNode}) {
   const [count,reload] = useState(0);
   const [editing,edit] = useState(false);
   const [message,notify] = useState("");
@@ -170,12 +170,13 @@ function Ledger() {
     window.addEventListener("sim-order-saved",refresh);
     return ()=>window.removeEventListener("sim-order-saved",refresh);
   },[]);
-  const {data,loading,error} = useApiResource<Book>("/api/v1/"+root,count);
+  const {data,loading,error} = useApiResource<Book>("/api/v1/"+root,count + refreshKey);
   if (loading) return <LoadingBlock rows={1}/>;
   if (!data) return <ErrorBlock message={error ?? "模拟记录读取失败"} onRetry={refresh}/>;
   const done = (msg:string)=>{edit(false); notify(msg); refresh();};
   const alias = (id:string)=>data.accounts.find(a=>a.id===id)?.alias ?? id;
   return <>
+    {children}
     <p>全部期限 · 美元 · 新加坡时间。仅模拟，不影响实账和在途预算。</p>
     {message && <p role="status">{message}</p>}
     {!data.accounts.length || !data.symbols.length ? <p>请先登记账户，并在观察列表添加美元标的。</p> : editing ? <Entry kind="unmatched" book={data} done={done} close={()=>edit(false)}/>

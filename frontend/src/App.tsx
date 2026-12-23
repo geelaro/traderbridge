@@ -64,7 +64,7 @@ export default function App() {
               aria-current={page === item ? "page" : undefined}><item.icon size={16} aria-hidden="true"/>{item.title}</a>)}
           </nav>
           <div className="header-controls">
-            {page.dated && !["/risk", "/risk/report", "/performance/decisions", "/research/signals", "/research/reviews", "/research/knowledge"].includes(path) && <label className="date-control" title="选择分析日期"><span>分析日期</span>
+            {page.dated && !["/risk", "/risk/report", "/performance/decisions", "/research/signals", "/research/execution", "/research/reviews", "/research/knowledge"].includes(path) && <label className="date-control" title="选择分析日期"><span>分析日期</span>
               <input type="date" value={targetDate} max={today} onChange={(event) => event.target.value && setTargetDate(event.target.value)} aria-label="分析日期" />
             </label>}
             <button type="button" className={`icon-button refresh-button${isLoading ? " is-loading" : ""}`} onClick={refresh} title="刷新全部数据" aria-label="刷新全部数据" aria-busy={isLoading}><RefreshCw size={18} aria-hidden="true" /></button>

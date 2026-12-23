@@ -20,6 +20,7 @@ import ForwardReturns from "./ForwardReturns";
 import SignalHistory from "./SignalHistory";
 import PortfolioResearch from "./PortfolioResearch";
 
+const Execution = lazy(() => import("./Execution"));
 const Coverage = lazy(() => import("./Coverage"));
 const Company = lazy(() => import("./Company"));
 const Evidence = lazy(() => import("./Evidence"));
@@ -156,6 +157,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/coverage","宏观与行业",Coverage],
     ["/research/company","公司深研",Company],
     ["/research/opportunities","机会池",Opportunities],
+    ["/research/execution","交易执行",Execution],
     ["/research/reviews","认知复盘",ReviewPage],
     ["/research/knowledge","个人知识库",KnowledgePage],
     ["/research","单标回测",SingleResearch],

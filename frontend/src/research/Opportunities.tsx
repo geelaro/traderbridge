@@ -148,6 +148,7 @@ function Pool({targetDate,refreshKey,onRetry}:Props) {
   return <section className="evidence opportunities">
     <div className="ev-heading"><h2>机会池</h2>
       <p>仅供研究 · 不占用预算，不提交订单</p>
+      <a href="/wealth">返回投资总览</a>
     </div>
     {message && <p role="status">{message}</p>}
     {edit && data.can_edit ? <Editor board={data} horizon={horizon} prior={edit.prior} today={targetDate}

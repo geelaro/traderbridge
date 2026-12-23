@@ -123,11 +123,11 @@ export default function WealthPage() {
   return <div className="pios" onKeyDown={e=>{if(e.key==="Escape"&&menu){toggle(false);trigger.current?.focus()}}}>
     <header><button ref={trigger} aria-expanded={menu} aria-label="导航" onClick={()=>toggle(!menu)}>☰</button>PERSONAL INVESTMENT OS</header>
     <aside className={menu?"w-open":""}><b>PIOS</b><small>个人投资操作系统</small>
-      <nav>
+      <nav aria-label="投资总览导航">
         <button disabled={busy} aria-current={view==="home"?"page":undefined} onClick={()=>navigate(false)}>全局仪表盘</button>
         <button disabled={busy} aria-current={view!=="home"?"page":undefined} onClick={()=>navigate(true)}>财富战略</button>
-        <a href="/research/catalog">投资研究</a><button disabled>投资决策 · 待接入</button>
-        <button disabled>交易执行 · 待接入</button><a href="/research/reviews">认知复盘</a>
+        <a href="/research/catalog">投资研究</a><a href="/research/opportunities">投资决策</a>
+        <a href="/research/execution">交易执行</a><a href="/research/reviews">认知复盘</a>
         <a href="/research/knowledge">个人知识库</a><a href="/settings">系统设置</a>
       </nav><a href="/">返回工作台 ↗</a>
     </aside>

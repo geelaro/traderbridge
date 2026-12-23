@@ -1,0 +1,20 @@
+.execution a { color: var(--accent); text-underline-offset: 3px; }
+.execution .sim-plan { border-bottom: 0; padding-block: 20px 0; margin-block: 20px; }
+.execution h3 { margin-bottom: 4px; }
+.execution-list { margin-top: 16px; }
+.execution-event {
+  display: grid;
+  grid-template-columns: 148px 112px 84px minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.execution-event time, .execution-state { color: var(--muted); font-size: 13px; }
+.execution-event small { display: block; }
+@media (max-width: 760px) {
+  .execution-event { grid-template-columns: 1fr auto; }
+  .execution-event time { grid-column: 1 / -1; }
+  .execution-event > div { grid-column: 1 / -1; }
+}
+.execution-orders-title { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 20px; }
+.execution-history h3 { scroll-margin-top: 110px; }
