@@ -1,0 +1,23 @@
+.trip-board {font-variant-numeric:tabular-nums}
+.trip-board select {padding:7px 12px;border:1px solid var(--line);border-radius:6px;background:white;color:var(--ink)}
+.trip-board h3 {font-size:15px;margin:16px 0 8px}
+.trip-board [role=alert] {color:var(--red)}
+.trip-board [role=status] {color:var(--accent)}
+.trip-day {padding:12px 0;border-top:1px solid var(--line);font-size:14px}
+.trip-day .holding-actions span {color:var(--muted);font-size:13px}
+.trip-day .holding-actions button {margin-left:auto}
+.trip-match {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;padding:10px 0;overflow-wrap:anywhere}
+.trip-match small {display:block;color:var(--muted);margin-top:4px;font-size:12px}
+.trip-dialog {width:min(840px,94vw)}
+.trip-dialog p {margin:0}
+.trip-input {display:grid;grid-template-columns:2fr 2fr 1fr auto;align-items:end;gap:10px}
+.trip-input label {display:grid;gap:5px}
+.trip-input :is(select,input) {min-width:0}
+.trip-dialog :is(button,select,input):focus-visible,.trip-board select:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:850px) {
+  .trip-match,.trip-input {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .trip-match>div:first-child {grid-column:1/-1}
+  .trip-match small {display:inline-block;margin-left:5px}
+  .trip-input label:nth-child(-n+2) {grid-column:1/-1}
+  .trip-dialog footer {flex-wrap:wrap}
+}

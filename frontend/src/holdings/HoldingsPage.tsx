@@ -9,6 +9,7 @@ import type { PositionItem, PositionsResponse } from "../types";
 import { decimal, kinds, type Balance, type Book, type Entry } from "./book";
 import { ImportLab } from "./ImportLab";
 import { EntryDialog } from "./EntryDialog";
+import { Intraday } from "./Intraday";
 import { AccountPortfolio } from "./AccountPortfolio";
 
 type Quotes = Record<string, { day: string; close: number }>;
@@ -186,6 +187,7 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
         <Records headers={["标的", "名称", "币种", "策略持仓", "操作"]} empty="暂无可录入的标的，请核对观察列表和资产资格"
           rows={choices.map(a => [a.symbol, a.name, a.currency, strategy.loading ? "计算中…" : reference(signals.get(a.symbol)), edit(a.symbol)])}/>
       </section>}
+      {!!book.history.length && <Intraday key={book.revision} revision={book.revision}/> }
       {!!book.history.length && <section className="workspace-section">
         <SectionHeader title="持仓流水" subtitle="修改后按原顺序重算 · 仅最后一笔有效记录可撤销"/>
         {notice && <p className="ledger-note" role="status">{notice}</p>}
