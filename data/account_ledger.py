@@ -161,6 +161,22 @@ def accounts(db):
     return [dict(row) for row in db.execute("SELECT * FROM pios_accounts ORDER BY rowid")]
 
 
+def assignment_state(db, account, symbol):
+    """Match holdings.revision for raw broker rows without materializing all trades."""
+    row = db.execute("""
+        SELECT count(e.id) + count(e.undone_at)
+        FROM pios_accounts a LEFT JOIN pios_entries e ON e.account_id=a.id
+        WHERE a.id=? GROUP BY a.id""", (account,)).fetchone()
+    if row is None:
+        raise LedgerConflict("未知账户")
+    overlaps = {}
+    for owner, alias, entry_id in db.execute("""
+            SELECT a.id,a.alias,e.id FROM pios_entries e JOIN pios_accounts a ON a.id=e.account_id
+            WHERE e.symbol=? AND e.undone_at IS NULL ORDER BY a.rowid,e.id""", (symbol,)):
+        overlaps.setdefault(owner, (alias, []))[1].append(entry_id)
+    return row[0], overlaps
+
+
 def history(db, account):
     if not db.execute("SELECT 1 FROM pios_accounts WHERE id=?", (account,)).fetchone():
         raise LedgerConflict("未知账户")

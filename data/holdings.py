@@ -31,12 +31,14 @@ def ledger(path, *, writing=False):
         yield db
 
 
-def entries(db):
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_entry_edits'").fetchone():
-        return [dict(row) for row in db.execute("SELECT * FROM manual_entries ORDER BY id")]
-    return [dict(row) for row in db.execute("""
-        SELECT e.*, (SELECT count(*) FROM manual_entry_edits m WHERE m.entry_id=e.id) AS edit_count
-        FROM manual_entries e ORDER BY e.id""")]
+def entries(db, *, symbol=None):
+    fields = "e.*"
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_entry_edits'").fetchone():
+        fields += ", (SELECT count(*) FROM manual_entry_edits m WHERE m.entry_id=e.id) AS edit_count"
+    query = f"SELECT {fields} FROM manual_entries e"
+    if symbol is not None:
+        query += " WHERE e.symbol=?"
+    return [dict(row) for row in db.execute(query + " ORDER BY e.id", () if symbol is None else (symbol,))]
 
 
 def imported_ids(db):
@@ -144,9 +146,10 @@ def record(db, change):
         balances(entries(db))  # Any invalid trade rolls back the transaction.
 
 
-def review_history(db, day):
+def review_history(db, day, *, symbol=None):
     return [dict(row) for row in db.execute(
-        "SELECT * FROM manual_reviews WHERE day <= ? ORDER BY day DESC, id DESC", (day,))]
+        "SELECT * FROM manual_reviews WHERE day <= ? AND (? IS NULL OR symbol=?) ORDER BY day DESC, id DESC",
+        (day, symbol, symbol))]
 
 
 def append_review(db, change, position):
@@ -186,11 +189,12 @@ def init_cycle_reviews(db):
         fields TEXT NOT NULL, snapshot TEXT NOT NULL, entries TEXT NOT NULL)""")
 
 
-def cycle_notes(db, day):
+def cycle_notes(db, day, *, symbol=None):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='manual_cycle_reviews' AND type='table'").fetchone():
         return []
     return [dict(row, entries=json.loads(row["entries"]), **json.loads(row["snapshot"]))
-            for row in db.execute("SELECT * FROM manual_cycle_reviews WHERE day<=? ORDER BY day DESC,id DESC", (day,))]
+            for row in db.execute("""SELECT * FROM manual_cycle_reviews WHERE day<=? AND (? IS NULL OR symbol=?)
+                                    ORDER BY day DESC,id DESC""", (day, symbol, symbol))]
 
 
 def append_cycle_note(db, change, cycle, entries):

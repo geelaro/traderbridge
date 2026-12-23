@@ -7,11 +7,12 @@ def _decode(value):
     return None if pairs is None else [tuple(row) for row in pairs]
 
 
-def selections(db):
+def selections(db, *, symbol=None):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_intraday'").fetchone():
         return {}
     rows = db.execute("""SELECT symbol, day, version, pairs FROM manual_intraday
-                       WHERE id IN (SELECT max(id) FROM manual_intraday GROUP BY symbol, day)""")
+                       WHERE id IN (SELECT max(id) FROM manual_intraday
+                                    WHERE ? IS NULL OR symbol=? GROUP BY symbol, day)""", (symbol, symbol))
     return {(s, d): (version, _decode(pairs)) for s, d, version, pairs in rows}
 
 

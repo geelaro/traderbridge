@@ -10,25 +10,22 @@ from utils.env import load_toml
 
 
 def _snapshot(manual, db, account, symbol):
-    history = account_ledger.history(db, account)
-    if symbol in account_origins.links(db):
+    revision, others = account_ledger.assignment_state(db, account, symbol)
+    if account_origins.is_assigned(db, symbol):
         raise HTTPException(409, "该标的已归户，请刷新持仓")
-    if any(r["symbol"] == symbol and not r["cancelled"] for r in history):
+    if account in others:
         raise HTTPException(409, "目标账户已有该标的流水，不能重复迁入。请先核对两边的成交。")
     config = load_toml(local_actions.WATCHLIST)
     if symbol not in {a["symbol"].strip().upper() for a in config.get("watchlist", [])}:
         raise HTTPException(409, "请先将该标的加入观察列表")
-    rows = [r for r in holdings.entries(manual) if r["symbol"] == symbol]
+    rows = holdings.entries(manual, symbol=symbol)
     if not any(not r["cancelled"] for r in rows):
         raise HTTPException(409, "没有可归户的有效流水")
     cutoff = date.max.isoformat()
-    others = {a["id"]: (a["alias"], trades) for a in account_ledger.accounts(db) if a["id"] != account
-              if (trades := [r["id"] for r in account_ledger.history(db, a["id"])
-                             if r["symbol"] == symbol and not r["cancelled"]])}
-    return dict(rows=rows, others=others, target=holdings.revision(history), config=local_actions.revision(config),
-                notes=[n for n in holdings.cycle_notes(manual, cutoff) if n["symbol"] == symbol],
-                legacy=[n for n in holdings.review_history(manual, cutoff) if n["symbol"] == symbol],
-                pairs={d: v for (s, d), v in intraday.selections(manual).items() if s == symbol})
+    return dict(rows=rows, others=others, target=revision, config=local_actions.revision(config),
+                notes=holdings.cycle_notes(manual, cutoff, symbol=symbol),
+                legacy=holdings.review_history(manual, cutoff, symbol=symbol),
+                pairs={d: v for (_, d), v in intraday.selections(manual, symbol=symbol).items()})
 
 
 def transfer(path, cache, account, symbol, token):

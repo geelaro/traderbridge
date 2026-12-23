@@ -93,18 +93,23 @@ def record(db, account, symbol, batch, source):
 
 
 def context(db, account, rows, cutoff):
-    legacy, saved = [], {}
+    legacy, saved, edits = [], {}, {}
     if enabled(db):
         for symbol, raw in db.execute("SELECT symbol,snapshot FROM pios_origins WHERE account_id=?", (account,)):
             snapshot = json.loads(raw)
             legacy.extend(n for n in snapshot["legacy"] if n["day"] <= cutoff)
-            for row in rows:
-                if row["symbol"] == symbol:
-                    row["edit_count"] = snapshot["edits"].get(str(row["id"]), 0)
+            edits[symbol] = snapshot["edits"]
             for day, (version, pairs) in snapshot["pairs"].items():
                 saved[symbol, day] = version, None if pairs is None else [tuple(p) for p in pairs]
-        for symbol, day, version, raw in db.execute(
-                "SELECT symbol,day,version,pairs FROM pios_pairs WHERE account_id=? ORDER BY id", (account,)):
+        for row in rows:
+            changes = edits.get(row["symbol"])
+            if changes is not None:
+                row["edit_count"] = changes.get(str(row["id"]), 0)
+        # Only the last saved choice overrides an imported pairing, including resets.
+        for symbol, day, version, raw in db.execute("""
+                SELECT symbol,day,version,pairs FROM pios_pairs WHERE id IN (
+                    SELECT max(id) FROM pios_pairs WHERE account_id=? GROUP BY symbol,day
+                )""", (account,)):
             pairs = json.loads(raw)
             saved[symbol, day] = version, None if pairs is None else [tuple(p) for p in pairs]
     return legacy, saved
