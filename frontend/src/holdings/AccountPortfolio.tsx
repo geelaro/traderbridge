@@ -5,12 +5,13 @@ import { Records } from "../components/Records";
 import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
 import { signedTone } from "../format";
 import { decimal, accountKinds as kinds, type AccountKind as Kind, type Book } from "./book";
+import { AssignHolding } from "./AssignHolding";
 import { FundsPanel } from "./FundsPanel";
 import { AccountEditor, label, type Account, type Action, type Balance } from "./AccountEditor";
 
 type Flow = { day: string; kind: Kind; external_id: string; source_line: number; cancelled: number;
   price: string; fee: string; quantity: string; realized: string | null };
-type Portfolio = { accounts: (Account & { entries?: Flow[]; cancelled_symbols: string[] })[]; balances: Balance[]; assets: Record<string, Book["choices"][number]> };
+type Portfolio = { assigned:Record<string,string>; accounts: (Account & { entries?: Flow[]; cancelled_symbols: string[] })[]; balances: Balance[]; assets: Record<string, Book["choices"][number]> };
 const endpoint = "/api/v1/accounts";
 
 function Amounts({ row }: { row: Balance }) {
@@ -42,7 +43,7 @@ function Flows({ symbol, account, onRetry, cancelledOnly = false }: {
       rows={(latest.entries ?? []).filter(e => !cancelledOnly || e.cancelled).reverse().map(e => [
         e.day, kinds[e.kind], e.kind === "split" ? "× " + e.quantity : decimal(Number(e.quantity)),
         e.kind === "split" ? "—" : decimal(Number(e.price), 2),
-        e.kind === "opening" ? "已含" : decimal(Number(e.fee), 2),
+        e.kind === "opening" && !Number(e.fee) ? "已含" : decimal(Number(e.fee), 2),
         e.realized === null || e.cancelled ? "—" : decimal(Number(e.realized), 2),
         <>{e.external_id}<small>第 {e.source_line} 行</small></>, e.cancelled ? "已撤销" : "有效",
       ])}/>
@@ -85,8 +86,8 @@ function Holding({ row, data, accounts, onRetry }: {
   </div>;
 }
 
-export function AccountPortfolio({ refreshKey, onRetry, choices, funds }: {
-  refreshKey: number; onRetry: () => void; choices: Book["choices"]; funds: boolean;
+export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original, analysis }: {
+  refreshKey: number; onRetry: () => void; choices: Book["choices"]; funds: boolean; original:Book["balances"]; analysis:(account:Account)=>React.ReactNode;
 }) {
   const [version, setVersion] = useState(0);
   const [action, setAction] = useState<Action | null>(null);
@@ -109,6 +110,7 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds }: {
     setSearch("");
     setVersion(n => n + 1);
   }
+  const pending = original.filter(b=>!Object.hasOwn(data.assigned,b.symbol));
   const accounts = data.accounts.filter(a => !filter || filter === a.account);
   const balances = filter ? accounts[0]?.balances ?? [] : data.balances;
   const empty = accounts.filter(a => !a.balances.length);
@@ -128,10 +130,11 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds }: {
       </>}
     </div>
     {action && <AccountEditor key={action} action={action} accounts={data.accounts} initial={filter}
-      choices={choices} assets={data.assets} close={() => setAction(null)} saved={saved}/>}
+      choices={action==="register" && pending.length ? [] : choices} assets={data.assets} close={() => setAction(null)} saved={saved}/>}
     {message && <p role="status" className="account-success">{message}</p>}
+    {!!pending.length && <AssignHolding key={pending.map(p=>p.symbol).join(",")} pending={pending} accounts={data.accounts} saved={saved}/>}
     {!data.accounts.length ? <EmptyState title="尚未登记券商账户" detail="无需连接券商。登记账户后，可手动录入观察列表中的标的或导入 CSV。"/> : <>
-    <p className="ledger-note">仅汇总券商账本，金额按标的原币显示。展开标的可查看各户成本和流水。</p>
+    <p className="ledger-note">按原币汇总已归户持仓。成本含买入费用，已实现盈亏已扣费用。选择账户可查看周期分析和复盘。</p>
     <div className="book-tools">
       <select aria-label="筛选券商账户" value={filter} onChange={e => { setFilter(e.target.value); setHistory(""); }}>
         <option value="">全部账户（{data.accounts.length}）</option>
@@ -152,6 +155,10 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds }: {
     </div>
     {selected && <Flows key={selected.key + ":" + selected.account.revision} account={selected.account}
       symbol={selected.symbol} onRetry={onRetry} cancelledOnly/>}
+    {filter && accounts[0] && <>
+      <a href={"/research/cards?account="+filter}>查看 {label(accounts[0])} 的持仓复盘</a>
+      {accounts[0].balances.some(b=>Number(b.quantity)>0) && analysis(accounts[0])}
+    </>}
     {!!empty.length && <p className="ledger-note">{empty.map(label).join("、")} 暂无有效流水，汇总仅覆盖已录入部分。</p>}
     <SectionHeader title={filter ? "账户持仓" : "合并持仓"} subtitle={rows.length + " 个标的"}/>
     {!rows.length ? <EmptyState title={search ? "没有匹配的标的" : "暂无持仓"}

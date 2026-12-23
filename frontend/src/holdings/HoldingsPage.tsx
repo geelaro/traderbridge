@@ -11,6 +11,7 @@ import { ImportLab } from "./ImportLab";
 import { EntryDialog } from "./EntryDialog";
 import { LedgerRows } from "./LedgerRows";
 import { Intraday } from "./Intraday";
+import type {Account} from "./AccountEditor";
 import { AccountPortfolio } from "./AccountPortfolio";
 
 type Totals = {
@@ -47,9 +48,9 @@ function reference(item?: PositionItem) {
   </>;
 }
 
-function CurrencyGroup({positions, totals, names, signals, loading, edit}: {
+function CurrencyGroup({positions, totals, names, signals, loading, edit, account}: {
   positions: Cycle[]; totals?: Totals; names: Map<string,string>;
-  signals: Map<string, PositionItem>; loading:boolean; edit:(symbol:string)=>React.ReactNode;
+  signals: Map<string, PositionItem>; loading:boolean; account?:string; edit?:(symbol:string)=>React.ReactNode;
 }) {
   const currency=positions[0].currency;
   const amount=(n?:string|null)=>exactMoney(n,currency);
@@ -73,19 +74,38 @@ function CurrencyGroup({positions, totals, names, signals, loading, edit}: {
           <small>浮动 {profit(p.floating)} {p.floating && Number(p.basis)>0 ? percent(Number(p.floating)/Number(p.basis)*100,2,true) : ""}</small>
           <small>已实现毛盈亏 {profit(p.realized)}</small><small>交易费用 {amount(p.fees)}</small></>,
         loading ? "计算中…" : reference(signals.get(p.symbol)),
-        <div className="holding-actions">{edit(p.symbol)}
-          <a href={"/research/cards?symbol="+encodeURIComponent(p.symbol)} aria-label={"复盘 "+p.symbol}>复盘</a>
+        <div className="holding-actions">{edit?.(p.symbol)}
+          <a href={"/research/cards?"+(account?"account="+account+"&":"")+"symbol="+encodeURIComponent(p.symbol)} aria-label={"复盘 "+p.symbol}>复盘</a>
         </div>,
       ])}/>
   </section>;
 }
 
+function AccountAnalysis({account,choices,onRetry,refreshKey}:{
+  account:Account;choices:Book["choices"];onRetry:()=>void;refreshKey:number;
+}) {
+  const {data,loading,error}=useApiResource<Current>("/api/v1/accounts/"+account.account+"/current",refreshKey);
+  const strategy=useApiResource<PositionsResponse>("/api/v1/position-watch", refreshKey);
+  if(loading)return <LoadingBlock/>;
+  if(!data || data.revision!==account.revision)return <ErrorBlock message={error??"流水已变化，请刷新"} onRetry={onRetry}/>;
+  const names=new Map(choices.map(a=>[a.symbol,a.name]));
+  const signals=new Map(strategy.data?.items.map(item=>[item.symbol,item]));
+  return <>
+    <p className="ledger-note">当前周期按成交价计算成本，费用单列，累计盈亏已扣费。</p>
+    {["USD","CNY","XXX"].map(currency=>{
+      const positions=data.cycles.filter(p=>p.currency===currency);
+      return positions.length ? <CurrencyGroup key={currency} positions={positions} names={names} signals={signals}
+        totals={data.totals[currency]} loading={strategy.loading}
+        account={account.account}/> : null;
+    })}
+  </>;
+}
+
 export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
   const [version, setVersion] = useState(0);
   const ledger = useApiResource<Book>("/api/v1/holdings", refreshKey + version);
-  const [view, setView] = useState<"positions" | "funds" | "manual">("positions");
-  const manual = view === "manual";
-  const accounts = !!ledger.data?.account_books && !manual;
+  const [view, setView] = useState<"positions" | "funds">("positions");
+  const accounts = !!ledger.data?.account_books;
   const showManual = !!ledger.data && !accounts;
   const report = useApiResource<Current>(showManual ? "/api/v1/holdings/current" : null, refreshKey + version);
   const current = report.data?.revision === ledger.data?.revision ? report.data : null;
@@ -123,20 +143,21 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
       {book?.account_books && <div className="segmented-control" role="group" aria-label="账本来源">
         <button className={view === "positions" ? "active" : ""} aria-pressed={view === "positions"} onClick={() => setView("positions")}>券商合并</button>
         <button className={view === "funds" ? "active" : ""} aria-pressed={view === "funds"} onClick={() => setView("funds")}>资金与负债</button>
-        <button className={manual ? "active" : ""} aria-pressed={manual} onClick={() => setView("manual")}>手工账本</button>
       </div>}
       {showManual && <button className="primary-button" disabled={!choices.length} onClick={() => setSelected(choices[0].symbol)}>
         <Plus size={16}/>录入持仓</button>}
     </div>
     {ledger.loading ? <LoadingBlock/> : !book ? <ErrorBlock message={ledger.error ?? "无法读取持仓"} onRetry={onRetry}/> :
-      accounts ? <AccountPortfolio refreshKey={refreshKey} onRetry={onRetry} choices={book.choices} funds={view === "funds"}/> : <>
+      accounts ? <AccountPortfolio refreshKey={refreshKey} onRetry={onRetry} choices={book.choices} funds={view === "funds"}
+        original={book.balances} analysis={a=><AccountAnalysis key={a.account+":"+a.revision} account={a}
+          choices={book.choices} onRetry={onRetry} refreshKey={refreshKey}/>}/> : <>
       <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
       {!book.account_books && !book.sandbox_imports && <details className="ledger-note">
         <summary>如何手动添加多个券商账户？</summary>
         <p>分户账本支持手动登记券商和持仓，无需券商凭据。请用所有者账户登录。若尚未启用，请在本机设置
           <code> TRADERBRIDGE_OWNER_PASSWORD </code>和 <code>TRADERBRIDGE_ACCOUNTS_DB</code>，
           为后者指定独立的 .pios.db 文件绝对路径，重启 API 后进入「券商合并」。</p>
-        <p>分户账本与当前手工账本独立，原持仓不会自动转入。</p>
+        <p>原持仓可逐个预览并归入券商账户，原始记录保留。</p>
       </details>}
       {book.sandbox_imports && <ImportLab/>}
       {notice && <p role="status" className="ledger-note">{notice}</p>}

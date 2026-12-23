@@ -2,6 +2,7 @@
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
+import sqlite3
 
 from fastapi import HTTPException
 
@@ -164,3 +165,14 @@ def _build(config, day, provider, rows, notes, legacy, saved):
         entry["currency"] = asset_for(assets, entry["symbol"], day)["currency"]
     return dict(target_date=day, revision=holdings.revision(rows), items=items,
                 history=list(reversed(by_id.values())), summaries=summaries, pending=pending, orphaned=orphaned)
+
+
+def sources(path):
+    if not path.exists():
+        return []
+    try:
+        with account_ledger.transaction(path) as db:
+            return [dict(account=a["id"], alias=a["alias"], broker=a["broker"])
+                    for a in account_ledger.accounts(db)]
+    except (sqlite3.Error, holdings.LedgerConflict) as exc:
+        raise HTTPException(409, "分户账本不可用，请核对配置") from exc

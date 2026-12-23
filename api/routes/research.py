@@ -319,6 +319,14 @@ def decision_cards() -> dict:
     return {"files": files}
 
 
+@router.get("/decision-cards/sources", dependencies=[Depends(private_research)])
+def review_sources(request: Request):
+    path = getattr(request.app.state, "accounts_db", None)
+    if path is None or getattr(request.state, "dashboard_role", None) != "owner":
+        return {"enabled": False, "accounts": []}
+    return {"enabled": True, "accounts": cycle_reviews.sources(path)}
+
+
 @router.get("/decision-cards/cycles", dependencies=[Depends(private_research)])
 def cycle_cards(request: Request, target_date: date | None = Query(default=None, alias="date"),
                 config=Depends(get_config), cache=Depends(get_cache), provider=Depends(get_provider)):

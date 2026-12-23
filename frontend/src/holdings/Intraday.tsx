@@ -49,8 +49,8 @@ function InvalidPairs({day}:{day:Day}) {
   </>;
 }
 
-export function ReviewDay({day,currency,writable,revision,saved}:{
-  day:Day; currency:string; writable:boolean; revision:number; saved:()=>void;
+export function ReviewDay({day,currency,writable,revision,saved,account}:{
+  day:Day; currency:string; writable:boolean; account?:string; revision:number; saved:()=>void;
 }) {
   const [editing,edit]=useState(false);
   return <div className="trip-day">
@@ -62,13 +62,13 @@ export function ReviewDay({day,currency,writable,revision,saved}:{
         </button>}
     </div>
     {day.issue?<InvalidPairs day={day}/>:<Details day={day}/>}
-    {editing && <Editor day={day} currency={currency} revision={revision} close={()=>edit(false)}
+    {editing && <Editor account={account} day={day} currency={currency} revision={revision} close={()=>edit(false)}
       saved={()=>{edit(false);saved()}}/>}
   </div>;
 }
 
-function Editor({day,currency,revision,close,saved}:{
-  day:Day;currency:string;revision:number;close:()=>void;saved:()=>void;
+function Editor({day,currency,revision,close,saved,account}:{
+  day:Day;currency:string;account?:string;revision:number;close:()=>void;saved:()=>void;
 }) {
   const ref=useRef<HTMLDialogElement>(null);
   const [pairs,setPairs]=useState<Link[]>(()=>day.pairs.map(({buy_id,sell_id,quantity})=>({buy_id,sell_id,quantity})));
@@ -84,7 +84,7 @@ function Editor({day,currency,revision,close,saved}:{
   async function submit(selection:Link[]|null,save=false){
     setBusy(true);setError("");
     try {
-      const result=await postLocal<{day:Day;totals:Totals}>(endpoint,{
+      const result=await postLocal<{day:Day;totals:Totals}>(account?"accounts/"+account+"/intraday":endpoint,{
         symbol:day.symbol,day:day.day,revision,version:day.version,pairs:selection,save,
       });
       if(save) saved();

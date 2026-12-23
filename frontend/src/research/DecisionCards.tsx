@@ -3,7 +3,7 @@ import { ReviewLedger } from "../holdings/LedgerRows";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { submitLocal, useApiResource } from "../api";
-import { decimal, kinds, type Entry } from "../holdings/book";
+import { decimal, accountKinds as kinds, type Entry, type AccountKind } from "../holdings/book";
 import { money, percent, shortDate, signedTone } from "../format";
 import { Metrics, Records } from "../components/Records";
 import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
@@ -29,7 +29,7 @@ type Card = Result & {
 };
 type Summary = {symbol:string;currency:string;historical:Result;current:Result;combined:Result;intraday:{net:string}};
 type Book = {
-  items:Card[]; revision:number; target_date:string; history:Entry[]; summaries:Summary[];
+  account?:string; archive?:boolean; items:Card[]; revision:number; target_date:string; history:Entry[]; summaries:Summary[];
   pending:Note[]; writable:boolean; orphaned:(Day & {currency:string})[];
 };
 type Quote = {
@@ -52,7 +52,7 @@ function Editor({card, book, close, saved}: {card: Card; book: Book; close: () =
       if (!String(values.reason).trim()) { setError("请填写本次判断及理由"); return; }
       setBusy(true);
       try {
-        await submitLocal("decision-cards", {symbol: card.symbol, day: book.target_date,
+        await submitLocal(book.account?"accounts/"+book.account+"/cycles":"decision-cards", {symbol: card.symbol, day: book.target_date,
           revision: book.revision, cycle_id: card.cycle_id, previous_id: card.previous_id, fields: values});
         saved();
       } catch (err) { setError((err as Error).message); setBusy(false); }
@@ -147,16 +147,16 @@ function Review({book,card,saved}:{book:Book;card:Card;saved:()=>void}) {
     </section>
     <section className="workspace-section">
       <SectionHeader title="真实持仓流水" subtitle={"周期 #"+card.cycle_id+" · "+rows.length+" 笔"}/>
-      <ReviewLedger ids={ids} revision={book.revision} saved={saved}/>
+      {!book.account && !book.archive && <ReviewLedger ids={ids} revision={book.revision} saved={saved}/>}
       <Records headers={["日期","类型","数量","单价","交易费用","已实现毛盈亏"]} rows={rows.map(row=>[
-        row.day,kinds[row.kind],decimal(row.quantity),decimal(row.price,2),decimal(row.fee,2),sales.get(row.id),
+        row.day,kinds[row.kind as AccountKind],decimal(Number(row.quantity)),decimal(Number(row.price),2),decimal(Number(row.fee),2),sales.get(row.id),
       ])}/>
     </section>
     <section className="workspace-section trip-board">
       <SectionHeader title="做 T 明细" subtitle={"净收益 "+card.intraday.totals.net+" · 仅作归因，已计入交易结果"}/>
       {!card.intraday.days.length && <p className="ledger-note">此周期没有可配对的成交。</p>}
       {card.intraday.days.map(d=><ReviewDay key={d.day} day={d} currency={card.currency}
-        writable={book.writable} revision={book.revision} saved={saved}/>)}
+        account={book.account} writable={book.writable} revision={book.revision} saved={saved}/>)}
     </section>
     {editing && <Editor card={card} book={book} close={()=>setEditing(false)} saved={saved}/>}
   </article>;
@@ -201,7 +201,7 @@ function CycleBook({book,focus,saved}:{book:Book;focus?:number;saved:(id?:number
       <p className="ledger-note">原流水已变化或旧记录跨越多个周期。以下记录保留原值，未自动归入其他周期。</p>
       {book.pending.map(n=><Snapshot key={String(n.legacy)+n.id} note={n}/>)}
       {book.orphaned.map(o=><ReviewDay key={o.symbol+o.day} day={o} currency={o.currency}
-        writable={book.writable} revision={book.revision} saved={()=>saved(card?.cycle_id)}/>)}
+        account={book.account} writable={book.writable} revision={book.revision} saved={()=>saved(card?.cycle_id)}/>)}
     </details>}
     {!book.items.length?<EmptyState title="截至该日暂无真实持仓记录" detail="请先录入持仓或切换分析日期。"/>:<>
       <div className="review-toolbar">
@@ -228,13 +228,30 @@ function CycleBook({book,focus,saved}:{book:Book;focus?:number;saved:(id?:number
 export default function DecisionCards({targetDate,refreshKey,onRetry}:ViewProps) {
   const [version,reload]=useState(0);
   const [focus,remember]=useState<{day:string;id:number}>();
-  const {data,loading,error}=useApiResource<Book>("/api/v1/decision-cards/cycles?date="+targetDate,refreshKey+version);
+  const sources=useApiResource<{enabled:boolean;accounts:{account:string;broker:string;alias:string}[]}>(
+    "/api/v1/decision-cards/sources",refreshKey);
+  const [choice,choose]=useState(new URLSearchParams(location.search).get("account"));
+  const accounts=sources.data?.accounts??[];
+  const account=choice===""?"":(accounts.find(a=>a.account===choice)??accounts[0])?.account??"";
+  const archive=!!sources.data?.enabled && !account;
+  const url=account?"/api/v1/accounts/"+account+"/cycles?day=":"/api/v1/decision-cards/cycles?date=";
+  const {data,loading,error}=useApiResource<Book>(sources.data?url+targetDate:null,refreshKey+version);
   return <section className="reviews">
     <SectionHeader title="真实持仓复盘卡" subtitle={"截至 "+targetDate}>
       <a className="secondary-button" href="/holdings">管理真实持仓</a>
     </SectionHeader>
-    {loading?<LoadingBlock/>:!data?<ErrorBlock message={error??"复盘卡不可用"} onRetry={onRetry}/>:
-      <CycleBook key={targetDate} book={data} focus={focus?.day===targetDate?focus.id:undefined}
+    {sources.data?.enabled && <div className="book-tools">
+      <select aria-label="复盘账户" value={account} onChange={e=>{choose(e.target.value);remember(undefined)}}>
+        {accounts.map(a=><option key={a.account} value={a.account}>{a.broker} · {a.alias}</option>)}
+        <option value="">原手工记录（只读）</option>
+      </select>
+      {archive && <span>原记录保留归户前的历史。请在真实持仓页归户后继续复盘。</span>}
+    </div>}
+    {sources.error?<ErrorBlock message={sources.error} onRetry={onRetry}/>:
+      sources.loading || loading || (data && (data.account??"")!==account)?<LoadingBlock/>:
+      !data?<ErrorBlock message={error??"复盘卡不可用"} onRetry={onRetry}/>:
+      <CycleBook key={targetDate+account} book={archive?{...data,writable:false,archive:true}:data}
+        focus={focus?.day===targetDate?focus.id:undefined}
         saved={id=>{remember(id?{day:targetDate,id}:undefined);reload(v=>v+1)}}/>}
   </section>;
 }
