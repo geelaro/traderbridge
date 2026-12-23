@@ -1,6 +1,8 @@
 import {lazy, Suspense, useEffect, useRef, useState, type FormEvent} from "react";
 import {postLocal, useApiResource} from "../api";
 import {ErrorBlock, LoadingBlock} from "../components/Shared";
+import "./evidence.css";
+import "./simulationPlan.css";
 import "./opportunityReviews.css";
 const Journal=lazy(()=>import("./Journal"));
 const scenarios={bear:"悲观",base:"基准",bull:"乐观"};
