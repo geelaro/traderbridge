@@ -207,7 +207,7 @@ def test_eight_steps_offline_and_restore(book, tmp_path, monkeypatch):
 def test_restart_without_native_extension_preserves_receipts_and_orders(book, tmp_path, monkeypatch):
     """R14B: cold-start the API without the extension and again with it."""
     from .rollback_server import cold_api
-    from .test_accounts import OWNER, READER
+    from .test_accounts import OWNER, READER, movement
     import sys
     from api.services.briefing_preview import PreviewUnavailable, preview as manual
     from data import briefings
@@ -239,6 +239,8 @@ def test_restart_without_native_extension_preserves_receipts_and_orders(book, tm
         day = exercise(original)
         baseline = state(original)
         focus = read(original, "/api/v1/research/focus")
+        deposit = movement(baseline[FUNDS]["history"][0]["account_id"], "deposit", 10, "pending-deposit", day=day)
+        unconfirmed = preview(original, FUNDS, deposit)
         feed = read(original, PLANS + "/notices")
         assert [event["started"]["status"] for event in feed["events"]] == ["alert", "blocked"]
         plan = baseline[ORDERS]["orders"][0]["plan"]
@@ -260,6 +262,14 @@ def test_restart_without_native_extension_preserves_receipts_and_orders(book, tm
                 assert restarted.get(BASE, auth=None).status_code == 401
                 assert restarted.get(ORDERS, auth=READER).status_code == 403
                 assert read(restarted, "/api/v1/research/focus") == focus
+                # Use a valid local request so the token, not the origin guard, rejects the replay.
+                headers = {"Origin": str(restarted.base_url).rstrip("/"), "X-TraderBridge-Action": "confirm"}
+                replay = restarted.post(FUNDS + "/confirm", json=unconfirmed, headers=headers)
+                assert replay.status_code == 409 and "过期" in replay.json()["detail"]
+                if missing:
+                    fresh = restarted.post(FUNDS + "/preview", json=deposit, headers=headers)
+                    assert fresh.status_code == 200 and fresh.json()["token"]
+                    unconfirmed = {"token": fresh.json()["token"]}
                 assert state(restarted) == baseline
                 assert read(restarted, PLANS, decision_id=plan["decision_id"]) == checks
                 if missing:
