@@ -3,6 +3,7 @@ pub mod allocation;
 pub mod evidence;
 pub mod exposure;
 pub mod holdings;
+pub mod intraday;
 pub mod performance;
 pub mod research;
 pub mod sim_notices;

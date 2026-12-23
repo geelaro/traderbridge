@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(intraday_report, module)?)?;
     module.add_function(wrap_pyfunction!(holding_totals, module)?)?;
     module.add_function(wrap_pyfunction!(holding_breakdown, module)?)?;
     module.add_function(wrap_pyfunction!(reconcile_fills, module)?)?;
@@ -582,4 +583,11 @@ fn sim_notice_runs(
     checks: Vec<pios_risk::sim_notices::Check>,
 ) -> PyResult<Vec<pios_risk::sim_notices::Run>> {
     pios_risk::sim_notices::runs(&checks).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn intraday_report(
+    groups: Vec<pios_risk::intraday::Group>,
+) -> PyResult<pios_risk::intraday::Report> {
+    pios_risk::intraday::report(groups).map_err(PyValueError::new_err)
 }

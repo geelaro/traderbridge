@@ -17,9 +17,9 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.15.0
-pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs','holding_totals','holding_breakdown')); print(m.__version__)"
-pipenv run pytest tests/web/test_holdings.py tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.16.0
+pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs','holding_totals','holding_breakdown','intraday_report')); print(m.__version__)"
+pipenv run pytest tests/web/test_intraday.py tests/web/test_holdings.py tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
 
 - `daily_grid` 是默认构建目标。它沿用独立进程和 TBG1，默认回测仍走 Python。
@@ -80,3 +80,5 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 0.14.0 增加 `holding_totals`。同一币种按标的传入收盘价与全部有效手工流水，数量、价格、费用使用最多六位小数，乘积保留十二位，输出按分四舍五入。累计净投入等于期初及买入支出减卖出收入再加全部费用，除以剩余数量得到摊薄成本价。累计总盈亏等于市值减累计净投入。清仓后保留盈亏，重新开仓继续累计。缺价不汇总，撤销流水不参与。仅含已录入交易，不含未录入股息、税费及预估退出费用。
 
 0.15.0 手工账本使用 `holding_breakdown`。期初、买入、卖出单价均不含单列费用。摊薄成本价为（期初金额 + 买入成交额 − 卖出成交额）÷ 剩余数量。累计总盈亏为浮动盈亏加已实现毛盈亏再扣全部有效流水的费用，费用按标的和币种分别汇总。缺价时保留费用和摊薄成本。已含在旧期初单价中的费用无法推断，保留原值。历史复盘快照不重写。旧接口 `holding_totals` 保持 0.14 的含费口径。
+
+0.16.0 增加 `intraday_report`。每次只处理一个币种，每组为同标的、同交易日的有效买卖，按流水编号递增。每笔输入编号、是否买入、数量、单价、费用，后三项为最多六位小数的十进制字符串。金额乘积保留十二位，按累计配对量比例将费用四舍五入到百万分之一，前后累计值相减得到本次分摊。全部配完时恰好等于原费用。净收益率按含费买入金额计算，四舍五入到 0.01 个百分点。每组按顺序输出买卖编号、数量、买卖费用、毛收益、净收益和净收益率，并列出未配数量。错误组单独报告，不计入汇总。该函数不改变任何持仓成本。
