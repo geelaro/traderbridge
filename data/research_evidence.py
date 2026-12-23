@@ -69,3 +69,19 @@ def visible_revisions(db, cutoff, record_ids):
                 AND published_at<=? AND acquired_at<=? AND recorded_at<=? ORDER BY id,version""",
                               (*batch, cutoff, cutoff, cutoff)):
             yield _decode(row)
+
+
+def notice_revisions(path, cutoff):
+    """Read all visible revisions in one snapshot without retaining evidence text."""
+    if not path.exists():
+        return
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_evidence'").fetchone():
+            return
+        rows = db.execute("""SELECT id,version,recorded_at,payload FROM research_evidence
+                             WHERE published_at<=? AND acquired_at<=? AND recorded_at<=?
+                             ORDER BY id,version""", (cutoff, cutoff, cutoff))
+        for row in rows:
+            yield _decode(row)

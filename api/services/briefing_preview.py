@@ -5,6 +5,7 @@ from analysis.briefing_delta import CHECKS, compare, content_digest
 from api.schemas.briefing_reviews import Assessment
 from api.schemas.briefings import SGT
 from api.schemas.evidence import Revision
+from api.services.evidence_notices import NoticesUnavailable, active_notices
 from data import briefing_reviews as reviews, research_evidence
 
 
@@ -33,30 +34,6 @@ def _assessment(review, row, baseline=None):
         raise PreviewUnavailable("人工核对与简报版本不一致")
     return dict(revision=review["revision"], saved_at=review["saved_at"],
                 assessment=Assessment.model_validate(review["assessment"]).model_dump(mode="json"))
-
-
-def _alerts(db, stamp, claims, since):
-    try:
-        import pios_core as core
-    except ImportError:
-        core = None
-    if getattr(core, "API_VERSION", None) != 1 or not callable(getattr(core, "evidence_notices", None)):
-        raise PreviewUnavailable("证据提醒需要 pios_core 0.12.0 或更新版本")
-    ids = [item["id"] for item in claims]
-    revisions = list(research_evidence.visible_revisions(db, stamp, ids))
-    fields = ("id", "asset_id", "source", "version", "status", "reliability")
-    rows = [tuple(item[key] for key in fields) for item in revisions]
-    notices = []
-    for index, active in core.evidence_notices(rows):
-        latest = revisions[index]
-        issues = []
-        for kind, start in active:
-            first = revisions[start]
-            if since is None or first["recorded_at"] > since:
-                issues.append(dict(kind=kind, first_version=first["version"], recorded_at=first["recorded_at"]))
-        if issues:
-            notices.append(dict(id=latest["id"], version=latest["version"], issues=issues))
-    return dict(since=since, notices=notices)
 
 
 def preview(path, day, slot, version, *, as_of=None, alerts=False, alerts_since=None):
@@ -97,7 +74,11 @@ def preview(path, day, slot, version, *, as_of=None, alerts=False, alerts_since=
             claims.append(claim.model_dump(mode="json"))
         extra = {}
         if alerts or since is not None:
-            extra["alerts"] = _alerts(db, stamp, claims, since)
+            revisions = research_evidence.visible_revisions(db, stamp, [item["id"] for item in claims])
+            try:
+                extra["alerts"] = active_notices(revisions, since)
+            except NoticesUnavailable as exc:
+                raise PreviewUnavailable(str(exc)) from exc
     issues = []
     if slot == "14:00" and not base:
         issues.append("缺少晨报基线")

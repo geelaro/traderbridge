@@ -1,3 +1,7 @@
+import sqlite3
+import sys
+
+import pytest
 from datetime import datetime
 
 from api.services import evidence
@@ -80,3 +84,49 @@ def test_invalid_evidence_and_access(client):
                    dict(recorded_at="2025-01-01T00:00:00Z")):
         assert c.post(URL+"/preview", json=dict(item=dict(FACT, **change))).status_code == 422
     assert not c.path.exists()
+
+
+ALERTS = URL + "/alerts"
+
+
+def test_alerts_only_report_active_issues_at_cutoff(client, monkeypatch):
+    pytest.importorskip("pios_core")
+    c = client
+    now = "2026-01-05T09:00:00+08:00"
+    monkeypatch.setattr(evidence, "_now", lambda: datetime.fromisoformat(now))
+    assert c.get(ALERTS).json()["notices"] == []
+    assert not c.path.exists()
+    item = dict(FACT, status="missing")
+    first = c.post(URL+"/confirm", json=propose(c, item)).json()
+    now = "2026-01-05T10:00:00+08:00"
+    change = dict(item, reliability="low", reason="更新")
+    token = propose(c, change, id=first["id"], previous=1)
+    second = c.post(URL+"/confirm", json=token).json()
+    before = c.path.read_bytes()
+    old = c.get(ALERTS, params={"as_of": "2026-01-05T01:00:00Z"}, auth=READER)
+    assert "no-store" in old.headers["Cache-Control"]
+    missing = dict(kind="missing", first_version=1, recorded_at=datetime.fromisoformat(first["recorded_at"]).isoformat(timespec="microseconds"))
+    low = dict(kind="low", first_version=2, recorded_at=datetime.fromisoformat(second["recorded_at"]).isoformat(timespec="microseconds"))
+    assert old.json()["notices"] == [dict(id=first["id"], version=1, issues=[missing])]
+    recent = c.get(ALERTS, params={"since": first["recorded_at"]})
+    assert recent.json()["notices"] == [dict(id=first["id"], version=2, issues=[low])]
+    assert missing in c.get(ALERTS).json()["notices"][0]["issues"]
+    assert c.path.read_bytes() == before
+    now = "2026-01-05T11:00:00+08:00"
+    token = propose(c, dict(FACT, reason="恢复"), id=first["id"], previous=2)
+    assert c.post(URL+"/confirm", json=token).status_code == 200
+    assert c.get(ALERTS).json()["notices"] == []
+    with sqlite3.connect(c.path) as db:
+        db.execute("DELETE FROM research_evidence WHERE version=2")
+    assert c.get(ALERTS).status_code == 409
+
+
+def test_alerts_validation_and_unavailable_core(client, monkeypatch):
+    assert client.get(ALERTS, auth=None).status_code == 401
+    for params in [dict(as_of="2026-01-05T09:01:02"), dict(as_of="2099-01-01T00:00:00Z"),
+                   dict(as_of="2026-01-01T00:00:00Z", since="2026-01-02T00:00:00Z")]:
+        assert client.get(ALERTS, params=params).status_code == 422
+    monkeypatch.setitem(sys.modules, "pios_core", None)
+    assert client.get(ALERTS).status_code == 503
+    assert client.get(URL, params=dict(day=DAY)).status_code == 200
+    assert not client.path.exists()

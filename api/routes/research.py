@@ -6,6 +6,7 @@ from typing import Literal
 
 from fastapi import Request, Response, APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+from pydantic import AwareDatetime
 
 from api.schemas.opportunities import Opportunity
 from api.services import opportunities
@@ -101,6 +102,12 @@ def evidence_board(request: Request, day: date,
                    record_id: evidence_schema.RecordId | None = None, cache=Depends(get_cache)):
     writable = getattr(request.state, "dashboard_role", None) != "reader"
     return evidence.board(cache.db_path, day, minute, record_id, writable)
+
+
+@router.get("/research/evidence/alerts", dependencies=[Depends(private_research)])
+def evidence_alerts(as_of: AwareDatetime | None = None, since: AwareDatetime | None = None,
+                    cache=Depends(get_cache)):
+    return evidence.alerts(cache.db_path, as_of, since)
 
 
 @router.post("/research/evidence/preview", response_model=evidence_schema.Preview, dependencies=_research_write)

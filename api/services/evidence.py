@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from api.schemas.briefings import SGT
 from api.services import local_actions
+from api.services.evidence_notices import NoticesUnavailable, active_notices
 from data import briefings, research_evidence as store
 from data.research_catalog import UNIVERSE
 
@@ -50,6 +51,21 @@ def board(path, day, minute, record_id, writable):
     rows = _query(store.read, path, _stamp(cutoff), record_id)
     return dict(cutoff=cutoff, can_edit=writable and day == now.date() and minute is None,
                 assets=ASSETS, rows=rows)
+
+
+def alerts(path, as_of=None, since=None):
+    now = _now()
+    cutoff = as_of or now
+    if cutoff > now or (since is not None and since > cutoff):
+        raise HTTPException(422, "提醒起点不能晚于截止时间，截止时间不能晚于当前时间")
+    stamp = _stamp(cutoff)
+    try:
+        report = active_notices(store.notice_revisions(path, stamp), _stamp(since) if since else None)
+    except NoticesUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except (sqlite3.Error, ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
+        raise HTTPException(409, "证据版本或状态异常，请核对研究库") from exc
+    return dict(cutoff=stamp, **report)
 
 
 def _check_link(path, item):
