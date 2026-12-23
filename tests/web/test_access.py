@@ -19,7 +19,7 @@ def secured(monkeypatch):
 
 def test_credentials_required_before_validation(secured):
     assert secured.get("/api/v1/health").status_code == 200
-    for path in ("/", "/api/v1/decision-cards", "/api/v1/holdings", "/openapi.json"):
+    for path in ("/", "/api/v1/decision-cards", "/api/v1/decision-cards/cycles", "/api/v1/holdings", "/openapi.json"):
         denied = secured.get(path)
         assert denied.status_code == 401
         assert "Basic" in denied.headers["www-authenticate"]

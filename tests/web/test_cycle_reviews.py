@@ -89,3 +89,45 @@ def test_manual_cycle_backup_keeps_edits_pairs_and_notes(client, sample, tmp_pat
             return ledger_backup._snapshot(db, ledger_backup.TABLES + (
                 "manual_entry_edits", "manual_intraday", "manual_cycle_reviews"))
     assert snapshot(path) == snapshot(copy)
+
+
+def test_repeated_exits_same_day_rebuy_and_distinct_currencies(client, sample):
+    for rev, (symbol, day, kind, qty, price) in enumerate([
+        ("KO", DAY, "sell", 5, 110), ("KO", DAY, "buy", 1, 90), ("KO", DAY, "sell", 1, 91),
+        ("600519", DAY, "buy", 1, 500), ("KO", "2025-02-05", "buy", 1, 101),
+    ], 4):
+        assert client.post(URL, json=dict(OPEN, symbol=symbol, day=day, kind=kind, quantity=qty,
+                                          price=price, revision=rev)).is_success
+    at_exit = report(client)
+    ko = [r for r in at_exit["items"] if r["symbol"] == "KO"]
+    assert [r["entry_ids"] for r in ko] == [[1, 2], [3, 4, 5, 6, 7]]
+    assert all(r["closed"] for r in ko)
+    assert {r["currency"] for r in at_exit["summaries"]} == {"USD", "CNY"}
+    assert client.post(CARDS, json=note(3, "second", revision=9)).is_success
+    now = report(client, "2025-02-05")
+    first, second, third = [r for r in now["items"] if r["symbol"] == "KO"]
+    assert not first["reviews"] and not third["reviews"]
+    assert second["reviews"][0]["fields"]["reason"] == "second"
+    assert third["cycle_id"] == 9 and not third["closed"]
+
+
+def test_stale_pairs_excluded_and_orphans_visible(client, sample):
+    pair = dict(symbol="KO", day=DAY, revision=4, version=0, save=True,
+                pairs=[dict(buy_id=3, sell_id=4, quantity="2")])
+    assert client.post(URL+"/intraday", json=pair).is_success
+    assert client.post(URL, json=dict(symbol="KO", revision=4, kind="undo", entry_id=4)).is_success
+    stale = report(client)
+    assert stale["items"][1]["intraday"]["days"][0]["issue"]
+    assert stale["summaries"][0]["intraday"]["count"] == 0
+    assert client.post(URL, json=dict(symbol="KO", revision=5, kind="undo", entry_id=3)).is_success
+    assert report(client)["orphaned"] == [dict(symbol="KO", day=DAY)]
+    assert not report(client, OPEN["day"])["orphaned"]
+
+
+def test_unavailable_extension_fails_closed_for_cycle_writes(client, monkeypatch):
+    import sys
+    assert client.post(URL, json=OPEN).is_success
+    monkeypatch.setitem(sys.modules, "pios_core", None)
+    assert client.get(PATH, params={"date": DAY}).status_code == 503
+    assert client.post(CARDS, json=note(1, "blocked", revision=1)).status_code == 503
+    assert client.get(CARDS, params={"date": DAY}).json()["items"][0]["reviews"] == []
