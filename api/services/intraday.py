@@ -7,7 +7,7 @@ import sqlite3
 from fastapi import HTTPException
 
 from api.services.holdings import asset_for, cycle_trades, instruments
-from data import holdings, intraday
+from data import account_ledger, account_origins, holdings, intraday
 
 PAIR = ("buy_id", "sell_id", "quantity", "buy_fee", "sell_fee", "gross", "net", "return_pct")
 SUMMARY = ("count", "wins", "gross", "fees", "net")
@@ -103,14 +103,20 @@ def board(path, config, symbol, writable, *, current=False, cycle_id=None):
                 sections=sections, writable=writable)
 
 
-def adjust(path, config, body):
+def adjust(path, config, body, *, account=None):
     key = body.symbol, body.day.isoformat()
     selections = None if body.pairs is None else [
         (p.buy_id, p.sell_id, format(p.quantity, "f")) for p in body.pairs]
     try:
-        with holdings.ledger(path, writing=True) as db:
-            rows = holdings.entries(db)
-            version, prior = intraday.selections(db).get(key, (0, None))
+        transaction = account_ledger.transaction(path, write=True) if account else holdings.ledger(path, writing=True)
+        with transaction as db:
+            if account:
+                rows = account_ledger.history(db, account)
+                _, saved = account_origins.context(db, account, rows, key[1])
+            else:
+                rows = holdings.entries(db)
+                saved = intraday.selections(db)
+            version, prior = saved.get(key, (0, None))
             if body.revision != holdings.revision(rows) or body.version != version:
                 raise HTTPException(409, "流水或配对已变化，请刷新后重新调整")
             fills = _fills(rows)[key]
@@ -123,7 +129,10 @@ def adjust(path, config, body):
             if detail["issue"]:
                 raise HTTPException(422, detail["issue"])
             if body.save:
-                intraday.append(db, key, version, body.revision, selections)
+                if account:
+                    account_origins.save_pairs(db, account, key, version, selections)
+                else:
+                    intraday.append(db, key, version, body.revision, selections)
                 detail["version"] += 1
             return dict(day=detail, totals=dict(zip(SUMMARY, totals, strict=True)))
     except sqlite3.Error as exc:

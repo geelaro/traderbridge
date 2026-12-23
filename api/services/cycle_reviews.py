@@ -9,7 +9,7 @@ from api.schemas.holdings import ReviewFields
 from api.services import intraday
 from api.services.card_valuations import card_valuations
 from api.services.holdings import asset_for, cycle_trades, instruments
-from data import holdings
+from data import account_ledger, account_origins, holdings
 from data.intraday import selections
 
 
@@ -43,20 +43,37 @@ def save(cache, change):
     with holdings.ledger(cache.db_path, writing=True) as db:
         rows = holdings.entries(db)
         day = change.day.isoformat()
-        if change.day > date.today():
-            raise HTTPException(422, "请选择今天或之前的日期")
-        if change.revision != holdings.revision(rows):
-            raise HTTPException(409, "流水已变化，请刷新")
-        active = [r for r in rows if r["symbol"] == change.symbol and not r["cancelled"] and r["day"] <= day]
-        cycle = next((c for c in _report(active)["cycles"] if c["cycle_id"] == change.cycle_id), None)
-        if cycle is None:
-            raise HTTPException(409, "所选周期不存在，请刷新")
-        refs = _refs(cycle, {r["id"]: r for r in active})
-        latest = next((n["id"] for n in holdings.cycle_notes(db, day)
-                       if n["cycle_id"] == change.cycle_id and _matches(n, refs)), 0)
-        if change.previous_id != latest:
-            raise HTTPException(409, "周期复盘已更新，请刷新")
+        cycle, refs = _validate(rows, change, holdings.cycle_notes(db, day))
         holdings.append_cycle_note(db, change, cycle, refs)
+
+
+def _validate(rows, change, notes):
+    day = change.day.isoformat()
+    if change.day > date.today():
+        raise HTTPException(422, "请选择今天或之前的日期")
+    if change.revision != holdings.revision(rows):
+        raise HTTPException(409, "流水已变化，请刷新")
+    active = [r for r in rows if r["symbol"] == change.symbol and not r["cancelled"] and r["day"] <= day]
+    cycle = next((c for c in _report(active)["cycles"] if c["cycle_id"] == change.cycle_id), None)
+    if cycle is None:
+        raise HTTPException(409, "所选周期不存在，请刷新")
+    refs = _refs(cycle, {r["id"]: r for r in active})
+    latest = next((n["id"] for n in notes
+                   if n["cycle_id"] == change.cycle_id and _matches(n, refs)), 0)
+    if change.previous_id != latest:
+        raise HTTPException(409, "周期复盘已更新，请刷新")
+    return cycle, refs
+
+
+def save_account(path, account, change):
+    with account_ledger.transaction(path, write=True) as db:
+        rows = account_ledger.history(db, account)
+        day = change.day.isoformat()
+        account_origins.context(db, account, rows, day)
+        cycle, refs = _validate(rows, change, account_origins.notes(db, account, day))
+        account_origins.append(db, account, change.symbol, cycle["cycle_id"], day,
+                               change.fields.model_dump_json(), cycle, refs)
+
 
 
 def _attach(items, by_id, notes, legacy, all_rows):
@@ -97,6 +114,22 @@ def book(config, cache, day, provider):
         notes = holdings.cycle_notes(db, cutoff)
         legacy = holdings.review_history(db, cutoff)
         saved = selections(db)
+    return _build(config, day, provider, rows, notes, legacy, saved)
+
+
+def account_book(path, account, config, day, provider):
+    if day > date.today():
+        raise HTTPException(422, "请选择今天或之前的日期")
+    cutoff = day.isoformat()
+    with account_ledger.transaction(path) as db:
+        rows = account_ledger.history(db, account)
+        legacy, saved = account_origins.context(db, account, rows, cutoff)
+        notes = account_origins.notes(db, account, cutoff)
+    return dict(_build(config, day, provider, rows, notes, legacy, saved), account=account, writable=True)
+
+
+def _build(config, day, provider, rows, notes, legacy, saved):
+    cutoff = day.isoformat()
     grouped = defaultdict(list)
     by_id = {}
     for row in rows:

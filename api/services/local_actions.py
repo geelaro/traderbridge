@@ -16,7 +16,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from analysis.risk_report import RiskReport, Section
-from data import account_ledger, holdings
+from data import account_ledger, account_origins, holdings
 from data.asset_catalog import WATCHLIST_SYMBOL
 from strategy import STRATEGY_MAP
 from utils.env import atomic_write_toml
@@ -97,6 +97,16 @@ def revision(config):
     return sha256(encoded).hexdigest()
 
 
+def assigned(path):
+    if path is None or not path.exists():
+        return {}
+    try:
+        with account_ledger.transaction(path) as db:
+            return account_origins.links(db)
+    except (sqlite3.Error, holdings.LedgerConflict) as exc:
+        raise HTTPException(409, "分户账本不可用，请先核对账户归属") from exc
+
+
 def _check_account_positions(path, symbol):
     if path is None or not path.exists():
         return
@@ -133,7 +143,7 @@ def change_watchlist(change: WatchlistChange, cache, accounts_db=None):
                 _check_account_positions(accounts_db, key)
                 with holdings.ledger(cache.db_path) as db:
                     position = holdings.balances(holdings.entries(db)).get(key)
-                if position and position["quantity"] > 0:
+                if position and position["quantity"] > 0 and key not in assigned(accounts_db):
                     raise HTTPException(409, f"{key} 仍有真实持仓，清仓前不能删除或更改代码")
         if change.operation == "delete":
             del rows[index]

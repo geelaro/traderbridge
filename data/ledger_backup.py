@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
 
-from data import account_ledger, funds, holdings, intraday, ledger_imports
+from data import account_ledger, account_origins, funds, holdings, intraday, ledger_imports
 
 MAGIC = b"TBLEDGER\x01"
 ACCOUNT_MAGIC = b"TBACCOUNTS\x01"
@@ -87,6 +87,8 @@ def _check_accounts(db):
     if version >= 11:
         columns_by_table["pios_journal"] = ("id", "kind", "subject", "version", "review_id", "snapshot", "recorded_at")
         account_ledger.check_journal(db)
+    if account_origins.enabled(db):
+        columns_by_table.update(account_origins.COLUMNS)
     for table, expected in columns_by_table.items():
         columns = db.execute(f"SELECT * FROM {table} LIMIT 0").description
         if tuple(col[0] for col in columns) != expected:
@@ -109,7 +111,8 @@ def _check_accounts(db):
             split = row["kind"] == "split"
             if (row["kind"] not in ("opening", "buy", "sell", "split")
                     or not all(v.is_finite() for v in (qty, price, fee))
-                    or qty <= 0 or fee < 0 or (row["kind"] == "opening" and fee)
+                    or qty <= 0 or fee < 0 or (row["kind"] == "opening" and fee
+                    and not account_origins.protected(db, row["batch"]))
                     or (split and (price or fee or qty == 1 or "pios_funds" not in columns_by_table))
                     or (not split and price <= 0)):
                 raise ValueError("分户流水无效")
@@ -227,6 +230,9 @@ def _restore_snapshot(db, snapshot, accounts):
     if accounts and "pios_journal" in snapshot:
         account_ledger.enable_journal(db)
         tables += ("pios_journal",)
+    if accounts and "pios_origins" in snapshot:
+        account_origins.initialize(db)
+        tables += tuple(account_origins.COLUMNS)
     if not accounts:
         for table, initialize in OPTIONAL_MANUAL.items():
             if table in snapshot:

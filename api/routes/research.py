@@ -335,7 +335,9 @@ def review_cards(response: Response, target_date: date | None = Query(default=No
 
 
 @router.post("/decision-cards", dependencies=[Depends(local_actions.require_local)])
-def save_review(change: Review, cache=Depends(get_cache)):
+def save_review(request: Request, change: Review, cache=Depends(get_cache)):
+    if change.symbol in local_actions.assigned(getattr(request.app.state, "accounts_db", None)):
+        raise HTTPException(409, "此标的已归户，请切换到券商账户复盘")
     if change.cycle_id is None:
         reviews.save(cache, change)
     else:

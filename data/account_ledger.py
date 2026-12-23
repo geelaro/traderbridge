@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from uuid import uuid4
 
+from data import account_origins
 from data.holdings import LedgerConflict
 
 
@@ -60,6 +61,8 @@ def transaction(path, *, write=False, create=False):
                 expected.add("pios_stress")
             if version >= 11:
                 expected.add("pios_journal")
+            if "pios_origins" in tables:
+                expected.update(account_origins.COLUMNS)
             if version not in range(1, 12) or tables != expected:
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
@@ -180,6 +183,8 @@ def insert(db, account, rows):
 
 
 def undo(db, account, batch):
+    if account_origins.protected(db, batch):
+        raise LedgerConflict("原账本归户批次不可作为普通流水撤销")
     latest = db.execute("""SELECT batch FROM pios_entries
         WHERE account_id=? AND undone_at IS NULL ORDER BY id DESC LIMIT 1""", (account,)).fetchone()
     if not latest or latest[0] != batch:

@@ -60,10 +60,12 @@ def validate_change(change, config, *, separate_fees=False):
             raise HTTPException(409, "该标的仅作指标、代码无效或标识不一致，不能新增真实持仓")
 
 
-def save(change, cache, *, correcting=False):
+def save(change, cache, *, correcting=False, accounts_db=None):
     # Re-read under the same lock as the settings editor to avoid a stale selector.
     with local_actions.config_lock:
         config = load_toml(local_actions.WATCHLIST)
+        if change.symbol in local_actions.assigned(accounts_db):
+            raise HTTPException(409, "此标的已归户，请在券商账户中记账")
         validate_change(change, config, separate_fees=True)
         # A legacy balance can still be reduced or its last entry undone.
         # Ledger validation rejects oversells and unrelated undo requests.
@@ -137,7 +139,7 @@ def cycle_trades(rows):
             for r in rows]
 
 
-def cycles(config, cache, provider, day, *, current=False):
+def cycles(config, cache, provider, day, *, current=False, rows=None):
     """Replay only effective rows as of the trading day, preserving the full edit token."""
     day = day or date.today()
     if day > date.today():
@@ -151,7 +153,8 @@ def cycles(config, cache, provider, day, *, current=False):
         version = "0.18.0" if current else "0.17.0"
         raise HTTPException(503, f"持仓周期需要兼容的 pios_core {version} 或更新版本。请在项目根目录运行 pipenv run install-core，完成后重启 API。") from exc
 
-    rows = holdings.read_entries(cache.db_path)
+    if rows is None:
+        rows = holdings.read_entries(cache.db_path)
     active = [r for r in rows if not r["cancelled"] and r["day"] <= day.isoformat()]
     assets = instruments(config, day)
     try:

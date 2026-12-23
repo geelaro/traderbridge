@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Request, Response
+from fastapi import HTTPException, APIRouter, Body, Depends, Request, Response
 
 from api.dependencies import get_cache, get_config, get_provider
 from api.schemas.holdings import Correction, CurrentReport, CycleReport, DirectoryItem, Entry, Holdings, IntradayChange, Quote, Undo, Valuation
@@ -25,14 +25,14 @@ def portfolio(request: Request, response: Response, config=Depends(get_config), 
 
 
 @router.post("/holdings", dependencies=[Depends(local_actions.require_local)])
-def record(change: Annotated[Entry | Undo, Body(discriminator="kind")], cache=Depends(get_cache)):
-    holdings.save(change, cache)
+def record(request: Request, change: Annotated[Entry | Undo, Body(discriminator="kind")], cache=Depends(get_cache)):
+    holdings.save(change, cache, accounts_db=getattr(request.app.state, "accounts_db", None))
     return {"message": "已撤销记录" if change.kind == "undo" else "已保存持仓记录"}
 
 
 @router.post("/holdings/correct", dependencies=[Depends(local_actions.require_local)])
-def correct(change: Correction, cache=Depends(get_cache)):
-    holdings.save(change, cache, correcting=True)
+def correct(request: Request, change: Correction, cache=Depends(get_cache)):
+    holdings.save(change, cache, correcting=True, accounts_db=getattr(request.app.state, "accounts_db", None))
     return {"message": "流水已修改，持仓已重新计算"}
 
 
@@ -60,7 +60,9 @@ def intraday_board(request: Request, response: Response, symbol: str | None = No
 
 
 @router.post("/holdings/intraday", dependencies=[Depends(local_actions.require_local)])
-def intraday_adjust(body: IntradayChange, config=Depends(get_config), cache=Depends(get_cache)):
+def intraday_adjust(request: Request, body: IntradayChange, config=Depends(get_config), cache=Depends(get_cache)):
+    if body.symbol in local_actions.assigned(getattr(request.app.state, "accounts_db", None)):
+        raise HTTPException(409, "此标的已归户，请切换到券商账户调整配对")
     return intraday.adjust(cache.db_path, config, body)
 
 

@@ -6,14 +6,16 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 
-from api.dependencies import get_cache
+from api.dependencies import get_cache, get_config, get_provider
+from api.schemas.holdings import CurrentReport, IntradayChange, Review as CycleReview
+from api.services import cycle_reviews, intraday
 from api.schemas.decisions import Confirm, Decision, Horizon, SizeRequest
 from api.schemas.sim_plans import Observation, Terms
 from api.schemas.opportunity_reviews import Review
 from api.services import opportunity_reviews
 from api.schemas.sim_orders import Fill, Order, Reduction, Unmatched
 from api.services import portfolio_performance, comparison, decisions, position_size, sim_orders, sim_plans
-from api.schemas.accounts import FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
+from api.schemas.accounts import Assignment, FundEntry, ImportFile, ManualRow, Registration, UndoBatch, UndoFund
 from api.schemas.budget import Change
 from api.schemas import journal as journal_schema
 from api.services import journal
@@ -22,7 +24,7 @@ from api.schemas.exposure import Exposure
 from api.schemas.stress import Scenario, Decision as StressDecision
 from api.services import stress
 from api.services import exposure
-from api.services import accounts, budget, funds, holdings, local_actions, wealth
+from api.services import account_transfer, accounts, budget, funds, holdings, local_actions, wealth
 from data.holdings import LedgerConflict
 from utils.env import load_toml
 
@@ -54,6 +56,11 @@ def overview(symbol: str | None = Query(None, min_length=1, max_length=32), path
 @router.post("", dependencies=local)
 def register(body: Registration, path=Depends(owner_book)):
     return accounts.register(path, body)
+
+
+@router.post("/assign", dependencies=local)
+def assign(body: Assignment, path=Depends(owner_book), cache=Depends(get_cache)):
+    return account_transfer.transfer(path, cache, body.account, body.symbol, body.token)
 
 
 @router.get("/funds")
@@ -255,3 +262,25 @@ def stress_preview(body: Scenario, path=Depends(owner_book)):
 @router.post("/wealth/stress/confirm", dependencies=local)
 def stress_confirm(body: StressDecision, path=Depends(owner_book)):
     return stress.confirm(path, body)
+
+
+@router.get("/{account}/cycles")
+def account_cycles(account: str, day: date, path=Depends(owner_book),
+                   config=Depends(get_config), provider=Depends(get_provider)):
+    return cycle_reviews.account_book(path, account, config, day, provider)
+
+
+@router.post("/{account}/cycles", dependencies=local)
+def record_cycle(account: str, change: CycleReview, path=Depends(owner_book)):
+    cycle_reviews.save_account(path, account, change)
+    return {"message": "已保存分户复盘"}
+
+
+@router.post("/{account}/intraday", dependencies=local)
+def adjust_pairs(account: str, body: IntradayChange, path=Depends(owner_book), config=Depends(get_config)):
+    return intraday.adjust(path, config, body, account=account)
+
+
+@router.get("/{account}/current", response_model=CurrentReport)
+def account_current(account: str, path=Depends(owner_book), config=Depends(get_config), provider=Depends(get_provider)):
+    return accounts.current(path, account, config, provider)

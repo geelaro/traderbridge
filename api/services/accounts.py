@@ -6,7 +6,7 @@ from api.services import local_actions
 from api.services.ledger_csv import HEADER, parse_rows, reconcile_rows, totals
 from api.schemas.accounts import ManualRow
 from data import account_ledger as ledger
-from data import holdings
+from data import account_origins, holdings
 from utils.env import load_toml
 
 
@@ -19,17 +19,20 @@ def register(path, body):
 
 def overview(path, symbol):
     if not path.exists():
-        return reconcile_rows({}, symbol, sandbox=False)
+        return dict(reconcile_rows({}, symbol, sandbox=False), assigned={})
     with ledger.transaction(path) as db:
         accounts = ledger.accounts(db)
         histories = {a["id"]: ledger.history(db, a["id"]) for a in accounts}
+        assigned = account_origins.links(db)
+        protected = {r[0] for r in db.execute("SELECT batch FROM pios_origins")} if assigned else set()
     result = reconcile_rows(histories, symbol, sandbox=False)
+    result["assigned"] = assigned
     for item, account in zip(result["accounts"], accounts, strict=True):
         item.update(alias=account["alias"], broker=account["broker"])
         rows = histories[account["id"]]
         item["cancelled_symbols"] = sorted({r["symbol"] for r in rows if r["cancelled"]})
         latest = next((r for r in reversed(rows) if not r["cancelled"]), None)
-        item["last_batch"] = latest["batch"] if latest else None
+        item["last_batch"] = latest["batch"] if latest and latest["batch"] not in protected else None
         if latest:
             batch = [r for r in rows if r["batch"] == latest["batch"]]
             item["last_import"] = dict(size=len(batch), created_at=latest["created_at"],
@@ -88,3 +91,11 @@ def undo(path, account, body):
                 raise HTTPException(409, f"撤销会恢复 {symbol} 持仓，请先将其加入观察列表")
         balances = totals(after)
     return dict(account=account, revision=holdings.revision(rows), balances=balances)
+
+
+def current(path, account, config, provider):
+    from api.services.holdings import cycles
+
+    with ledger.transaction(path) as db:
+        rows = ledger.history(db, account)
+    return cycles(config, None, provider, None, current=True, rows=rows)

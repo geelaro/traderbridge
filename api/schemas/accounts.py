@@ -81,3 +81,10 @@ class FundEntry(BaseModel):
 class UndoFund(BaseModel):
     id: int = Field(gt=0)
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class Assignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account: str = Field(pattern=r"^[a-f0-9]{32}$")
+    symbol: str = Field(min_length=1, max_length=32)
+    token: str | None = Field(default=None, min_length=1, max_length=128)
