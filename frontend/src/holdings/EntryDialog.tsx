@@ -15,7 +15,7 @@ export function EntryDialog({ book, initial, close, saved, original }: {
   const sellOnly = balance?.listed && !balance.eligible && held > 0;
   const asset = original || sellOnly ? balance! : book.choices.find(a => a.symbol === symbol)!;
   const [revision] = useState(book.revision);
-  const [kind, setKind] = useState<Kind>(original?.kind ?? (sellOnly ? "sell" : held ? "buy" : "opening"));
+  const [kind, setKind] = useState<Kind>(original?.kind ?? (sellOnly ? "sell" : balance ? "buy" : "opening"));
   const [day, setDay] = useState(()=>original?.day ?? localToday());
   const [quantity, setQuantity] = useState(original ? String(original.quantity) : "");
   const [price, setPrice] = useState(original ? String(original.price) : "");
@@ -34,7 +34,7 @@ export function EntryDialog({ book, initial, close, saved, original }: {
 
   function selectAsset(next: string) {
     setSymbol(next);
-    setKind(book.balances.some(p => p.symbol === next && p.quantity) ? "buy" : "opening");
+    setKind(book.balances.some(p => p.symbol === next) ? "buy" : "opening");
     setQuantity(""); setPrice(""); setFee("0"); setError("");
   }
 
@@ -77,6 +77,9 @@ export function EntryDialog({ book, initial, close, saved, original }: {
               onClick={() => { setKind(k); setError(""); }}>{kinds[k]}</button>)}
         </div>
       </>}
+      {!original && balance && !held && !opening && <p className="ledger-note">
+        {day===balance.last_day ? "同日买回，延续原持仓周期。" : "跨日重新买入，开启新的持仓周期。"}
+      </p>}
       <label>{opening ? "持仓日期" : "成交日期"}<input type="date" required min={earliest} max={latest}
         value={day} onChange={e => setDay(e.target.value)}/></label>
       <div className="entry-fields">

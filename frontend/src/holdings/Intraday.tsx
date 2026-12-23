@@ -112,7 +112,7 @@ export function Intraday({revision}:{revision:number}) {
   const [tick,reload]=useState(0);
   const [editing,edit]=useState<{day:Day;currency:string}|null>(null);
   const [message,notify]=useState("");
-  const {data,loading,error}=useApiResource<Board>("/api/v1/"+endpoint+(symbol?"?symbol="+encodeURIComponent(symbol):""),tick);
+  const {data,loading,error}=useApiResource<Board>("/api/v1/"+endpoint+"?current=true"+(symbol?"&symbol="+encodeURIComponent(symbol):""),tick);
   return <section className="workspace-section trip-board">
     <SectionHeader title="做 T 收益" subtitle="独立统计 · 不重复计入累计盈亏">
       <select aria-label="做 T 标的" value={symbol} onChange={e=>{filter(e.target.value);notify("");}}>
