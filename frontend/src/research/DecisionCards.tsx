@@ -1,4 +1,4 @@
-import { Details, type Day } from "../holdings/Intraday";
+import { ReviewDay, type Day } from "../holdings/Intraday";
 import { ReviewLedger } from "../holdings/LedgerRows";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
@@ -30,7 +30,7 @@ type Card = Result & {
 type Summary = {symbol:string;currency:string;historical:Result;current:Result;combined:Result;intraday:{net:string}};
 type Book = {
   items:Card[]; revision:number; target_date:string; history:Entry[]; summaries:Summary[];
-  pending:Note[]; orphaned:{symbol:string;day:string}[];
+  pending:Note[]; writable:boolean; orphaned:(Day & {currency:string})[];
 };
 type Quote = {
   symbol: string; price_date: string | null; close: number | null;
@@ -124,7 +124,7 @@ function Review({book,card,saved}:{book:Book;card:Card;saved:()=>void}) {
   const dates=card.opened+" 至 "+(card.closed_on??book.target_date)+" · "+card.holding_days+" 天";
   return <article>
     <SectionHeader title={card.symbol+" · "+card.currency} subtitle={dates}>
-      <button className="primary-button" onClick={()=>setEditing(true)}>记录复盘</button>
+      {book.writable && <button className="primary-button" onClick={()=>setEditing(true)}>记录复盘</button>}
     </SectionHeader>
     <Metrics items={card.closed_on ? {
       最终净盈亏:result(card.cumulative), 已实现毛盈亏:result(card.realized), 交易费用:card.fees,
@@ -155,10 +155,8 @@ function Review({book,card,saved}:{book:Book;card:Card;saved:()=>void}) {
     <section className="workspace-section trip-board">
       <SectionHeader title="做 T 明细" subtitle={"净收益 "+card.intraday.totals.net+" · 仅作归因，已计入交易结果"}/>
       {!card.intraday.days.length && <p className="ledger-note">此周期没有可配对的成交。</p>}
-      {card.intraday.days.map(d=><div key={d.day}>
-        <h4>{d.day} · {d.manual?"手动配对":"自动配对"}</h4>
-        {d.issue?<p role="alert">{d.issue}，此日未计入做 T 汇总。</p>:<Details day={d}/>}
-      </div>)}
+      {card.intraday.days.map(d=><ReviewDay key={d.day} day={d} currency={card.currency}
+        writable={book.writable} revision={book.revision} saved={saved}/>)}
     </section>
     {editing && <Editor card={card} book={book} close={()=>setEditing(false)} saved={saved}/>}
   </article>;
@@ -181,7 +179,7 @@ function SummaryView({book,select}:{book:Book;select:(c:Card)=>void}) {
   </section>)}</>;
 }
 
-function CycleBook({book,focus,saved}:{book:Book;focus?:number;saved:(id:number)=>void}) {
+function CycleBook({book,focus,saved}:{book:Book;focus?:number;saved:(id?:number)=>void}) {
   const open=book.items.filter(c=>!c.closed_on);
   const closed=book.items.filter(c=>c.closed_on).reverse();
   const initial=new URLSearchParams(location.search).get("symbol");
@@ -202,7 +200,8 @@ function CycleBook({book,focus,saved}:{book:Book;focus?:number;saved:(id:number)
       <summary>待核对 · {book.pending.length} 条复盘、{book.orphaned.length} 日配对</summary>
       <p className="ledger-note">原流水已变化或旧记录跨越多个周期。以下记录保留原值，未自动归入其他周期。</p>
       {book.pending.map(n=><Snapshot key={String(n.legacy)+n.id} note={n}/>)}
-      {book.orphaned.map(o=><p key={o.symbol+o.day}>{o.symbol} · {o.day} 手动配对缺少原流水</p>)}
+      {book.orphaned.map(o=><ReviewDay key={o.symbol+o.day} day={o} currency={o.currency}
+        writable={book.writable} revision={book.revision} saved={()=>saved(card?.cycle_id)}/>)}
     </details>}
     {!book.items.length?<EmptyState title="截至该日暂无真实持仓记录" detail="请先录入持仓或切换分析日期。"/>:<>
       <div className="review-toolbar">
@@ -236,6 +235,6 @@ export default function DecisionCards({targetDate,refreshKey,onRetry}:ViewProps)
     </SectionHeader>
     {loading?<LoadingBlock/>:!data?<ErrorBlock message={error??"复盘卡不可用"} onRetry={onRetry}/>:
       <CycleBook key={targetDate} book={data} focus={focus?.day===targetDate?focus.id:undefined}
-        saved={id=>{remember({day:targetDate,id});reload(v=>v+1)}}/>}
+        saved={id=>{remember(id?{day:targetDate,id}:undefined);reload(v=>v+1)}}/>}
   </section>;
 }

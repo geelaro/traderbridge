@@ -12,7 +12,7 @@ type Link = {buy_id:number; sell_id:number; quantity:string};
 type Match = Link & {gross:string; net:string; buy_fee:string; sell_fee:string; return_pct:string};
 export type Day = {
   symbol:string; day:string; version:number; manual:boolean; issue:string|null;
-  pairs:Match[]; fills:Fill[]; remaining:{id:number; quantity:string}[];
+  invalid_pairs?:Link[]; pairs:Match[]; fills:Fill[]; remaining:{id:number; quantity:string}[];
 };
 type Totals = {count:number; wins:number; gross:string; fees:string; net:string};
 type Board = {
@@ -40,6 +40,33 @@ export function Details({day}:{day:Day}) {
   </>;
 }
 
+function InvalidPairs({day}:{day:Day}) {
+  return <>
+    <p role="alert">{day.issue}，此日未计入做 T 汇总。</p>
+    {day.invalid_pairs?.map((pair,i)=><p className="ledger-note" key={i}>
+      原配对 · 买入 #{pair.buy_id} / 卖出 #{pair.sell_id} · {pair.quantity} 股
+    </p>)}
+  </>;
+}
+
+export function ReviewDay({day,currency,writable,revision,saved}:{
+  day:Day; currency:string; writable:boolean; revision:number; saved:()=>void;
+}) {
+  const [editing,edit]=useState(false);
+  return <div className="trip-day">
+    <div className="holding-actions">
+      <strong>{day.symbol}</strong><span>{day.day}</span><span>{day.manual?"手动配对":"自动配对"}</span>
+      {writable && (currency!=="XXX" || day.issue) &&
+        <button type="button" className="text-command" onClick={()=>edit(true)}>
+          {day.issue?"核对失效配对":"调整配对"}
+        </button>}
+    </div>
+    {day.issue?<InvalidPairs day={day}/>:<Details day={day}/>}
+    {editing && <Editor day={day} currency={currency} revision={revision} close={()=>edit(false)}
+      saved={()=>{edit(false);saved()}}/>}
+  </div>;
+}
+
 function Editor({day,currency,revision,close,saved}:{
   day:Day;currency:string;revision:number;close:()=>void;saved:()=>void;
 }) {
@@ -49,7 +76,7 @@ function Editor({day,currency,revision,close,saved}:{
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const buys=day.fills.filter(f=>f.buy), sells=day.fills.filter(f=>!f.buy);
-  const canPair=!!buys.length && !!sells.length;
+  const canPair=currency!=="XXX" && !!buys.length && !!sells.length;
   useEffect(()=>{ref.current?.showModal();},[]);
   function update(i:number,patch:Partial<Link>){
     setError("");setPairs(pairs.map((r,j)=>j===i ? {...r,...patch} : r));
@@ -67,7 +94,7 @@ function Editor({day,currency,revision,close,saved}:{
   }
   return <dialog ref={ref} className="watch-editor ledger-editor trip-dialog" aria-labelledby="trip-title"
     onCancel={e=>{e.preventDefault();if(!busy) close();}}>
-    <form onSubmit={e=>{e.preventDefault();if(!busy) void (preview ? submit(preview.selection,true) : submit(pairs));}}>
+    <form onSubmit={e=>{e.preventDefault();if(!busy && (preview || canPair)) void (preview ? submit(preview.selection,true) : submit(pairs));}}>
       <header><h2 id="trip-title">{preview ? "核对配对" : "调整做 T 配对"}</h2>
         <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={close}><X size={18}/></button>
       </header>
@@ -76,7 +103,8 @@ function Editor({day,currency,revision,close,saved}:{
         <p className="ledger-note">{preview.selection===null ? "恢复自动配对" : "手动配对"} · 本日净收益 {gain(preview.totals.net)} · 双边费用 {preview.totals.fees}</p>
         <Details day={preview.day}/>
       </> : <>
-        <p className="ledger-note">手动配对会替换这一天的全部配对。未配对数量不计收益，移除所有配对可排除这一天。原始流水和持仓不会改变。</p>
+        {day.issue && <InvalidPairs day={day}/>}
+        {canPair && <p className="ledger-note">手动配对会替换这一天的全部配对。未配对数量不计收益，移除所有配对可排除这一天。原始流水和持仓不会改变。</p>}
         {canPair ? <>
           {pairs.map((r,i)=><div className="trip-input" key={i}>
             {(["buy_id","sell_id"] as const).map(key=><label key={key}>{key==="buy_id"?"买入":"卖出"}流水
@@ -91,7 +119,7 @@ function Editor({day,currency,revision,close,saved}:{
           {!pairs.length && <p>当前未选择配对，保存后将排除这一天。</p>}
           <button type="button" className="secondary-button" disabled={busy}
             onClick={()=>setPairs([...pairs,{buy_id:buys[0].id,sell_id:sells[0].id,quantity:""}])}>添加配对</button>
-        </> : <p>原买卖流水已变化，请恢复自动配对以清除失效设置。</p>}
+        </> : <p>恢复自动配对只会重置当日配对设置，保留原流水和历史版本。</p>}
         <button type="button" className="text-command" disabled={busy} onClick={()=>submit(null)}>恢复自动配对</button>
       </>}
       {!!error && <div role="alert">{error}</div>}
@@ -135,7 +163,7 @@ export function Intraday({revision}:{revision:number}) {
             <span>{d.manual?"手动配对":"自动配对"}</span>
             {data.writable && s.totals && <button className="text-command" onClick={()=>{edit({day:d,currency:s.currency});notify("");}}>调整配对</button>}
           </div>
-          {d.issue ? <p role="alert">{d.issue}，请重新调整或恢复自动配对。</p> : <Details day={d}/>}
+          {d.issue ? <InvalidPairs day={d}/> : <Details day={d}/>}
         </div>)}
       </div>)}
     {editing && <Editor {...editing} revision={revision} close={()=>edit(null)}
