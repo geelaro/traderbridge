@@ -44,3 +44,25 @@ def append(path, snapshot, clock):
         db.execute("INSERT INTO opportunities VALUES (?,?,?,?,?)",
                    (*key, version, stamp, json.dumps(snapshot, ensure_ascii=False)))
         return dict(version=version, recorded_at=stamp)
+
+
+def focus_snapshot(path, cutoff):
+    """Read visible evidence and latest opportunities from one research snapshot."""
+    from data import research_evidence
+
+    if not path.exists():
+        return [], []
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        evidence = research_evidence.read_snapshot(db, cutoff)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='opportunities'").fetchone():
+            return evidence, []
+        rows = db.execute("""
+            SELECT payload FROM opportunities JOIN (
+                SELECT asset_id, horizon, MAX(version) AS version FROM opportunities
+                WHERE recorded_at <= ? GROUP BY asset_id, horizon
+            ) USING (asset_id, horizon, version)
+            ORDER BY recorded_at DESC, asset_id, horizon
+        """, (cutoff,))
+        return evidence, [json.loads(row["payload"])["item"] for row in rows]

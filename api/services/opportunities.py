@@ -49,3 +49,27 @@ def confirm(path, token):
         raise HTTPException(409, "该标的在此期限已有新版本，请刷新后重新核对") from exc
     except sqlite3.Error as exc:
         raise HTTPException(409, "机会池写入失败，请检查本地数据库") from exc
+
+
+def focus(path):
+    now = _now()
+    try:
+        evidence, items = store.focus_snapshot(path, now.isoformat(timespec="microseconds"))
+    except sqlite3.Error as exc:
+        raise HTTPException(409, "研究摘要暂不可读，请检查本地数据库") from exc
+    rows = {}
+
+    def entry(key):
+        return rows.setdefault(key, dict(asset_id=key, symbol=ASSETS[key], categories=[], due={}))
+
+    for item in items:
+        if item["asset_id"] in ASSETS:
+            entry(item["asset_id"])["due"][item["horizon"]] = item["due"]
+    for record in evidence:
+        if record["asset_id"] not in ASSETS:
+            continue
+        categories = entry(record["asset_id"])["categories"]
+        if (record["status"] == "current" and record["reliability"] != "unverified"
+                and record["category"] not in categories):
+            categories.append(record["category"])
+    return dict(day=now.date(), rows=list(rows.values()))

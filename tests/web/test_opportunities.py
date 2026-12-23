@@ -77,3 +77,32 @@ def test_latest_query_filters_by_pair_and_cutoff_before_limit(tmp_path):
     assert history(path, "2026-01-01", latest_for=pair) == history(path, "2026-01-01")[:1]
     assert history(path, "2026-01-03", latest_for=pair)[0]["version"] == 3
     assert len(history(path, "2026-01-03")) == 4
+
+
+def test_focus_visibility_and_latest_revisions(client, monkeypatch):
+    from data import opportunities as store, research_evidence
+
+    url = "/api/v1/research/focus"
+    now = "2026-01-05T15:00:00.000000+08:00"
+    later = "2026-01-06T15:00:00.000000+08:00"
+    monkeypatch.setattr(opportunities, "_now", lambda: datetime.fromisoformat(now))
+    assert client.get(url, auth=None).status_code == 401
+    assert client.get(url).json() == {"day": DAY, "rows": []}
+    assert not client.path.exists()
+    claim = dict(asset_id=ITEM["asset_id"], category="fact", reliability="high",
+                 status="current", published_at=now, acquired_at=now, statement="private")
+    for key in ("a", "b"):
+        research_evidence.append(client.path, key, 0, claim, lambda: now)
+    research_evidence.append(client.path, "c", 0, dict(claim, category="judgment"), lambda: now)
+    research_evidence.append(client.path, "c", 1, dict(claim, category="judgment", status="missing"), lambda: now)
+    research_evidence.append(client.path, "d", 0, dict(claim, category="consensus", reliability="unverified"), lambda: now)
+    research_evidence.append(client.path, "e", 0, dict(claim, category="inference"), lambda: later)
+    research_evidence.append(client.path, "f", 0, dict(claim, asset_id="macro:us"), lambda: now)
+    row = dict(asset_id=ITEM["asset_id"], symbol="GOOGL", categories=["fact"], due={})
+    assert client.get(url).json()["rows"] == [row]
+    store.append(client.path, dict(item=ITEM), lambda: now)
+    store.append(client.path, dict(item=dict(ITEM, previous=1, due="2026-08-01")), lambda: now)
+    store.append(client.path, dict(item=dict(ITEM, previous=2)), lambda: later)
+    store.append(client.path, dict(item=dict(ITEM, horizon="short")), lambda: now)
+    row["due"] = {"medium": "2026-08-01", "short": ITEM["due"]}
+    assert client.get(url, auth=READER).json() == dict(day=DAY, rows=[row])

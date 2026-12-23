@@ -344,6 +344,11 @@ def decision_card_file(format: Literal["html", "pdf", "zip"]) -> FileResponse:
     )
 
 
+@router.get("/research/focus", dependencies=[Depends(private_research)])
+def research_focus(cache=Depends(get_cache)):
+    return opportunities.focus(cache.db_path)
+
+
 @router.get("/research/opportunities", dependencies=[Depends(private_research)])
 def opportunity_board(request: Request, day: date, cache=Depends(get_cache)):
     writable = getattr(request.state, "dashboard_role", None) != "reader"
