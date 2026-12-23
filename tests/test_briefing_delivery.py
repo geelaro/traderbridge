@@ -72,7 +72,8 @@ def test_orphaned_pending_record_fails_closed(tmp_path):
         store.delivery_status(path, "fixture")
 
 
-def test_status_in_new_process_does_not_send_or_reserve(tmp_path):
+@pytest.fixture
+def status_cli(tmp_path):
     import json
     from pathlib import Path
     import subprocess
@@ -81,9 +82,9 @@ def test_status_in_new_process_does_not_send_or_reserve(tmp_path):
     path = tmp_path / "briefing.db"
     script = Path(__file__).resolve().parents[1] / "scripts" / "briefing_status.py"
 
-    def run(*args, expected=0):
+    def run(*args, expected=0, destination="fixture"):
         before = path.read_bytes() if path.exists() else None
-        proc = subprocess.run([sys.executable, str(script), path.name, "--destination", "fixture", *args],
+        proc = subprocess.run([sys.executable, str(script), path.name, "--destination", destination, *args],
                               cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=15)
         assert proc.returncode == expected, proc.stderr
         assert (path.read_bytes() if path.exists() else None) == before
@@ -91,6 +92,11 @@ def test_status_in_new_process_does_not_send_or_reserve(tmp_path):
         if expected != 2:
             return json.loads(proc.stdout)
 
+    return path, run
+
+
+def test_status_in_new_process_does_not_send_or_reserve(status_cli):
+    path, run = status_cli
     run(expected=2)
     save(path)
     args = path, DAY, "08:00", 1, "fixture"
@@ -304,3 +310,84 @@ def test_restored_unknown_slots_do_not_change_each_others_counts(tmp_path):
     assert report["checked"] == 2
     assert [(i["slot"], i["missing"], i["changed"], i["unknown"]) for i in report["issues"]] == [
         ("08:00", 0, 0, True), ("14:00", 1, 0, True)]
+
+
+def test_daily_audit_cli_checks_both_slots_without_writing(status_cli):
+    path, query = status_cli
+
+    def run(code, *extra):
+        return query("--audit-day", DAY, *extra, destination="private target", expected=code)
+
+    save(path, day="2026-01-06")
+    assert run(1)["issues"] == [dict(slot=s, reason="missing") for s in ("08:00", "14:00")]
+    run(2, "--history")
+    run(2, "--day", DAY)
+    run(2, "--compare-restored", path.name)
+    save(path)
+    save(path, slot="14:00")
+    morning = path, DAY, "08:00", 1, "private target"
+    first = store.reserve_delivery(*morning)
+    assert run(1)["issues"][0]["reason"] == "unknown"
+    store.resolve_delivery(path, first["attempt"], "not_delivered", "private rejection")
+    assert run(1)["issues"][0]["reason"] == "not_delivered"
+    retry = store.reserve_delivery(*morning)
+    store.resolve_delivery(path, retry["attempt"], "delivered", "private morning")
+    other = store.reserve_delivery(path, DAY, "14:00", 1, "other")
+    store.resolve_delivery(path, other["attempt"], "delivered", "private elsewhere")
+    assert run(1)["issues"] == [dict(slot="14:00", reason="not_attempted")]
+    noon = store.reserve_delivery(path, DAY, "14:00", 1, "private target")
+    store.resolve_delivery(path, noon["attempt"], "delivered", "private noon")
+    report = run(0)
+    assert report["issues"] == [] and report["baseline"] == 1
+    assert report["slots"][0] == dict(slot="08:00", current_version=1, status="delivered",
+                                      attempts=2, delivered_versions=[1])
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE briefing_attempts SET evidence=NULL WHERE id=?", (noon["attempt"],))
+    run(2)
+
+
+def test_daily_audit_flags_corrections_and_out_of_order_receipts(tmp_path):
+    path = tmp_path / "audit.db"
+
+    def deliver(slot, version):
+        attempt = store.reserve_delivery(path, DAY, slot, version, "fixture")
+        store.resolve_delivery(path, attempt["attempt"], "delivered", f"{slot}-{version}")
+
+    def audit():
+        return store.audit_delivery_day(path, "fixture", DAY)
+
+    save(path)
+    save(path, slot="14:00")
+    deliver("14:00", 1)
+    deliver("08:00", 1)
+    assert audit()["issues"] == [dict(slot="14:00", reason="order_unconfirmed")]
+    save(path, digest="v2")
+    assert audit()["issues"] == [dict(slot="08:00", reason="not_attempted"),
+                                  dict(slot="14:00", reason="baseline_mismatch")]
+    deliver("08:00", 2)
+    save(path, slot="14:00", digest="v2")
+    deliver("14:00", 2)
+    report = audit()
+    assert report["baseline"] == 2
+    assert report["slots"][0]["delivered_versions"] == [1, 2]
+    assert report["issues"] == [dict(slot=s, reason="multiple_deliveries") for s in ("08:00", "14:00")]
+
+
+def test_daily_audit_does_not_reconstruct_missing_baseline(tmp_path):
+    path = tmp_path / "audit.db"
+    save(path, slot="14:00")
+    save(path)
+    report = store.audit_delivery_day(path, "fixture", DAY)
+    assert report["baseline"] is None
+    assert dict(slot="14:00", reason="baseline_mismatch") in report["issues"]
+
+def test_daily_audit_flags_overlapping_attempts(tmp_path):
+    path = tmp_path / "audit.db"
+    for slot in ("08:00", "14:00"):
+        save(path, slot=slot)
+        attempt = store.reserve_delivery(path, DAY, slot, 1, "fixture")
+        store.resolve_delivery(path, attempt["attempt"], "delivered", slot)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE briefing_attempts SET resolved_at='2099-01-05 10:00:00' WHERE slot='08:00'")
+    report = store.audit_delivery_day(path, "fixture", DAY)
+    assert report["issues"] == [dict(slot="14:00", reason="order_unconfirmed")]
