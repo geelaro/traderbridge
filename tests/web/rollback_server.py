@@ -66,7 +66,13 @@ def cold_api(book, research, missing, auth):
             with httpx.Client(base_url=f"http://127.0.0.1:{port}", auth=auth, trust_env=False) as client:
                 yield client
         finally:
-            parent.close()
+            # On Windows polling a closed pipe can raise WinError 109. Keep our
+            # endpoint alive until the server has observed the shutdown message.
+            if process.is_alive():
+                try:
+                    parent.send("stop")
+                except BrokenPipeError:
+                    pass  # The exit-code assertion below still checks the child.
             process.join(15)
             if process.is_alive():
                 process.terminate()
