@@ -190,3 +190,16 @@ class CycleReport(BaseModel):
     day: date
     revision: int
     cycles: list[HoldingCycle]
+
+
+class CurrentTotals(BaseModel):
+    basis: str
+    fees: str
+    realized: str
+    value: str | None
+    floating: str | None
+    cumulative: str | None
+
+
+class CurrentReport(CycleReport):
+    totals: dict[str, CurrentTotals]

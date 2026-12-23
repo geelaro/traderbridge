@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(current_holdings, module)?)?;
     module.add_function(wrap_pyfunction!(holding_cycles, module)?)?;
     module.add_function(wrap_pyfunction!(intraday_report, module)?)?;
     module.add_function(wrap_pyfunction!(holding_totals, module)?)?;
@@ -600,6 +601,30 @@ fn holding_cycles<'py>(
     closes: std::collections::HashMap<String, String>,
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cycles = pios_risk::holding_cycles::replay(entries).map_err(PyValueError::new_err)?;
+    cycle_rows(py, cycles, &closes)
+}
+
+#[pyfunction]
+fn current_holdings<'py>(
+    py: Python<'py>,
+    entries: Vec<pios_risk::holding_cycles::Entry>,
+    closes: std::collections::HashMap<String, String>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (cycles, mark) =
+        pios_risk::holding_cycles::current(entries, &closes).map_err(PyValueError::new_err)?;
+    let output = PyDict::new(py);
+    let totals = PyDict::new(py);
+    set_amounts(&totals, mark)?;
+    output.set_item("totals", totals)?;
+    output.set_item("cycles", cycle_rows(py, cycles, &closes)?)?;
+    Ok(output)
+}
+
+fn cycle_rows<'py>(
+    py: Python<'py>,
+    cycles: Vec<pios_risk::holding_cycles::Cycle>,
+    closes: &std::collections::HashMap<String, String>,
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let mut rows = Vec::with_capacity(cycles.len());
     for cycle in cycles {
         let mark = cycle
@@ -621,16 +646,21 @@ fn holding_cycles<'py>(
             ),
         )?;
         row.set_item("sales", cycle.sales)?;
-        row.set_item("basis", mark.basis)?;
-        row.set_item("average", mark.average)?;
-        row.set_item("adjusted", mark.adjusted)?;
-        row.set_item("breakeven", mark.breakeven)?;
-        row.set_item("fees", mark.fees)?;
-        row.set_item("realized", mark.realized)?;
-        row.set_item("value", mark.value)?;
-        row.set_item("floating", mark.floating)?;
-        row.set_item("cumulative", mark.cumulative)?;
+        row.set_item("average", &mark.average)?;
+        row.set_item("adjusted", &mark.adjusted)?;
+        row.set_item("breakeven", &mark.breakeven)?;
+        set_amounts(&row, mark)?;
         rows.push(row);
     }
     Ok(rows)
+}
+
+fn set_amounts(row: &Bound<'_, PyDict>, mark: pios_risk::holding_cycles::Mark) -> PyResult<()> {
+    row.set_item("basis", mark.basis)?;
+    row.set_item("fees", mark.fees)?;
+    row.set_item("realized", mark.realized)?;
+    row.set_item("value", mark.value)?;
+    row.set_item("floating", mark.floating)?;
+    row.set_item("cumulative", mark.cumulative)?;
+    Ok(())
 }

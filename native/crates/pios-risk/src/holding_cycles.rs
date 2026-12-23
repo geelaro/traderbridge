@@ -120,7 +120,11 @@ pub struct Mark {
 
 impl Cycle {
     pub fn mark(&self, close: Option<&str>) -> Result<Mark, &'static str> {
-        let value = match close {
+        self.mark_value(self.market_value(close)?)
+    }
+
+    fn market_value(&self, close: Option<&str>) -> Result<Option<i128>, &'static str> {
+        Ok(match close {
             _ if self.quantity == 0 => Some(0),
             Some(price) => {
                 let p = units(price)?;
@@ -130,7 +134,10 @@ impl Cycle {
                 Some(self.quantity.checked_mul(p).ok_or(OVERFLOW)?)
             }
             None => None,
-        };
+        })
+    }
+
+    fn mark_value(&self, value: Option<i128>) -> Result<Mark, &'static str> {
         let divisor = self.quantity.checked_mul(10_000).ok_or(OVERFLOW)?;
         let per_share = |amount| (divisor > 0).then(|| cents(amount, divisor));
         let outlay = self
@@ -151,6 +158,30 @@ impl Cycle {
                 .transpose()?,
         })
     }
+}
+
+/// One currency per invocation. Sum unrounded products, not displayed marks.
+pub fn current(
+    entries: Vec<Entry>,
+    closes: &HashMap<String, String>,
+) -> Result<(Vec<Cycle>, Mark), &'static str> {
+    let mut cycles = replay(entries)?;
+    cycles.retain(|c| c.quantity > 0);
+    let mut totals = Cycle::default();
+    let mut value = Some(0_i128);
+    for c in &cycles {
+        totals.basis = totals.basis.checked_add(c.basis).ok_or(OVERFLOW)?;
+        totals.net = totals.net.checked_add(c.net).ok_or(OVERFLOW)?;
+        totals.fees = totals.fees.checked_add(c.fees).ok_or(OVERFLOW)?;
+        value = match (
+            value,
+            c.market_value(closes.get(&c.symbol).map(String::as_str))?,
+        ) {
+            (Some(a), Some(b)) => Some(a.checked_add(b).ok_or(OVERFLOW)?),
+            _ => None,
+        };
+    }
+    Ok((cycles, totals.mark_value(value)?))
 }
 
 #[cfg(test)]
@@ -279,5 +310,29 @@ mod tests {
         let closed = replay(trades).unwrap()[0].mark(None).unwrap();
         assert_eq!(closed.basis, "0.00");
         assert_eq!(closed.realized, "29.00");
+    }
+
+    #[test]
+    fn current_excludes_closed_and_sums_before_rounding() {
+        let mut a = row(3, "A", 2, "buy", "1");
+        a.6 = "0.004".into();
+        let mut b = row(4, "B", 1, "buy", "1");
+        b.6 = "0.004".into();
+        let rows = vec![
+            row(1, "A", 1, "buy", "1"),
+            row(2, "A", 1, "sell", "1"),
+            a,
+            b,
+        ];
+        let mut prices = HashMap::from([("A".into(), "10.004".into())]);
+        let (cycles, m) = current(rows.clone(), &prices).unwrap();
+        assert_eq!(cycles[0].ids, [3]);
+        assert_eq!(m.fees, "0.01");
+        assert_eq!(m.basis, "20.00");
+        assert!(m.cumulative.is_none() && m.floating.is_none() && m.value.is_none());
+        prices.insert("B".into(), "10.004".into());
+        let (_, m) = current(rows, &prices).unwrap();
+        assert_eq!(m.value.as_deref(), Some("20.01"));
+        assert_eq!(m.cumulative.as_deref(), Some("0.00"));
     }
 }

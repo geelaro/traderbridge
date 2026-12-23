@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, Request, Response
 
 from api.dependencies import get_cache, get_config, get_provider
-from api.schemas.holdings import Correction, CycleReport, DirectoryItem, Entry, Holdings, IntradayChange, Quote, Undo, Valuation
+from api.schemas.holdings import Correction, CurrentReport, CycleReport, DirectoryItem, Entry, Holdings, IntradayChange, Quote, Undo, Valuation
 from api.services import holdings, intraday, local_actions
 
 router = APIRouter()
@@ -67,3 +67,10 @@ def cycles(response: Response, day: date | None = None, config=Depends(get_confi
            cache=Depends(get_cache), provider=Depends(get_provider)):
     response.headers["Cache-Control"] = "private, no-store"
     return holdings.cycles(config, cache, provider, day)
+
+
+@router.get("/holdings/current", response_model=CurrentReport)
+def current(response: Response, config=Depends(get_config), cache=Depends(get_cache),
+            provider=Depends(get_provider)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return holdings.cycles(config, cache, provider, None, current=True)

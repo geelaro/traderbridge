@@ -91,3 +91,29 @@ def test_cycle_guardrails(client, monkeypatch):
     assert client.get(CYCLES, params={"day": str(date.today()+timedelta(days=1))}).status_code == 422
     assert client.get(CYCLES).status_code == 503
     assert client.get(URL).is_success
+
+
+def test_current_currency_totals_exclude_closed_cycles_and_stale_quotes(client, sample):
+    class Prices:
+        def get_daily(self, symbol, start, end):
+            if symbol == "KO":
+                return pd.DataFrame({"Close": [110]}, index=pd.to_datetime([end]))
+
+    app.dependency_overrides[get_provider] = Prices
+    url = URL + "/current"
+    response = client.get(url)
+    assert "no-store" in response.headers["Cache-Control"]
+    report = response.json()
+    row, = report["cycles"]
+    assert row["entry_ids"] == [3, 4] and report["revision"] == 4
+    assert report["totals"] == {"USD": dict(basis="500.00", realized="20.00", fees="3.00",
+                                          value="550.00", floating="50.00", cumulative="67.00")}
+    assert client.post(URL, json=dict(OPEN, symbol="600519", fee=1, revision=4)).is_success
+    totals = client.get(url).json()["totals"]
+    assert totals["USD"] == report["totals"]["USD"]
+    assert totals["CNY"]["fees"] == "1.00" and totals["CNY"]["cumulative"] is None
+    for rev, symbol, qty in [(5, "KO", 5), (6, "600519", 10)]:
+        sale = dict(OPEN, symbol=symbol, kind="sell", quantity=qty, day=DAY, revision=rev)
+        assert client.post(URL, json=sale).is_success
+    empty = client.get(url).json()
+    assert empty["cycles"] == [] and empty["totals"] == {}
