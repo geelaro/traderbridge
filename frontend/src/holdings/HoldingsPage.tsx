@@ -131,6 +131,13 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
     {ledger.loading ? <LoadingBlock/> : !book ? <ErrorBlock message={ledger.error ?? "无法读取持仓"} onRetry={onRetry}/> :
       accounts ? <AccountPortfolio refreshKey={refreshKey} onRetry={onRetry} choices={book.choices} funds={view === "funds"}/> : <>
       <p className="ledger-note">手动记账，按收盘价估值。<a href="/">查看策略持仓</a> · <a href="/research/cards">真实持仓复盘卡</a></p>
+      {!book.account_books && !book.sandbox_imports && <details className="ledger-note">
+        <summary>如何手动添加多个券商账户？</summary>
+        <p>分户账本支持手动登记券商和持仓，无需券商凭据。请用所有者账户登录。若尚未启用，请在本机设置
+          <code> TRADERBRIDGE_OWNER_PASSWORD </code>和 <code>TRADERBRIDGE_ACCOUNTS_DB</code>，
+          为后者指定独立的 .pios.db 文件绝对路径，重启 API 后进入「券商合并」。</p>
+        <p>分户账本与当前手工账本独立，原持仓不会自动转入。</p>
+      </details>}
       {book.sandbox_imports && <ImportLab/>}
       {notice && <p role="status" className="ledger-note">{notice}</p>}
       {report.loading ? <LoadingBlock/> : !current ?

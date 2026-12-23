@@ -99,8 +99,12 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds }: {
   if (loading) return <LoadingBlock/>;
   if (!data) return <ErrorBlock message={error ?? "无法读取分户账本"} onRetry={onRetry}/>;
   if (funds) return <FundsPanel accounts={data.accounts} refreshKey={refreshKey} onRetry={onRetry}/>;
-  function saved(note: string) {
-    setAction(null);
+  function saved(note: string, newId?: string, enter = false) {
+    if (newId) {
+      setFilter(newId);
+      setHistory("");
+    }
+    setAction(enter ? "manual" : null);
     setMessage(note);
     setSearch("");
     setVersion(n => n + 1);
@@ -116,17 +120,17 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds }: {
     (row.symbol + " " + data.assets[row.symbol]?.name).toUpperCase().includes(search.trim().toUpperCase()));
   return <section className="book-portfolio">
     <div className="account-actions">
-      <button className={data.accounts.length ? "secondary-button" : "primary-button"} onClick={() => setAction("register")}>登记账户</button>
+      <button className={data.accounts.length ? "secondary-button" : "primary-button"} onClick={() => setAction("register")}>手动添加券商账户</button>
       {!!data.accounts.length && <>
         <button className="primary-button" onClick={() => setAction("manual")}><Plus size={16}/>录入持仓</button>
         <button className="secondary-button" onClick={() => setAction("csv")}><FileUp size={16}/>导入 CSV</button>
         {accounts.some(a => a.last_batch) && <button className="text-command" onClick={() => setAction("undo")}>撤销最近一批</button>}
       </>}
     </div>
-    {action && <AccountEditor action={action} accounts={data.accounts} initial={filter}
+    {action && <AccountEditor key={action} action={action} accounts={data.accounts} initial={filter}
       choices={choices} assets={data.assets} close={() => setAction(null)} saved={saved}/>}
     {message && <p role="status" className="account-success">{message}</p>}
-    {!data.accounts.length ? <EmptyState title="尚未登记券商账户" detail="先登记券商和账户别名，再录入持仓或导入 CSV。仅在本机记账。"/> : <>
+    {!data.accounts.length ? <EmptyState title="尚未登记券商账户" detail="无需连接券商。登记账户后，可手动录入观察列表中的标的或导入 CSV。"/> : <>
     <p className="ledger-note">仅汇总券商账本，金额按标的原币显示。展开标的可查看各户成本和流水。</p>
     <div className="book-tools">
       <select aria-label="筛选券商账户" value={filter} onChange={e => { setFilter(e.target.value); setHistory(""); }}>

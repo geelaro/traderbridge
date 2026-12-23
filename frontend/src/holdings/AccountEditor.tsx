@@ -5,7 +5,7 @@ import { Records } from "../components/Records";
 import { localToday } from "../format";
 import { decimal, accountKinds as kinds, type Book, type AccountKind as Kind } from "./book";
 
-const brokers: Record<string, string> = { IBKR: "盈透", LONGPORT: "长桥", FUTU: "富途", SCHWAB: "嘉信", OTHER: "其他" };
+const brokers: Record<string, string> = { IBKR: "盈透", LONGPORT: "长桥", FUTU: "富途", SCHWAB: "嘉信", OTHER: "自定义券商" };
 const titles = { register: "登记券商账户", manual: "录入持仓", csv: "导入 CSV", undo: "撤销最近一批" };
 export type Action = keyof typeof titles;
 export type Balance = { symbol: string; quantity: string; basis: string; realized: string };
@@ -13,7 +13,7 @@ export type Account = {
   account: string; alias: string; broker: string; revision: number; balances: Balance[];
   last_batch: string | null; last_import?: { size: number; created_at: string; symbols: string[] };
 };
-export const label = (a: Account) => (brokers[a.broker] ?? a.broker) + " · " + a.alias;
+export const label = (a: Account) => (Object.hasOwn(brokers, a.broker) ? brokers[a.broker] : a.broker) + " · " + a.alias;
 type Assets = { choices: Book["choices"]; assets: Record<string, Book["choices"][number]> };
 type Preview = {
   token: string | null; errors: { line: number; reason: string }[]; balances: Balance[];
@@ -113,9 +113,10 @@ function Review({ preview, account, csv }: { preview: Preview; account: Account;
 }
 
 export function AccountEditor({ action, accounts, initial, choices, assets, close, saved }: Assets & {
-  action: Action; accounts: Account[]; initial: string; close: () => void; saved: (message: string) => void;
+  action: Action; accounts: Account[]; initial: string; close: () => void; saved: (message: string, newId?: string, enter?: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [broker, setBroker] = useState("");
   const [id, setId] = useState(initial || (accounts.length === 1 ? accounts[0].account : ""));
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,8 +142,10 @@ export function AccountEditor({ action, accounts, initial, choices, assets, clos
         const alias = String(form.get("alias")).trim();
         if (!/^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\-\u4e00-\u9fff]{0,31}$/.test(alias))
           throw new Error("别名须以汉字或字母开头，可含数字、下划线和连字符");
-        await postLocal("accounts", { broker: form.get("broker"), alias });
-        saved("已登记账户 · " + alias);
+        const enter = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "enter";
+        const broker_name = broker === "OTHER" ? String(form.get("broker_name")).trim() : undefined;
+        const created = await postLocal<{id:string}>("accounts", { broker, broker_name, alias });
+        saved("已登记账户 · " + alias, created.id, enter);
         return;
       }
       if (!account) return;
@@ -174,12 +177,19 @@ export function AccountEditor({ action, accounts, initial, choices, assets, clos
       <fieldset className="account-fields" disabled={busy || ready} hidden={ready}
         onChange={() => { setPreview(null); setError(""); }}>
         {register ? <>
-          <label>券商<select name="broker" defaultValue="" required>
+          <label>券商<select name="broker" value={broker} onChange={e => setBroker(e.target.value)} required>
             <option value="" disabled>选择券商</option>
-            {Object.entries(brokers).map(([code, name]) => <option key={code} value={code}>{name} · {code}</option>)}
+            {Object.entries(brokers).map(([code, name]) => <option key={code} value={code}>{code === "OTHER" ? name : name + " · " + code}</option>)}
           </select></label>
+          {broker === "OTHER" && <label>券商名称<input name="broker_name" required maxLength={40}
+            autoComplete="off" placeholder="例如 华盛证券" list="known-brokers"/>
+            <datalist id="known-brokers">
+              {[...new Set(accounts.map(a => a.broker))].filter(b => !Object.hasOwn(brokers,b))
+                .map(b => <option key={b} value={b}/>)}
+            </datalist>
+          </label>}
           <label>账户别名<input name="alias" maxLength={32} required autoComplete="off" placeholder="例如 美股核心仓"/></label>
-          <small className="ledger-note">使用便于区分的别名。请勿填写真实账号、密码或密钥。</small>
+          <small className="ledger-note">手动记账，无需连接券商。请使用唯一别名，不要填写真实账号或凭据。</small>
         </> : <>
           <label>券商账户<select value={id} required onChange={e => setId(e.target.value)}>
             <option value="" disabled>选择目标账户</option>
@@ -202,10 +212,11 @@ export function AccountEditor({ action, accounts, initial, choices, assets, clos
         </div>)}
       {error && <div role="alert">{error}</div>}
       <footer>
-        {ready ? <button className="text-command" type="button" disabled={busy} onClick={() => setPreview(null)}>返回修改</button> :
+        {register && choices.length > 0 ? <button type="submit" className="text-command" disabled={busy}>仅登记账户</button> :
+        ready ? <button className="text-command" type="button" disabled={busy} onClick={() => setPreview(null)}>返回修改</button> :
           <span className="ledger-note">仅本地记账，不会下单</span>}
-        <button className="primary-button" disabled={busy || (!register && !account) || (undo && !account?.last_batch)}>
-          {busy ? "处理中…" : register ? "确认登记" : undo ? "确认撤销" : ready ? "确认入账" : "预览流水"}
+        <button className="primary-button" value={register && choices.length ? "enter" : undefined} disabled={busy || (!register && !account) || (undo && !account?.last_batch)}>
+          {busy ? "处理中…" : register ? (choices.length ? "登记并录入持仓" : "确认登记") : undo ? "确认撤销" : ready ? "确认入账" : "预览流水"}
         </button>
       </footer>
     </form>
