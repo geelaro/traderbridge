@@ -494,7 +494,8 @@ pipenv run python scripts/briefing_receipt.py sample.db --destination fixture --
 | `GET /api/v1/history/alerts?days=30&alert_type=risk_light` | 告警时间线、类型及每日计数 |
 | `GET /api/v1/operations?date=YYYY-MM-DD&source_health_days=7` | Watchlist 行业、交易记录、运行事件、数据源健康和近 90 天数据质量 |
 | `GET /api/v1/kill-switch/status` | 当前停机状态及触发/重置历史，不连接券商 |
-| `GET /api/v1/decision-cards?date=YYYY-MM-DD` | 截至分析日期的真实持仓、清仓记录、有效流水及复盘版本 |
+| `GET /api/v1/decision-cards/cycles?date=YYYY-MM-DD` | 持仓及历史周期、交易、配对、复盘版本、按标的汇总与待核对记录 |
+| `GET /api/v1/decision-cards?date=YYYY-MM-DD` | 兼容旧客户端，仅返回按标的记录的旧版复盘 |
 | `GET /api/v1/decision-cards/valuations?date=YYYY-MM-DD` | 仅查询当日仍持有的标的。收盘价不早于最近有效流水，财务快照缺失时估值指标为空 |
 | `GET /api/v1/examples/decision-cards`、`GET /api/v1/examples/decision-cards/{html,pdf,zip}` | 旧的策略持仓示例文件，已移出线上复盘接口 |
 
@@ -588,7 +589,7 @@ pipenv run pytest tests/web -q
 
 **当前持仓**　`GET /api/v1/holdings/current` 返回今天仍有余股的手工持仓周期及分币种 `totals`。要求 [pios_core 0.18.0](../native/README.md) 或兼容版本，缺少时返回 503。手工持仓页按 `revision` 校验账本和估值，按 `entry_ids` 展示当前流水。已清仓周期不计入概览。缺价的币种保留成本、已实现毛盈亏和费用，不显示市值、浮盈或累计盈亏合计。币种未知的记录不合并估值。
 
-清仓后可在复盘卡的「管理流水与更正记录」查看、更正及撤销原流水。重新录入已有成交历史的标的默认选买入。旧接口 `/api/v1/holdings/valuation` 仍按标的累计，包含已清仓记录。复盘卡的判断与快照仍待按周期迁移。
+清仓后可在复盘卡的「管理流水与更正记录」查看、更正及撤销原流水。重新录入已有成交历史的标的默认选买入。旧接口 `/api/v1/holdings/valuation` 仍按标的累计，包含已清仓记录。分周期的判断与快照见[真实持仓复盘卡](#真实持仓复盘卡)。
 
 **按周期查询**　`GET /api/v1/holdings/cycles?day=2025-02-04` 仅查询手工账本。省略 `day` 使用今天，未来日期返回 422。要求 pios_core 0.17.0 或兼容版本，扩展不可用时返回 503，流水不一致或金额溢出返回 409。
 
@@ -623,7 +624,7 @@ pipenv run python scripts/ledger_backup.py restore ../ledger-2026-12-15.tbvault 
 ```
 
 - 手动执行。终端隐藏输入口令，备份时输入两次，最少 12 个字符。请用密码管理器保存独立随机长口令，丢失后无法找回。
-- 同一只读事务导出 `manual_entries` 与 `manual_reviews`，保留原流水、撤销状态、关联编号与复盘版本。需源库已创建这两张表。观察列表、每日快照、行情、交易状态及环境配置均不包含在内。
+- 同一只读事务导出 `manual_entries` 与 `manual_reviews`，源库需已创建这两张表。同时备份存在的 `manual_imports`、`manual_entry_edits`、`manual_intraday`、`manual_cycle_reviews`。旧备份可恢复，但无法补回当时未导出的历史。观察列表、每日快照、行情、交易状态及环境配置均不包含在内。
 - 恢复前验证口令和文件完整性，再校验表结构、原始行、外键及余额重放。恢复结果是独立的**明文 SQLite** 文件，请保存在受保护的磁盘上。核对完成前保持原库和 API 配置不变。工具不会切换 API 的数据库。
 - 不会自动备份或启动额外定时任务。生产切换前还需独立核对观察列表、配置及未包含的数据。
 
@@ -688,11 +689,16 @@ $LASTEXITCODE
 
 ## 真实持仓复盘卡
 
-> **计划变更**　[多周期复盘](pios/pios-v1.md#holding-cycles)将分为「持仓复盘」「历史周期」「标的汇总」。下文描述当前版本行为。
+使用 [pios_core 0.19.0](../native/README.md) 或兼容版本。进入「研究 → 真实持仓复盘卡」，选择分析日期。系统按现有有效流水重算至该交易日，持有天数按自然日计算，包含首尾两天。补录记录按复盘日显示，实际保存时间另以 UTC 保留。
 
-在“真实持仓”点击“复盘”，或进入“研究 → 真实持仓复盘卡”。每个标的按截至所选日期的有效流水重算，清仓后仍可复盘，重新买入后按同一标的累计。撤销后不再有效的流水不参与计算。复盘日可补录，保存时间另按 UTC 记录。这里按业务日期查询，不能据此证明当时已掌握补录内容。
+- **持仓复盘** 显示尚未清仓的周期。清仓后当日买回延续原周期，跨日重建后请重新填写投资判断。
+- **历史周期** 每次清仓独立一行。选择周期可查看原流水、修改记录、做 T 明细和快照，也可以在清仓后补记复盘。
+- **标的汇总** 按原币分别列出每个标的的历史、当前、合计净盈亏与费用。点击建仓日可回到对应周期。做 T 的价差和双边费用已反映在交易结果中，不再重复相加。
+- **待核对** 保留原始判断与快照。旧版复盘仅在截至复盘日可唯一归属且没有相关更正或撤销时展示在对应周期。新复盘以首笔流水编号和保存时的流水编号、修改次数核对。原始流水变化导致归属不符时，人工核对后可在对应周期另存新版，不会删除或改写原记录。失效配对不计入做 T 收益。
 
-`POST /api/v1/decision-cards` 遵循本地写操作要求。提交 `symbol`、复盘日 `day`、账本版本 `revision`、截至该日上一版编号 `previous_id`（首次为 0）和 `fields`，其中 `reason` 必填。服务端验证真实流水并保存数量、成本、累计已实现盈亏及判断到 `manual_reviews`。每次新增一版，冲突返回 409。复盘不修改交易流水，不进入飞书日报或策略计算。
+`GET /api/v1/decision-cards/cycles?date=YYYY-MM-DD` 返回 `items`、有效流水 `history`、标的汇总 `summaries`、待核对复盘 `pending` 和缺少原流水的配对 `orphaned`。省略日期取今天。缺少兼容扩展时不能计算或保存周期复盘。
+
+`POST /api/v1/decision-cards` 遵循本地写操作要求。提交 `symbol`、所选 `cycle_id`、复盘日 `day`、账本版本 `revision`、周期返回的 `previous_id` 和 `fields`，其中 `reason` 必填。并发冲突返回 409。每次追加版本到 `manual_cycle_reviews`。省略周期编号仅供旧客户端写入 `manual_reviews`。复盘不修改交易流水，不进入飞书日报或策略计算。
 
 收盘估值取分析日及此前 14 天内最近有效日线。仅对有对应财务资料且收盘日不早于 2026-12-11 的真实标的，用 2026 年第三季度财务快照计算调整后市盈率和隐含利润增速。旧示例的仓位、策略成本和投资判断不会带入复盘卡。
 

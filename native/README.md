@@ -17,7 +17,7 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.18.0
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.19.0
 pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs','holding_totals','holding_breakdown','intraday_report')); print(m.__version__)"
 pipenv run pytest tests/web/test_intraday.py tests/web/test_holdings.py tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```
@@ -90,3 +90,5 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 数量使用六位定点，成交金额保留十二位。部分卖出按比例结转到十二位，末笔清仓结转全部余值。展示金额按分四舍五入，负数半分远离零。累计盈亏直接用未舍入的市值、净投入和单列费用计算。退回 0.16.0 后周期接口返回 503，原持仓和做 T 接口仍可独立使用。
 
 0.18.0 增加 `current_holdings(entries, closes)`。每次只传入同一币种的完整有效流水。返回未清仓的 `cycles` 和按未舍入金额合计的 `totals`。升级持仓页前先安装新版扩展并重启 API。回退到 0.17.0 后仍能查询全部周期，当前周期汇总接口会返回 503，不会自动用历史累计替代当前持仓。
+
+0.19.0 增加 `holding_summary(entries, closes)`，每次仅允许同一账本的单个标的。结果包含 `cycles`、历史 `historical`、当前 `current` 及全部 `combined`。先累加未舍入数值，最后舍入至分，因此明细显示值之和可能与合计相差一分。缺少报价不影响已清仓结果。退回 0.18.0 后手工持仓页仍可使用，周期复盘不可用。旧版备份工具不包含新增的复盘快照，回退前务必用新版完成备份及试恢复。
