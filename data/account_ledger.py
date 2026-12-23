@@ -161,6 +161,16 @@ def accounts(db):
     return [dict(row) for row in db.execute("SELECT * FROM pios_accounts ORDER BY rowid")]
 
 
+def all_histories(db, accounts):
+    """Read a consistent broker snapshot in entry order without two queries per account."""
+    histories = {a["id"]: [] for a in accounts}
+    for row in db.execute("SELECT *, undone_at IS NOT NULL AS cancelled FROM pios_entries ORDER BY id"):
+        if row["account_id"] not in histories:
+            raise LedgerConflict("分户流水缺少所属账户")
+        histories[row["account_id"]].append(dict(row))
+    return histories
+
+
 def assignment_state(db, account, symbol):
     """Match holdings.revision for raw broker rows without materializing all trades."""
     row = db.execute("""

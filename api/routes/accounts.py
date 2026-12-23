@@ -25,7 +25,7 @@ from api.schemas.exposure import Exposure
 from api.schemas.stress import Scenario, Decision as StressDecision
 from api.services import stress
 from api.services import exposure
-from api.services import account_transfer, accounts, budget, funds, holdings, local_actions, wealth
+from api.services import account_transfer, account_valuation, accounts, budget, funds, holdings, local_actions, wealth
 from data.holdings import LedgerConflict
 from utils.env import load_toml
 
@@ -291,3 +291,8 @@ def adjust_pairs(account: str, body: IntradayChange, path=Depends(owner_book), c
 @router.get("/{account}/current", response_model=CurrentReport)
 def account_current(account: str, path=Depends(owner_book), config=Depends(get_config), provider=Depends(get_provider)):
     return accounts.current(path, account, config, provider)
+
+
+@router.get("/valuation")
+def portfolio_valuation(path=Depends(owner_book), config=Depends(get_config), provider=Depends(get_provider)):
+    return account_valuation.report(path, config, provider)

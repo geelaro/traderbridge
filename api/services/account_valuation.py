@@ -1,0 +1,58 @@
+"""Snapshot broker histories once, price each open symbol once, then replay by currency."""
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+from importlib import import_module
+
+from fastapi import HTTPException
+
+from api.services import holdings as positions
+from data import account_ledger as ledger, holdings
+
+
+def report(path, config, provider):
+    result = dict(revisions={}, currencies={}, quotes={}, missing=[], unknown=[])
+    if not path.exists():
+        return result
+    with ledger.transaction(path) as db:
+        histories = ledger.all_histories(db, ledger.accounts(db))
+    # Never hold the SQLite snapshot while waiting for market data.
+    result["revisions"] = {key: holdings.revision(rows) for key, rows in histories.items()}
+    if not any(histories.values()):
+        return result
+    try:
+        core = import_module("pios_core")
+        if core.API_VERSION != 1 or not callable(getattr(core, "broker_portfolio", None)):
+            raise ImportError
+    except (AttributeError, ImportError, OSError) as exc:
+        raise HTTPException(503, "合并估值需要 pios_core 0.20.0 或更新版本。请运行 pipenv run install-core 并重启 API。") from exc
+
+    day = date.today()
+    assets = positions.instruments(config, day)
+    currencies, active = {}, {}
+    groups = defaultdict(list)
+    for rows in histories.values():
+        for symbol, balance in holdings.balances(rows).items():
+            if symbol not in currencies:
+                currencies[symbol] = positions.asset_for(assets, symbol, day)["currency"]
+            if balance["quantity"] and currencies[symbol] != "XXX":
+                if symbol not in active or active[symbol]["last_day"] < balance["last_day"]:
+                    active[symbol] = balance
+        by_currency = defaultdict(list)
+        for row in rows:
+            if not row["cancelled"] and currencies[row["symbol"]] != "XXX":
+                by_currency[currencies[row["symbol"]]].append(row)
+        for currency, entries in by_currency.items():
+            groups[currency].append(positions.cycle_trades(entries))
+
+    quotes = positions._prices(assets, active, provider, day=day)
+    result["unknown"] = sorted(s for s, currency in currencies.items() if currency == "XXX")
+    result["missing"] = sorted(active.keys() - quotes.keys())
+    result["quotes"] = {s: dict(day=q["day"], close=float(q["close"])) for s, q in quotes.items()}
+    try:
+        closes = {s: format(Decimal(str(q["close"])), ".6f") for s, q in quotes.items()}
+        for currency, books in groups.items():
+            result["currencies"][currency] = core.broker_portfolio(books, closes)
+    except (TypeError, ValueError, ArithmeticError, RuntimeError) as exc:
+        raise HTTPException(409, "合并估值失败，请核对分户流水和行情") from exc
+    return result

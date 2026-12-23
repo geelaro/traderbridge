@@ -22,7 +22,7 @@ def overview(path, symbol):
         return dict(reconcile_rows({}, symbol, sandbox=False), assigned={})
     with ledger.transaction(path) as db:
         accounts = ledger.accounts(db)
-        histories = {a["id"]: ledger.history(db, a["id"]) for a in accounts}
+        histories = ledger.all_histories(db, accounts)
         assigned = account_origins.links(db)
         protected = {r[0] for r in db.execute("SELECT batch FROM pios_origins")} if assigned else set()
     result = reconcile_rows(histories, symbol, sandbox=False)
