@@ -11,9 +11,10 @@ from utils.env import load_toml
 
 
 def register(path, body):
+    broker = body.broker_name or body.broker
     with ledger.transaction(path, create=True) as db:
-        account = ledger.register(db, body.broker, body.alias)
-    return dict(id=account, broker=body.broker, alias=body.alias)
+        account = ledger.register(db, broker, body.alias)
+    return dict(id=account, broker=broker, alias=body.alias)
 
 
 def overview(path, symbol):

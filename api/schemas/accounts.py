@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.schemas.holdings import Entry
 
@@ -20,6 +20,18 @@ class Registration(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     broker: Literal["IBKR", "LONGPORT", "FUTU", "SCHWAB", "OTHER"]
     alias: str = Field(pattern=r"^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\-\u4e00-\u9fff]{0,31}$")
+    broker_name: str | None = Field(
+        default=None, max_length=40,
+        pattern=r"^[a-zA-Z0-9一-鿿][a-zA-Z0-9一-鿿 .&()（）·_-]*$",
+    )
+
+    @model_validator(mode="after")
+    def check_custom_name(self):
+        name = self.broker_name
+        if name is not None and (self.broker != "OTHER" or not any(c.isalpha() for c in name)
+                                 or name.upper() in {"IBKR", "LONGPORT", "FUTU", "SCHWAB", "OTHER"}):
+            raise ValueError("自定义名称仅用于其他券商，请使用券商名称或选择预设券商")
+        return self
 
 
 class ImportFile(BaseModel):

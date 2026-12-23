@@ -75,6 +75,27 @@ def test_access_and_isolation(book, monkeypatch):
             create_app()
 
 
+def test_custom_broker_manual_positions(book):
+    with connect() as c:
+        body = dict(broker="OTHER", alias="长期", broker_name=" 华盛证券 (HK) ")
+        for name in ("  ", "123456", "<script>", "A" * 41, "ibkr"):
+            assert c.post(BASE, json=dict(body, broker_name=name)).status_code == 422
+        assert c.post(BASE, json=dict(body, broker="FUTU")).status_code == 422
+        assert not book.exists()
+        custom = c.post(BASE, json=body).json()
+        assert custom["broker"] == "华盛证券 (HK)"
+        assert c.post(BASE, json=dict(broker="OTHER", alias="旧版")).json()["broker"] == "OTHER"
+        for url in (BASE + "/" + custom["id"], register(c)):
+            assert c.post(url + "/confirm", json=preview(c, url)).status_code == 200
+    with connect() as c:
+        report = c.get(BASE).json()
+        account = next(a for a in report["accounts"] if a["account"] == custom["id"])
+        assert account["broker"] == "华盛证券 (HK)"
+        assert account["balances"][0]["quantity"] == "10"
+        assert report["balances"][0]["quantity"] == "20"
+        assert not c.get("/api/v1/holdings").json()["balances"]
+
+
 def test_replay_two_accounts_and_restart(book):
     with connect() as c:
         a, b = register(c), register(c, "测试B")
