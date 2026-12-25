@@ -2,9 +2,9 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import { useApiResource } from "../api";
 import type { ViewProps } from "../components/AnalysisView";
-import { Metrics, Records } from "../components/Records";
-import { ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
-import { percent, positionActionText, signedTone } from "../format";
+import { Records } from "../components/Records";
+import { ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
+import { percent, positionActionText } from "../format";
 import type { PositionItem, PositionsResponse } from "../types";
 import { decimal, type Book } from "./book";
 import { ImportLab } from "./ImportLab";
@@ -15,28 +15,13 @@ import type {Account} from "./AccountEditor";
 import { OwnerSetup } from "./OwnerSetup";
 import { AccountPortfolio } from "./AccountPortfolio";
 
-type Totals = {
-  basis:string;fees:string;realized:string;value:string|null;floating:string|null;cumulative:string|null;
-};
+import { MarkTotals, exactMoney, cumulative, type Totals } from "./Valuation";
+
 type Cycle = Totals & {
   symbol:string;currency:string;quantity:string;opened:string;entry_ids:number[];sales:[number,string][];
   adjusted:string;average:string;breakeven:string;quote:{day:string;close:number}|null;
 };
 type Current = {revision:number;cycles:Cycle[];totals:Record<string,Totals>};
-
-function exactMoney(value: string | null | undefined, currency: string) {
-  if (value == null || currency === "XXX") return "—";
-  const [whole, cents] = value.replace(/^-/, "").split(".");
-  return (value.startsWith("-") ? "-" : "") + (currency === "USD" ? "$" : "¥")
-    + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + cents;
-}
-
-function cumulative(value: string | null | undefined, currency: string) {
-  if (value == null) return "—";
-  return <ToneValue tone={signedTone(value === "0.00" ? 0 : value.startsWith("-") ? -1 : 1)}>
-    {exactMoney(value,currency)}
-  </ToneValue>;
-}
 
 function reference(item?: PositionItem) {
   if (!item || item.direction === "UNKNOWN" || item.status === "数据不可用") return "数据不足";
@@ -59,10 +44,7 @@ function CurrencyGroup({positions, totals, names, signals, loading, edit, accoun
   const missing=positions.filter(p=>!p.quote).length;
   return <section className="workspace-section">
     <SectionHeader title={currency === "CNY" ? "人民币 · CNY" : currency === "USD" ? "美元 · USD" : "币种待核对"} subtitle={positions.length + " 项持仓"} />
-    {totals && <Metrics items={{
-      累计盈亏: profit(totals.cumulative), 持仓市值: amount(totals.value), 持仓成本: amount(totals.basis),
-      浮动盈亏: profit(totals.floating), 已实现毛盈亏: profit(totals.realized), 交易费用: amount(totals.fees),
-    }}/>}
+    {totals && <MarkTotals totals={totals} currency={currency}/>}
     {!!missing && <p className="ledger-note">{missing} 项缺少有效收盘价，暂不汇总市值、浮动盈亏和累计盈亏。</p>}
     <Records headers={["标的 / 数量", "摊薄成本", "收盘价", "市值 / 币种内占比", "累计盈亏", "策略持仓", "操作"]}
       rows={positions.map(p => [

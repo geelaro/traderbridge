@@ -1203,3 +1203,19 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .review-toolbar .segmented-control button {padding:6px 2px;font-size:13px;white-space:normal}
 }
 .reviews .records td small {display:block;font-size:12px;color:var(--muted);margin-top:4px}
+
+.combined-marks { margin: 16px 0 28px; }
+.combined-marks .ledger-note { margin: 10px 0 18px; }
+.book-valuation {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(128px, 2fr) repeat(3, minmax(0, 1.55fr)) 96px;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.book-valuation > :first-child { text-align: left; }
+@media (max-width: 760px) {
+  .book-valuation { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+}

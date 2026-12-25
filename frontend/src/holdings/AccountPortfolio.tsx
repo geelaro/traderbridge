@@ -6,6 +6,7 @@ import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "
 import { signedTone } from "../format";
 import { decimal, accountKinds as kinds, type AccountKind as Kind, type Book } from "./book";
 import { AssignHolding } from "./AssignHolding";
+import { CombinedMarks, cumulative, exactMoney, type Valuation } from "./Valuation";
 import { FundsPanel } from "./FundsPanel";
 import { AccountEditor, label, type Account, type Action, type Balance } from "./AccountEditor";
 
@@ -20,9 +21,9 @@ function Amounts({ row }: { row: Balance }) {
   const pnl = Number(row.realized);
   return <>
     <span data-title="数量">{decimal(qty)}</span>
-    <span data-title="平均成本">{qty ? decimal(cost / qty, 2) : "—"}</span>
-    <span data-title="持仓成本">{decimal(cost, 2)}</span>
-    <span data-title="已实现盈亏"><ToneValue tone={signedTone(pnl)}>{decimal(pnl, 2)}</ToneValue></span>
+    <span data-title="含费均价">{qty ? decimal(cost / qty, 2) : "—"}</span>
+    <span data-title="含费成本">{decimal(cost, 2)}</span>
+    <span data-title="已实现净盈亏"><ToneValue tone={signedTone(pnl)}>{decimal(pnl, 2)}</ToneValue></span>
   </>;
 }
 
@@ -30,37 +31,44 @@ function Flows({ symbol, account, onRetry, cancelledOnly = false }: {
   symbol: string; account: Account; onRetry: () => void; cancelledOnly?: boolean;
 }) {
   const [retry, setRetry] = useState(0);
-  const { loading, data, error } = useApiResource<Portfolio>(endpoint + "?symbol=" + encodeURIComponent(symbol), retry);
+  const [page, setPage] = useState(1);
+  const query = new URLSearchParams({symbol, page:String(page), cancelled:String(cancelledOnly)});
+  const { loading, data, error } = useApiResource<{revision:number;entries:Flow[];pages:number;page:number}>(
+    endpoint + "/" + account.account + "/flows?" + query, retry);
   if (loading) return <LoadingBlock rows={2}/>;
   if (!data) return <ErrorBlock message={error ?? "流水读取失败"} onRetry={() => setRetry(v => v + 1)}/>;
-  const latest = data.accounts.find(a => a.account === account.account);
-  if (latest?.revision !== account.revision) {
+  if (data.revision !== account.revision) {
     return <ErrorBlock message="账户流水已变化，请刷新持仓后重新查看" onRetry={onRetry}/>;
   }
   return <div className="book-flows">
     <h3>{label(account)} · {symbol} 流水</h3>
     <Records headers={["日期", "类型", "数量", "单价", "费用", "已实现盈亏", "来源编号", "状态"]}
-      rows={(latest.entries ?? []).filter(e => !cancelledOnly || e.cancelled).reverse().map(e => [
+      rows={data.entries.map(e => [
         e.day, kinds[e.kind], e.kind === "split" ? "× " + e.quantity : decimal(Number(e.quantity)),
         e.kind === "split" ? "—" : decimal(Number(e.price), 2),
         e.kind === "opening" && !Number(e.fee) ? "已含" : decimal(Number(e.fee), 2),
         e.realized === null || e.cancelled ? "—" : decimal(Number(e.realized), 2),
         <>{e.external_id}<small>第 {e.source_line} 行</small></>, e.cancelled ? "已撤销" : "有效",
       ])}/>
+    {data.pages>1 && <div className="table-pagination">
+      <button disabled={data.page===1} onClick={()=>setPage(data.page-1)}>上一页</button>
+      {data.page} / {data.pages}
+      <button disabled={data.page===data.pages} onClick={()=>setPage(data.page+1)}>下一页</button>
+    </div>}
   </div>;
 }
 
-function Holding({ row, data, accounts, onRetry }: {
-  row: Balance; data: Portfolio; accounts: Account[]; onRetry: () => void;
+type Part = { account: Account; balance: Balance };
+
+function Holding({ row, data, parts, onRetry, report }: {
+  row: Balance; data: Portfolio; parts: Part[]; report?:Valuation; onRetry: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState("");
   const asset = data.assets[row.symbol];
-  const parts = accounts.flatMap(account => {
-    const balance = account.balances.find(b => b.symbol === row.symbol);
-    return balance ? [{ account, balance }] : [];
-  });
   const currency = asset?.currency && asset.currency !== "XXX" ? asset.currency : "币种待核对";
+  const mark=report?.currencies[currency]?.symbols[row.symbol];
+  const quote=report?.quotes[row.symbol];
   return <div className="book-holding">
     <button className="book-grid book-summary" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className="book-name"><strong>{row.symbol}</strong>
@@ -68,6 +76,12 @@ function Holding({ row, data, accounts, onRetry }: {
       </span>
       <Amounts row={row}/>
       <span className="book-trigger">{parts.length} 户明细 <ChevronDown size={16} aria-hidden/></span>
+      {mark && <span className="book-valuation">
+        <span>{quote?quote.day+" 收盘 "+decimal(quote.close,2):Number(row.quantity)?"收盘价待补":"已清仓"}</span>
+        <span>市值 {exactMoney(mark.value,currency)}</span>
+        <span>浮盈 {cumulative(mark.floating,currency)}</span>
+        <span>累计 {cumulative(mark.cumulative,currency)}</span>
+      </span>}
     </button>
     {open && <div className="book-parts">
       {parts.map(({ account, balance }) => <div key={account.account}>
@@ -97,6 +111,8 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
   const [search, setSearch] = useState("");
   const [history, setHistory] = useState("");
   const [closed, setClosed] = useState(false);
+  const combined = !funds && !filter && !!data?.balances.length;
+  const marks = useApiResource<Valuation>(combined ? endpoint+"/valuation" : null, refreshKey+version);
   if (loading) return <LoadingBlock/>;
   if (!data) return <ErrorBlock message={error ?? "无法读取分户账本"} onRetry={onRetry}/>;
   if (funds) return <FundsPanel accounts={data.accounts} refreshKey={refreshKey} onRetry={onRetry}/>;
@@ -111,7 +127,17 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
     setVersion(n => n + 1);
   }
   const pending = original.filter(b=>!Object.hasOwn(data.assigned,b.symbol));
+  const report = combined && marks.data && Object.keys(marks.data.revisions).length===data.accounts.length &&
+    data.accounts.every(a=>marks.data?.revisions[a.account]===a.revision) ? marks.data : undefined;
   const accounts = data.accounts.filter(a => !filter || filter === a.account);
+  const partsBySymbol = new Map<string, Part[]>();
+  for (const account of accounts) {
+    for (const balance of account.balances) {
+      const parts = partsBySymbol.get(balance.symbol);
+      if (parts) parts.push({ account, balance });
+      else partsBySymbol.set(balance.symbol, [{ account, balance }]);
+    }
+  }
   const balances = filter ? accounts[0]?.balances ?? [] : data.balances;
   const empty = accounts.filter(a => !a.balances.length);
   const cancelled = accounts.flatMap(account => account.cancelled_symbols.map(symbol => ({
@@ -134,7 +160,7 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
     {message && <p role="status" className="account-success">{message}</p>}
     {!!pending.length && <AssignHolding key={pending.map(p=>p.symbol).join(",")} pending={pending} accounts={data.accounts} saved={saved}/>}
     {!data.accounts.length ? <EmptyState title="尚未登记券商账户" detail="无需连接券商。登记账户后，可手动录入观察列表中的标的或导入 CSV。"/> : <>
-    <p className="ledger-note">按原币汇总已归户持仓。成本含买入费用，已实现盈亏已扣费用。选择账户可查看周期分析和复盘。</p>
+    <p className="ledger-note">选择账户可查看当前周期分析和持仓复盘。</p>
     <div className="book-tools">
       <select aria-label="筛选券商账户" value={filter} onChange={e => { setFilter(e.target.value); setHistory(""); }}>
         <option value="">全部账户（{data.accounts.length}）</option>
@@ -153,6 +179,9 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
         {selected && <button className="text-command" onClick={() => setHistory("")}>收起流水</button>}
       </>}
     </div>
+    {combined && (marks.loading || (!marks.data && !marks.error) ? <p role="status" className="ledger-note">正在核对收盘价…</p> :
+      report ? <CombinedMarks report={report}/> :
+      <ErrorBlock message={marks.error??"账户流水已变化，请刷新合并估值"} onRetry={onRetry}/>)}
     {selected && <Flows key={selected.key + ":" + selected.account.revision} account={selected.account}
       symbol={selected.symbol} onRetry={onRetry} cancelledOnly/>}
     {filter && accounts[0] && <>
@@ -164,9 +193,9 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
     {!rows.length ? <EmptyState title={search ? "没有匹配的标的" : "暂无持仓"}
       detail={balances.length && !closed ? "可勾选「含已清仓」查看历史记录。" : undefined}/> : <>
       <div className="book-grid book-head" aria-hidden="true">
-        <span>标的 / 币种</span><span>数量</span><span>平均成本</span><span>持仓成本</span><span>已实现盈亏</span><span>券商账户</span>
+        <span>标的 / 币种</span><span>数量</span><span>含费均价</span><span>含费成本</span><span>已实现净盈亏</span><span>券商账户</span>
       </div>
-      {rows.map(row => <Holding key={filter + ":" + row.symbol} row={row} accounts={accounts} data={data} onRetry={onRetry}/>)}
+      {rows.map(row => <Holding key={filter + ":" + row.symbol} row={row} parts={partsBySymbol.get(row.symbol) ?? []} data={data} report={report} onRetry={onRetry}/>)}
     </>}
     </>}
   </section>;
