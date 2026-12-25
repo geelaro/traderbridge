@@ -7,6 +7,7 @@ from functools import partial
 import hashlib
 import json
 import sqlite3
+import time
 
 
 @dataclass(frozen=True)
@@ -225,34 +226,69 @@ def _receipt(replay, checkpoints, receipts, page):
                 duplicates=duplicates, recorded_at_utc=replay.recorded_at[page.cursor])
 
 
-def resume(path, scope, authorized, readers, clock, max_age):
+def _retry_limit(retries):
+    if type(retries) is not int or not 0 <= retries <= 3:
+        raise ValueError("读取重试次数须为 0 至 3")
+
+
+def _failure(db, cursor, exc):
+    # Never store an adapter message, a path or a payload in the audit log.
+    with db:
+        db.execute("INSERT INTO attempts(previous,result) VALUES (?,?)", (cursor, type(exc).__name__))
+
+
+def _read(db, cursor, scope, authorized, read, retries):
+    """Only retry a source read. Never repeat a write or resolve an unknown commit here."""
+    for attempt in range(retries + 1):
+        _check(scope, authorized)
+        try:
+            page = read()
+        except (TimeoutError, ConnectionError) as exc:
+            if attempt == retries:
+                raise
+            _failure(db, cursor, exc)
+            time.sleep(2 ** attempt)
+            continue
+        _check(scope, authorized)
+        return page
+
+
+def resume(path, scope, authorized, readers, clock, max_age, *, retries=0):
     """Skip an exact saved prefix, then commit each new local batch independently."""
+    _retry_limit(retries)
     _check(scope, authorized)
     readers = iter(readers)
     previous = None
     skipped = saved = 0
     # Index the verified history once, even when retrying a long list of files.
-    with _reader(path) as db:
-        index = _receipt_index(db)
-    replay = index[0]
-    if replay.scope != scope:
-        raise PermissionError("核对文件与授权范围不符")
-    cursor = replay.latest.cursor if replay.latest else ""
-    for read in readers:
-        _check(scope, authorized)
-        page = read()
-        _check(scope, authorized)
-        if previous is not None and page.previous != previous:
-            raise ValueError("恢复批次不连续，请检查文件顺序")
-        result = _receipt(*index, page)
-        if result["result"] == "conflict":
-            raise ValueError("已保存批次与原件冲突，请人工核对")
-        if not result["matched"]:
-            break
-        previous = page.cursor
-        skipped += 1
-    else:
-        return dict(cursor=cursor, skipped=skipped, saved=0, matched=True, gaps=[])
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=rw", uri=True)) as db:
+        with db:
+            db.execute("BEGIN")
+            version = db.execute("PRAGMA data_version").fetchone()
+            index = _receipt_index(db)
+        replay = index[0]
+        if replay.scope != scope:
+            raise PermissionError("核对文件与授权范围不符")
+        cursor = replay.latest.cursor if replay.latest else ""
+        for read in readers:
+            try:
+                page = _read(db, cursor, scope, authorized, read, retries)
+            except (OSError, ValueError, TypeError, OverflowError, RuntimeError) as exc:
+                _failure(db, cursor, exc)
+                raise
+            if db.execute("PRAGMA data_version").fetchone() != version:
+                raise ValueError("核对进度已变化，请重试")
+            if previous is not None and page.previous != previous:
+                raise ValueError("恢复批次不连续，请检查文件顺序")
+            result = _receipt(*index, page)
+            if result["result"] == "conflict":
+                raise ValueError("已保存批次与原件冲突，请人工核对")
+            if not result["matched"]:
+                break
+            previous = page.cursor
+            skipped += 1
+        else:
+            return dict(cursor=cursor, skipped=skipped, saved=0, matched=True, gaps=[])
 
     def read_new(read, cursor, key, expected):
         if expected != cursor:
@@ -264,7 +300,8 @@ def resume(path, scope, authorized, readers, clock, max_age):
 
     # advance checks the grant before and after each read, and records failed attempts.
     for read in chain((lambda: page,), readers):
-        outcome = advance(path, scope, authorized, partial(read_new, read, cursor), clock, max_age)
+        outcome = advance(path, scope, authorized, partial(read_new, read, cursor), clock, max_age,
+                          retries=retries)
         if outcome["gaps"]:
             return dict(cursor=cursor, skipped=skipped, saved=saved, matched=False, gaps=outcome["gaps"])
         cursor = outcome["cursor"]
@@ -303,8 +340,9 @@ def _validate(page, scope, previous, last, now, max_age):
             raise ValueError("成交编号、修订或时点无效")
 
 
-def advance(path, scope, authorized, read_page, clock, max_age):
+def advance(path, scope, authorized, read_page, clock, max_age, *, retries=0):
     """One complete batch per attempt. The caller supplies a revocable read-only grant."""
+    _retry_limit(retries)
     _check(scope, authorized)
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=rw", uri=True)) as db:
         # Verify one consistent snapshot before reading the source. Release the
@@ -318,9 +356,7 @@ def advance(path, scope, authorized, read_page, clock, max_age):
             replay = _verified(db)
             previous, last = _checkpoint(db)
         try:
-            _check(scope, authorized)
-            page = read_page(scope, previous)
-            _check(scope, authorized)
+            page = _read(db, previous, scope, authorized, partial(read_page, scope, previous), retries)
             _validate(page, scope, previous, last, clock(), max_age)
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -342,9 +378,7 @@ def advance(path, scope, authorized, read_page, clock, max_age):
                               json.dumps(payload), duplicates, digest))
                 db.execute("INSERT INTO attempts(previous,result) VALUES (?,'matched')", (previous,))
             return dict(cursor=page.cursor, gaps=[], accepted=len(payload), duplicates=duplicates)
-        except (TimeoutError, ConnectionError, PermissionError, ValueError, TypeError,
+        except (OSError, ValueError, TypeError,
                 ImportError, OverflowError, RuntimeError, sqlite3.IntegrityError) as exc:
-            # Keep failure class only. Adapter errors may contain sensitive identifiers.
-            with db:
-                db.execute("INSERT INTO attempts(previous,result) VALUES (?,?)", (previous, type(exc).__name__))
+            _failure(db, previous, exc)
             raise

@@ -549,3 +549,145 @@ def test_resume_does_not_hold_lock_or_reapply_concurrent_commit(local):
     with pytest.raises(ValueError, match="进度已变化"):
         sync.resume(db, page.scope, lambda _: True, [competing_read], lambda: 130, 10)
     assert sync.verify(db) == dict(batches=1, revisions=1, cursor="p1")
+
+
+def test_resume_retries_source_only_and_preserves_history(local, monkeypatch, capsys):
+    db, source, first = local
+    second = source.with_name("next.json")
+    second.write_text(json.dumps(dict(first, previous="p1", cursor="p2", as_of=129)))
+    source.write_text(json.dumps(first))
+    delays = []
+    monkeypatch.setattr(sync.time, "sleep", delays.append)
+    original = cli._load
+    failures = {source: [TimeoutError], second: [ConnectionResetError, TimeoutError]}
+
+    def flaky(path, model):
+        if failures[path]:
+            raise failures[path].pop(0)("private-identifier")
+        return original(path, model)
+
+    monkeypatch.setattr(cli, "_load", flaky)
+    cmd = ["resume", str(db), str(source), str(second), "--max-age", "10", "--retries", "2"]
+    capsys.readouterr()
+    assert cli.main(cmd) == 0
+    assert json.loads(capsys.readouterr().out)["saved"] == 2
+    assert delays == [1, 1, 2]
+    state = sync.status(db, history=True)
+    assert [(a["previous"], a["result"]) for a in state["attempts"]] == [
+        ("", "TimeoutError"), ("", "matched"), ("p1", "ConnectionResetError"),
+        ("p1", "TimeoutError"), ("p1", "matched")]
+    assert state["duplicates"] == 1 and "private-identifier" not in str(state)
+    assert sync.verify(db) == dict(batches=2, revisions=1, cursor="p2")
+    failures[source] = [TimeoutError]
+    assert cli.main(cmd) == 0
+    assert json.loads(capsys.readouterr().out)["skipped"] == 2
+    assert sync.status(db)["last_success_utc"] == state["last_success_utc"]
+
+
+def test_check_retry_budget_and_freshness(local, monkeypatch, capsys):
+    db, source, first = local
+    calls = []
+    cmd = ["check", str(db), str(source), "--max-age", "5", "--retries", "1"]
+
+    def fail(*_):
+        calls.append(1)
+        raise TimeoutError("private-failure")
+
+    monkeypatch.setattr(sync.time, "sleep", lambda _: None)
+    monkeypatch.setattr(cli, "_load", fail)
+    with pytest.raises(SystemExit):
+        cli.main(cmd)
+    assert len(calls) == 2 and "private-failure" not in capsys.readouterr().err
+    assert [a["result"] for a in sync.status(db, history=True)["attempts"]] == ["TimeoutError"]*2
+    monkeypatch.setattr(cli, "_now", lambda: 131)
+    monkeypatch.setattr(cli, "_load", lambda *args: cli.Batch.model_validate(first))
+    with pytest.raises(SystemExit):
+        cli.main(cmd)
+    assert "过期" in capsys.readouterr().err
+    assert sync.status(db)["batches"] == 0
+    with pytest.raises(SystemExit):
+        cli.main(cmd[:-1]+["4"])
+
+
+def test_resume_revoked_during_backoff_and_missing_file(local, monkeypatch):
+    db, source, first = local
+    scope = cli.Batch.model_validate(first).scope()
+    grant = [True]
+    reads = []
+
+    def fail():
+        reads.append(1)
+        raise TimeoutError
+
+    monkeypatch.setattr(sync.time, "sleep", lambda _: grant.clear())
+    with pytest.raises(PermissionError):
+        sync.resume(db, scope, lambda _: bool(grant), [fail], lambda: 130, 10, retries=3)
+    assert reads == [1]
+    with pytest.raises(SystemExit):
+        cli.main(["resume", str(db), str(source.with_name("absent.json")), "--max-age", "10", "--retries", "3"])
+    state = sync.status(db, history=True)
+    assert not state["cursor"]
+    assert [a["result"] for a in state["attempts"]] == [
+        "TimeoutError", "PermissionError", "FileNotFoundError"]
+
+
+def test_skip_saved_prefix_rechecks_progress(local):
+    db, _, first = local
+    page = cli.Batch.model_validate(first).page()
+    later = cli.Batch.model_validate(dict(first, previous="p1", cursor="p2", as_of=129)).page()
+
+    def save(candidate):
+        sync.advance(db, page.scope, lambda _: True, lambda *_: candidate, lambda: 130, 10)
+
+    save(page)
+
+    def concurrent():
+        save(later)
+        return page
+
+    with pytest.raises(ValueError, match="进度已变化"):
+        sync.resume(db, page.scope, lambda _: True, [concurrent], lambda: 130, 10)
+    assert sync.verify(db) == dict(batches=2, revisions=1, cursor="p2")
+
+
+def test_manual_entry_during_outage_and_recovery_in_new_processes(tmp_path, monkeypatch):
+    """A failed second read cannot block manual entry or duplicate it after restart."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    from api.schemas.accounts import ImportFile, Registration
+    from api.services import accounts, local_actions
+
+    pytest.importorskip("pios_core")
+    samples = Path(__file__).resolve().parents[1]/"docs"/"pios"/"r13"
+    config = tmp_path/"watchlist.toml"
+    config.write_text('[[watchlist]]\nsymbol="GOOGL"\n')
+    monkeypatch.setattr(local_actions, "WATCHLIST", config)
+    db, book = tmp_path/"outage.recon.db", tmp_path/"manual.pios.db"
+    account = accounts.register(book, Registration(broker="OTHER", alias="test-A"))["id"]
+
+    def process(action, *args, code=0):
+        run = subprocess.run([sys.executable, "-X", "utf8", cli.__file__, action, db, *args],
+                             capture_output=True, encoding="utf-8", timeout=30)
+        assert run.returncode == code, run.stderr
+        if code == 0:
+            return json.loads(run.stdout)
+
+    process("init", samples/"opening.json")
+    pending = tmp_path/"pending.json"
+    command = ("resume", samples/"batch.json", pending, "--max-age", "315360000", "--retries", "1")
+    process(*command, code=2)
+    failed = process("status", "--history")
+    assert failed["cursor"] == "batch-1" and failed["last_result"] == "FileNotFoundError"
+    assert failed["last_success_utc"] and failed["as_of"] == 1767625200
+
+    data = ImportFile(text=(samples/"ledger.csv").read_text(encoding="utf-8"))
+    accounts.confirm(book, account, accounts.preview(book, account, data)["token"])
+    before = book.read_bytes()
+    pending.write_bytes((samples/"correction.json").read_bytes())
+    assert process(*command) == dict(cursor="batch-2", saved=1, skipped=1, gaps=[], matched=True)
+    assert process(*command)["skipped"] == 2
+    assert process("verify") == dict(batches=2, revisions=2, cursor="batch-2")
+    assert process("status")["duplicates"] == 1
+    assert process("compare", book, "--alias", "test-A", "--timezone", "America/New_York")["matched"]
+    assert book.read_bytes() == before

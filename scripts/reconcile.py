@@ -4,6 +4,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 import sqlite3
+import stat
 import sys
 import time
 from typing import Literal
@@ -68,7 +69,7 @@ def _unique(items):
 
 
 def _load(path, model):
-    if not path.is_file():
+    if not stat.S_ISREG(path.stat().st_mode):
         raise ValueError("请选择本地 JSON 文件")
     with path.open(encoding="utf-8-sig") as source:
         return model.model_validate(json.load(source, object_pairs_hook=_unique))
@@ -103,12 +104,12 @@ def run(args):
         # Read only explicitly named local files. There is no remote adapter.
         if args.action == "resume":
             readers = (lambda file=file: _load(file, Batch).page() for file in args.files)
-            return sync.resume(path, scope, lambda key: key == scope, readers, _now, args.max_age)
+            return sync.resume(path, scope, lambda key: key == scope, readers, _now, args.max_age, retries=args.retries)
 
         def read_page(key, previous):
             return _load(args.file, Batch).page()
 
-        outcome = sync.advance(path, scope, lambda key: key == scope, read_page, _now, args.max_age)
+        outcome = sync.advance(path, scope, lambda key: key == scope, read_page, _now, args.max_age, retries=args.retries)
         return dict(outcome, matched=not outcome["gaps"])
     return dict(result, scope=asdict(scope))
 
@@ -138,6 +139,8 @@ def main(argv=None):
         if name == "resume":
             cmd.add_argument("files", nargs="+", type=Path, help="按同步顺序提供的本地批次 JSON")
         if name in ("check", "resume"):
+            cmd.add_argument("--retries", type=int, choices=range(4), default=0,
+                             help="每批读取超时或连接中断后的额外重试次数，默认 0，最多 3 次")
             cmd.add_argument("--max-age", type=int, required=True, help="允许的最大快照年龄（秒）")
     args = parser.parse_args(argv)
     try:

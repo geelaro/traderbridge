@@ -185,3 +185,24 @@ def test_upgrade_legacy_and_sell_in_parts(scenario, book):
     assert delta["price_delta"] == "0.050000" and delta["fee_delta"] == "0.360000"
     assert delta["elapsed_seconds"] >= 0
     assert "基本面证伪" in c.post(check, json=observation()).json()["reason"]
+
+
+def test_expired_quote_blocks_confirmation_after_interruption(scenario, monkeypatch):
+    c, _, check, order = scenario
+    assert c.post(check, json=observation()).json()["status"] == "alert"
+    token = preview(c, URL, order)
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(minutes=16)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sim_orders, "datetime", Later)
+        blocked = c.post(URL+"/confirm", json=token)
+        assert blocked.status_code == 409 and "报价已过期" in blocked.json()["detail"]
+        assert c.post(URL+"/preview", json=order).status_code == 409
+    assert not c.get(URL).json()["orders"]
+    assert c.post(check, json=observation()).json()["status"] == "alert"
+    save(c, URL, order)
+    assert len(c.get(URL).json()["orders"]) == 1
