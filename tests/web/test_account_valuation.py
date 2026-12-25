@@ -110,3 +110,68 @@ def test_missing_extension_only_disables_valuation(portfolio, monkeypatch):
     assert c.get(URL).status_code == 503
     assert c.get(BASE).json()["balances"][0]["quantity"] == "10"
     assert not calls
+
+
+def test_fund_assets_local_only_and_separate_currencies(portfolio):
+    from types import SimpleNamespace
+    from api.dependencies import get_cache
+    from .test_accounts import FUNDS, add_fund
+
+    c, calls = portfolio
+    url = FUNDS + "/assets"
+    assert c.get(url, auth=READER).status_code == 403
+    assert c.get(url).json()["items"] == []
+    cached = []
+
+    def load(symbol, start, end):
+        cached.append(symbol)
+        return pd.DataFrame({"Close": [110]}, index=pd.to_datetime([end]))
+
+    c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(load=load)
+    a = add(c, "甲", ["GOOGL,2025-02-03,buy,1,100,1", "GOOGL,2025-02-04,sell,1,90,1",
+                     "GOOGL,2025-02-05,buy,2,101,1"])
+    b = add(c, "乙", ["GOOGL,2025-02-03,opening,1,100,0"])
+    add_fund(c, a, "opening", 200, "start", debt="0")
+    add_fund(c, b, "opening", 0, "debt", debt="40")
+    funds = add_fund(c, b, "opening", 15, "other", currency="HKD", debt="0")
+    result = c.get(url)
+    assert "no-store" in result.headers["cache-control"]
+    data = result.json()
+    assert data["revision"] == funds["revision"]
+    assert not calls and cached == ["GOOGL"]
+    items = {(i["account_id"], i["currency"]): i for i in data["items"]}
+    first = items[a.split("/")[-1], "USD"]
+    assert first["cash"] == "-15.00" and first["assets"] == "205.00"
+    assert first["market_value"] == "220.00" and first["holding_pnl"] == "17.00"
+    second = items[b.split("/")[-1], "USD"]
+    assert second["cash"] == "-40.00" and second["assets"] == "70.00"
+    assert items[b.split("/")[-1], "HKD"]["assets"] == "15.00"
+    add_fund(c, a, "borrow", 20, "loan", day="2025-02-06")
+    assert first in c.get(url).json()["items"]
+
+
+def test_fund_assets_missing_cash_or_quote(portfolio, monkeypatch):
+    from types import SimpleNamespace
+    from api.dependencies import get_cache
+    from api.services import funds
+    from .test_accounts import FUNDS, add_fund
+
+    c, calls = portfolio
+    account = add(c, "甲", [f"GOOGL,{date.today()},opening,1,100,0"])
+    url = FUNDS + "/assets"
+
+    def query(day):
+        frame = pd.DataFrame({"Close": [110]}, index=pd.to_datetime([day]))
+        c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(load=lambda *_: frame)
+        return c.get(url).json()["items"][0]
+
+    missing = query(date.today())
+    assert missing["market_value"] == "110.00" and missing["holding_pnl"] == "10.00"
+    assert missing["cash"] is missing["assets"] is None
+    add_fund(c, account, "opening", 250, "start", debt="10")
+    stale = query(date.today()-timedelta(days=1))
+    assert stale["cash"] == "240.00" and stale["missing"] == ["GOOGL"]
+    assert stale["assets"] is stale["market_value"] is stale["holding_pnl"] is None
+    monkeypatch.setattr(funds, "import_module", lambda _: None)
+    assert c.get(url).status_code == 503 and c.get(FUNDS).is_success
+    assert not calls

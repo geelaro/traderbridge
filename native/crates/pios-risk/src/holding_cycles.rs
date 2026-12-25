@@ -212,6 +212,14 @@ fn aggregate<'a>(
     cycles: impl Iterator<Item = &'a Cycle>,
     closes: &HashMap<String, String>,
 ) -> Result<Mark, &'static str> {
+    let (totals, value) = aggregate_raw(cycles, closes)?;
+    totals.mark_value(value)
+}
+
+fn aggregate_raw<'a>(
+    cycles: impl Iterator<Item = &'a Cycle>,
+    closes: &HashMap<String, String>,
+) -> Result<(Cycle, Option<i128>), &'static str> {
     let mut totals = Cycle::default();
     let mut value = Some(0_i128);
     for c in cycles {
@@ -226,7 +234,62 @@ fn aggregate<'a>(
             _ => None,
         };
     }
-    totals.mark_value(value)
+    Ok((totals, value))
+}
+
+// Trade proceeds can carry twelve decimals (fractional shares times price).
+fn cash_units(raw: &str) -> Result<i128, &'static str> {
+    let unsigned = raw.strip_prefix('-').unwrap_or(raw);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    if whole.is_empty()
+        || fraction.len() > 12
+        || unsigned.ends_with('.')
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|c| c.is_ascii_digit())
+    {
+        return Err("现金精度或格式无效");
+    }
+    let n = format!("{whole}{fraction:0<12}")
+        .parse::<i128>()
+        .map_err(|_| OVERFLOW)?;
+    Ok(if raw.starts_with('-') { -n } else { n })
+}
+
+pub type AccountAssets = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// One account, one currency. Only open cycles contribute to holdings P&L.
+pub fn account_assets(
+    entries: Vec<Entry>,
+    closes: &HashMap<String, String>,
+    balance: Option<(String, String)>,
+) -> Result<AccountAssets, &'static str> {
+    let cycles = replay(entries)?;
+    let (totals, value) = aggregate_raw(cycles.iter().filter(|c| c.quantity > 0), closes)?;
+    let mark = totals.mark_value(value)?;
+    let cash = match balance {
+        Some((cash, debt)) => {
+            let debt = units(&debt)?.checked_mul(SCALE).ok_or(OVERFLOW)?;
+            Some(cash_units(&cash)?.checked_sub(debt).ok_or(OVERFLOW)?)
+        }
+        None => None,
+    };
+    let assets = value
+        .zip(cash)
+        .map(|(v, c)| v.checked_add(c).ok_or(OVERFLOW))
+        .transpose()?;
+    Ok((
+        assets.map(money),
+        mark.value,
+        mark.cumulative,
+        cash.map(money),
+    ))
 }
 
 #[cfg(test)]
@@ -242,6 +305,52 @@ mod tests {
             if k == "split" { "0" } else { "10" }.into(),
             "0".into(),
         )
+    }
+
+    #[test]
+    fn signed_cash_and_open_assets() {
+        let rows = vec![
+            row(1, "X", 1, "buy", "1"),
+            row(2, "X", 2, "sell", "1"),
+            row(3, "X", 3, "buy", "2"),
+        ];
+        let quotes = HashMap::from([("X".into(), "12".into())]);
+        let result = account_assets(rows.clone(), &quotes, Some(("5".into(), "8".into()))).unwrap();
+        assert_eq!(
+            result,
+            (
+                Some("21.00".into()),
+                Some("24.00".into()),
+                Some("4.00".into()),
+                Some("-3.00".into())
+            )
+        );
+        let missing = account_assets(
+            rows.clone(),
+            &HashMap::new(),
+            Some(("-3".into(), "0".into())),
+        )
+        .unwrap();
+        assert_eq!(missing, (None, None, None, Some("-3.00".into())));
+        assert_eq!(account_assets(rows, &quotes, None).unwrap().0, None);
+        let small = account_assets(
+            vec![row(1, "X", 1, "buy", "0.0004")],
+            &quotes,
+            Some(("0.000200000001".into(), "0".into())),
+        )
+        .unwrap();
+        assert_eq!(small.0.as_deref(), Some("0.01"));
+        assert_eq!(small.1.as_deref(), Some("0.00"));
+        for raw in [
+            "1.0000000000001",
+            "1e3",
+            "--2",
+            "NaN",
+            "1.",
+            "999999999999999999999999999999",
+        ] {
+            assert!(cash_units(raw).is_err());
+        }
     }
 
     #[test]

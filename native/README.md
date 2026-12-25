@@ -12,7 +12,7 @@ pipenv run check-core
 pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
-仅拉取代码或运行 `pipenv install --dev` 不会更新已安装的本地扩展。检查命令会显示解释器、模块位置、版本和缺少的接口。当前代码构建 0.20.0，新增多券商合并估值 `broker_portfolio(books, closes)`。按原币调用，账户独立回放后汇总，缺价时仅保留可核对的金额。持仓页使用 0.18.0 引入的 `current_holdings`，复盘页还需要 `holding_summary`。若检查通过但页面仍报错，请核对启动 API 的解释器并完整重启进程。
+仅拉取代码或运行 `pipenv install --dev` 不会更新已安装的本地扩展。检查命令会显示解释器、模块位置、版本和缺少的接口。当前代码构建 0.21.0，新增分户资产 `account_assets(entries, closes, balance)`。单账户单币种调用，balance 传账面现金与未偿本金的十进制字符串，未登记时传 None。返回总资产、持仓市值、当前持仓净盈亏和净现金。现金与持仓市值保留十二位小数参与加总，展示时舍入至分。0.20.0 新增多券商合并估值 `broker_portfolio(books, closes)`。按原币调用，账户独立回放后汇总，缺价时仅保留可核对的金额。持仓页使用 0.18.0 引入的 `current_holdings`，复盘页还需要 `holding_summary`。若检查通过但页面仍报错，请核对启动 API 的解释器并完整重启进程。
 
 ### 独立构建及离线安装
 
@@ -31,7 +31,7 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.20.0
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.21.0
 pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs','holding_totals','holding_breakdown','intraday_report')); print(m.__version__)"
 pipenv run pytest tests/web/test_intraday.py tests/web/test_holdings.py tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
 ```

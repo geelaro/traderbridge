@@ -1,13 +1,17 @@
 """Preview and confirm local cash movements against one consistent account snapshot."""
 
+from collections import defaultdict
+from datetime import date, timedelta
 from hashlib import sha256
+from importlib import import_module
 from decimal import Decimal
 import json
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
-from api.services import local_actions
+from api.services import holdings as positions, local_actions
+from data import holdings
 from data import account_ledger as ledger
 from data.funds import CURRENCIES, replay
 
@@ -32,6 +36,67 @@ def overview(path):
         return _report([], [], [], "")
     with ledger.transaction(path) as db:
         return _report(*_read(db))
+
+
+def _cached_close(cache, symbol, day):
+    # Local OHLCV only. Never send account symbols to a quote service.
+    frame = cache.load(symbol, (day - timedelta(days=30)).isoformat(), day.isoformat())
+    if frame.empty or "Close" not in frame:
+        return None
+    for stamp, raw in frame["Close"].dropna().iloc[::-1].items():
+        price = Decimal(str(raw))
+        if price.is_finite() and price > 0 and stamp.date() <= day:
+            return stamp.date().isoformat(), format(price, ".6f")
+    return None
+
+
+def assets(path, config, cache):
+    """One account and currency per row, with a shared ledger revision."""
+    if not path.exists():
+        return dict(revision="", items=[])
+    with ledger.transaction(path) as db:
+        accounts, rows, trades, revision = _read(db)
+    try:
+        core = import_module("pios_core")
+        if core.API_VERSION != 1 or not callable(getattr(core, "account_assets", None)):
+            raise ImportError
+    except (ImportError, AttributeError, OSError) as exc:
+        raise HTTPException(503, "账户资产需要 pios_core 0.21.0 或更新版本，请升级并重启 API") from exc
+    cash = {(r["account_id"], r["currency"]): (format(r["cash"], "f"), format(r["debt"], "f"))
+            for r in replay(accounts, rows, trades)["balances"]}
+    day = date.today()
+    catalog = positions.instruments(config, day)
+    groups = defaultdict(list)
+    for trade in trades:
+        if not trade["cancelled"] and trade["day"] <= day.isoformat():
+            unit = positions.asset_for(catalog, trade["symbol"], day)["currency"]
+            groups[trade["account_id"], unit].append(trade)
+    prices, items = {}, []
+    for key in sorted(cash.keys() | groups.keys()):
+        owner, unit = key
+        entries = groups.get(key, [])
+        symbols = {s: b for s, b in holdings.balances(entries).items() if b["quantity"]}
+        if not symbols and key not in cash:
+            continue
+        closes, days = {}, set()
+        for symbol, position in symbols.items():
+            if unit == "XXX":
+                continue
+            if symbol not in prices:
+                prices[symbol] = _cached_close(cache, symbol, day)
+            quote = prices[symbol]
+            if quote and quote[0] >= position["last_day"]:
+                closes[symbol] = quote[1]
+                days.add(quote[0])
+        try:
+            total, value, pnl, net = core.account_assets(
+                positions.cycle_trades(entries), closes, cash.get(key))
+        except (TypeError, ValueError, ArithmeticError, RuntimeError) as exc:
+            raise HTTPException(409, "账户资产核算失败，请核对持仓与资金记录") from exc
+        items.append(dict(account_id=owner, currency=unit, assets=total, market_value=value,
+                          holding_pnl=pnl, cash=net, missing=sorted(symbols.keys() - closes.keys()),
+                          quote_days=sorted(days)))
+    return dict(revision=revision, items=items)
 
 
 def _simulate(accounts, rows, trades, row):

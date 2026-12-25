@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { postLocal, submitLocal, useApiResource } from "../api";
-import { Records } from "../components/Records";
-import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
-import { localToday } from "../format";
+import { Metrics, Records } from "../components/Records";
+import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
+import { localToday, signedTone } from "../format";
 import { label, type Account } from "./AccountEditor";
 
 const actions = {
@@ -41,12 +41,52 @@ function gap(row: Leg) {
     <small>快照 {amount(row.actual_cash!)} / {amount(row.actual_debt!)}</small></span>;
 }
 
+type AssetLine = {
+  account_id: string; currency: string; assets: string | null; market_value: string | null;
+  holding_pnl: string | null; cash: string | null; missing: string[]; quote_days: string[];
+};
+type AssetReport = { revision: string; items: AssetLine[] };
+
+function AccountAssets({ accounts, revision, refreshKey, onRetry }: {
+  accounts: Account[]; revision: string; refreshKey: number; onRetry: () => void;
+}) {
+  const { data, error, loading } = useApiResource<AssetReport>("/api/v1/accounts/funds/assets", refreshKey);
+  if (loading) return <LoadingBlock rows={2}/>;
+  if (!data || data.revision !== revision)
+    return <ErrorBlock message={error ?? "账本已变化，请刷新账户资产"} onRetry={onRetry}/>;
+  const money = (n: string | null) => n === null ? "—" : amount(n);
+  return <div className="fund-assets">
+    {accounts.map(account => {
+      const lines = data.items.filter(i => i.account_id === account.account);
+      if (!lines.length) return <p key={account.account} className="ledger-note">{label(account)} · 暂无持仓或资金期初</p>;
+      return lines.map(line => {
+        const { currency, cash, holding_pnl: pnl, quote_days: days } = line;
+        const cashLabel = cash === null || cash === "0.00" ? "现金" : cash.startsWith("-") ? "现金 · 融资借贷" : "现金 · 余额";
+        return <section key={account.account + currency}>
+          <SectionHeader title={label(account) + " · " + (currency === "XXX" ? "币种待核对" : currency)}
+            subtitle={days.length ? "本地收盘价 · " + days.join(" / ") : undefined}/>
+          <Metrics items={{
+            总资产: money(line.assets),
+            持仓市值: money(line.market_value),
+            持仓总盈亏: pnl === null ? "—" : <ToneValue tone={signedTone(Number(pnl))}>{money(pnl)}</ToneValue>,
+            [cashLabel]: <span className={cash?.startsWith("-") ? "fund-warning" : undefined}>{money(cash)}</span>,
+          }}/>
+          {cash === null && currency !== "XXX" && <p className="ledger-note">请登记 {currency} 期初现金，补齐后显示总资产。</p>}
+          {!!line.missing.length && <p className="fund-warning">{line.missing.join("、")} 缺少有效的本地收盘价或币种信息，暂无法汇总持仓。</p>}
+        </section>;
+      });
+    })}
+  </div>;
+}
+
 function FundDialog({ accounts, report, initial, close, saved }: {
   accounts: Account[]; report: Report; initial: string; close: () => void; saved: (msg: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [owner, setOwner] = useState(initial || (accounts.length === 1 ? accounts[0].account : ""));
-  const [kind, setKind] = useState<Kind>(report.balances.length ? "deposit" : "opening");
+  const [kind, setKind] = useState<Kind>(report.balances.some(b => b.account_id === owner && b.currency === "USD") ? "deposit" : "opening");
+  const [separate, setSeparate] = useState(false);
+  const signedOpening = kind === "opening" && !separate;
   const [currency, setCurrency] = useState("USD");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -65,6 +105,12 @@ function FundDialog({ accounts, report, initial, close, saved }: {
     e.preventDefault();
     if (busy) return;
     const fields = Object.fromEntries(new FormData(e.currentTarget));
+    if (!preview && signedOpening) {
+      const cash = String(fields.amount).trim();
+      if (!/^-?\d{1,12}(?:\.\d{1,6})?$/.test(cash)) return setError("现金请填写最多 12 位整数和 6 位小数，融资用负数。");
+      fields.amount = cash.startsWith("-") ? "0" : cash;
+      fields.debt = cash.startsWith("-") ? cash.slice(1) : "0";
+    }
     setBusy(true);
     setError("");
     try {
@@ -101,10 +147,14 @@ function FundDialog({ accounts, report, initial, close, saved }: {
           <label>{kind === "fx" ? "卖出币种" : "币种"}<select name="currency" value={currency} onChange={e => setCurrency(e.target.value)}>
             {report.currencies.map(c => <option key={c}>{c}</option>)}
           </select></label>
-          <label>{snapshot ? "现金余额" : kind === "fx" ? "实际付出" : "金额"}
-            <input key={owner + kind + currency} name="amount" type="number" required min={snapshot ? 0 : 0.000001} step="0.000001" max="999999999999.999999"/></label>
+          {signedOpening ? <label>期初现金<input key={owner + currency} name="amount" type="text" required
+            maxLength={20} placeholder="正数为余额，负数为融资"/></label> :
+            <label>{snapshot ? "现金余额" : kind === "fx" ? "实际付出" : "金额"}
+              <input key={owner + kind + currency} name="amount" type="number" required min={snapshot ? 0 : 0.000001} step="0.000001" max="999999999999.999999"/></label>}
         </div>
-        {snapshot && <label>负债余额<input key={owner + kind + currency} type="number" name="debt" min="0" step="0.000001" required placeholder="无负债请填 0"/></label>}
+        {kind === "opening" && <label className="fund-separate"><input type="checkbox" checked={separate}
+          onChange={e => setSeparate(e.target.checked)}/>分别登记现金和负债</label>}
+        {snapshot && !signedOpening && <label>负债余额<input key={owner + kind + currency} type="number" name="debt" min="0" step="0.000001" required placeholder="无负债请填 0"/></label>}
         {kind === "transfer" && <label>转入账户<select key={owner} name="peer" required defaultValue="">
           <option value="" disabled>选择同币种转入账户</option>
           {accounts.filter(a => a.account !== owner).map(a => <option key={a.account} value={a.account}>{label(a)}</option>)}
@@ -117,7 +167,7 @@ function FundDialog({ accounts, report, initial, close, saved }: {
           <label>实际到账<input type="number" name="received" min="0.000001" step="0.000001" required/></label>
         </div>}
         <label>来源编号<input name="external_id" required maxLength={64} pattern="[A-Za-z0-9_.\-]+" defaultValue={ref}/></label>
-        <small className="ledger-note">{kind === "opening" ? "按当日开始前余额登记。当天及之后的证券成交会自动计入。" :
+        <small className="ledger-note">{kind === "opening" ? "按当日开始前余额登记。使用单项现金时融资填负数，勿重复登记借款。当天及之后的成交自动计入。" :
           kind === "check" ? "按当日结束时的账单登记。差额为账单减账本，不改余额。" :
           "使用实际发生额。证券成交及其费用自动计入，请勿重复登记。"}
           {owner && (pocket ? " 当前现金 " + amount(pocket.cash) + "，负债 " + amount(pocket.debt) : " 该户币种尚无期初。")}</small>
@@ -163,7 +213,7 @@ export function FundsPanel({ accounts, refreshKey, onRetry }: {
   const balances = data.balances.filter(visible);
   const pending = data.pending.filter(visible);
   const cancelled = data.cancelled.filter(r => visible(r) || r.peer === filter);
-  const missing = accounts.filter(a => !data.balances.some(b => b.account_id === a.account));
+  const selected = accounts.filter(a => !filter || a.account === filter);
   const rows = data.history.filter(visible);
   function saved(msg: string) {
     setEditing(false); setProblem(""); setNotice(msg); setVersion(v => v + 1);
@@ -186,23 +236,22 @@ export function FundsPanel({ accounts, refreshKey, onRetry }: {
     {editing && <FundDialog accounts={accounts} report={data} initial={filter} saved={saved} close={() => setEditing(false)}/>}
     {notice && <p role="status" className="account-success">{notice}</p>}
     {problem && <ErrorBlock message={problem} onRetry={onRetry}/>}
-    <p className="ledger-note">按原币分别汇总已登记余额。外部净流入只含入金减出金。成交金额含费用，按成交日记账。</p>
-    {!!missing.length && <p className="fund-warning">{missing.map(label).join("、")} 尚未登记期初，组合汇总不完整。</p>}
-    {data.balances.some(b => Number(b.cash) < 0) && <p className="fund-warning">存在负现金余额，请核对资金来源和负债。</p>}
-    <SectionHeader title="组合资金" subtitle="全部账户 · 不含证券市值"/>
-    <Records headers={["币种", "现金余额", "未偿负债", "累计外部净流入"]}
-      empty="请先登记账户和币种的期初现金及负债" rows={data.totals.map(t =>
-        [t.currency, amount(t.cash), amount(t.debt), amount(t.external)])}/>
-    <section className="fund-section">
-      <SectionHeader title="分户余额">
-        <select value={filter} aria-label="筛选资金账户" onChange={e => setFilter(e.target.value)}>
-          <option value="">全部账户</option>
-          {accounts.map(a => <option key={a.account} value={a.account}>{label(a)}</option>)}
-        </select>
-      </SectionHeader>
-      <Records headers={["账户", "币种", "期初日", "现金余额", "未偿负债", "外部净流入"]} rows={balances.map(b =>
+    <SectionHeader title="账户资产">
+      <select value={filter} aria-label="筛选资金账户" onChange={e => setFilter(e.target.value)}>
+        <option value="">全部账户</option>
+        {accounts.map(a => <option key={a.account} value={a.account}>{label(a)}</option>)}
+      </select>
+    </SectionHeader>
+    <p className="ledger-note">总资产 = 持仓市值 + 现金。现金已扣除未偿本金，正数为余额，负数为融资借贷。持仓总盈亏仅计仍持有的周期，已扣交易费用。</p>
+    <AccountAssets accounts={selected} revision={data.revision} refreshKey={version + refreshKey} onRetry={onRetry}/>
+    <details className="fund-section">
+      <summary>现金与负债明细</summary>
+      {!filter && <Records headers={["币种", "账面现金合计", "未偿负债合计", "累计外部净流入"]}
+        empty="暂无已登记余额" rows={data.totals.map(t =>
+          [t.currency, amount(t.cash), amount(t.debt), amount(t.external)])}/>}
+      <Records headers={["账户", "币种", "期初日", "账面现金", "未偿负债", "外部净流入"]} rows={balances.map(b =>
         [name(b.account_id), b.currency, b.since, amount(b.cash), amount(b.debt), amount(b.external)])}/>
-    </section>
+    </details>
     {!!pending.length && <section className="fund-section">
       <SectionHeader title="未计入余额的成交" subtitle="缺期初、币种待核对或早于期初"/>
       <Records headers={["账户", "日期", "币种", "标的", "净额", "来源编号"]}

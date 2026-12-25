@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(broker_portfolio, module)?)?;
+    module.add_function(wrap_pyfunction!(account_assets, module)?)?;
     module.add_function(wrap_pyfunction!(holding_summary, module)?)?;
     module.add_function(wrap_pyfunction!(current_holdings, module)?)?;
     module.add_function(wrap_pyfunction!(holding_cycles, module)?)?;
@@ -706,4 +707,15 @@ fn broker_portfolio<'py>(
     }
     output.set_item("symbols", rows)?;
     Ok(output)
+}
+
+#[pyfunction]
+fn account_assets(
+    py: Python<'_>,
+    entries: Vec<pios_risk::holding_cycles::Entry>,
+    closes: std::collections::HashMap<String, String>,
+    balance: Option<(String, String)>,
+) -> PyResult<pios_risk::holding_cycles::AccountAssets> {
+    py.detach(move || pios_risk::holding_cycles::account_assets(entries, &closes, balance))
+        .map_err(PyValueError::new_err)
 }

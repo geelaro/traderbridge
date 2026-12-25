@@ -76,6 +76,11 @@ def fund_overview(path=Depends(owner_book)):
     return funds.overview(path)
 
 
+@router.get("/funds/assets")
+def fund_assets(path=Depends(owner_book), config=Depends(get_config), cache=Depends(get_cache)):
+    return funds.assets(path, config, cache)
+
+
 @router.post("/funds/preview", dependencies=local)
 def fund_preview(body: FundEntry, path=Depends(owner_book)):
     return funds.preview(path, body)

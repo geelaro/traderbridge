@@ -1172,6 +1172,14 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .fund-panel { overflow-wrap: anywhere; }
+.fund-assets > section { margin-top: 24px; }
+.fund-assets .metric-line { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 10px 0; }
+.fund-panel .account-fields .fund-separate { display: flex; align-items: center; gap: 8px; }
+.fund-panel .fund-separate input { width: auto; min-height: auto; }
+@media (max-width: 760px) {
+  .fund-assets .metric-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .fund-panel > .section-header, .fund-section { margin-top: 26px; }
 .fund-panel .section-header { flex-wrap: wrap; }
 .fund-panel .section-actions { max-width: 100%; min-width: 0; }
