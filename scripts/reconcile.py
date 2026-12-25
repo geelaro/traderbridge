@@ -97,10 +97,14 @@ def run(args):
         sync.initialize(path, opening.scope(), opening.as_of, opening.marks())
     result = sync.status(path, history=args.action == "status" and args.history)
     scope = result.pop("scope")
-    if args.action == "check":
+    if args.action in ("check", "resume"):
         if args.max_age < 0:
             raise ValueError("快照有效秒数不能为负")
-        # The command grants one local file read only. There is no remote adapter.
+        # Read only explicitly named local files. There is no remote adapter.
+        if args.action == "resume":
+            readers = (lambda file=file: _load(file, Batch).page() for file in args.files)
+            return sync.resume(path, scope, lambda key: key == scope, readers, _now, args.max_age)
+
         def read_page(key, previous):
             return _load(args.file, Batch).page()
 
@@ -113,6 +117,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="离线持仓与成交核对，不写入交易账本")
     operations = parser.add_subparsers(dest="action", required=True)
     for name, title in [("init", "建立独立期初"), ("check", "核对下一批成交与持仓"),
+                        ("resume", "核实已保存原件，按顺序续接剩余批次"),
                         ("status", "查询上次尝试与成功位置"), ("receipt", "只读确认指定文件是否已成功保存"),
                         ("compare", "对照指定分户的持仓与逐笔成交"), ("verify", "只读复核所有已保存批次")]:
         cmd = operations.add_parser(name, help=title)
@@ -130,7 +135,9 @@ def main(argv=None):
             cmd.add_argument("book", type=Path, help="只读分户账本文件")
             cmd.add_argument("--alias", required=True, help="账本中的账户别名")
             cmd.add_argument("--timezone", required=True, help="成交日期采用的时区，例如 America/New_York")
-        if name == "check":
+        if name == "resume":
+            cmd.add_argument("files", nargs="+", type=Path, help="按同步顺序提供的本地批次 JSON")
+        if name in ("check", "resume"):
             cmd.add_argument("--max-age", type=int, required=True, help="允许的最大快照年龄（秒）")
     args = parser.parse_args(argv)
     try:

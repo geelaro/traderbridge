@@ -2,6 +2,8 @@
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from importlib import import_module
+from itertools import chain
+from functools import partial
 import hashlib
 import json
 import sqlite3
@@ -187,28 +189,87 @@ def _receipt_digest(page, accepted, duplicates):
     return hashlib.sha256(json.dumps(data, separators=(",", ":")).encode()).hexdigest()
 
 
+def _receipt_index(db):
+    # Capture the replay and receipts together. Release SQLite before any file I/O.
+    replay = _verified(db)
+    checkpoints = {p.cursor: p for p, _ in replay.checkpoints}
+    receipts = {}
+    if _has_receipts(db):
+        receipts = {key: (digest, count) for key, digest, count in
+                    db.execute("SELECT cursor,receipt,duplicates FROM pages")}
+    return replay, checkpoints, receipts
+
+
 def receipt(path, page):
     """Resolve an uncertain local commit without submitting the file again."""
     with _reader(path) as db:
-        replay = _verified(db)
-        if page.scope != replay.scope:
-            raise ValueError("批次来源、账户或币种与期初不一致")
-        if not _identifier(page.cursor) or page.complete is not True:
-            raise ValueError("请提供完整批次和有效的同步位置")
-        saved = next((p for p, _ in replay.checkpoints if p.cursor == page.cursor), None)
-        if saved is None:
-            return dict(cursor=page.cursor, result="not_found", matched=False)
-        digest = None
-        if _has_receipts(db):
-            digest, duplicates = db.execute("SELECT receipt,duplicates FROM pages WHERE cursor=?",
-                                            (page.cursor,)).fetchone()
-        if digest is None:
-            raise ValueError("该批次没有文件回执，无法确认原始内容，请人工核对")
-        if (page.previous, page.as_of, page.positions) != (saved.previous, saved.as_of, saved.positions) or (
-                digest != _receipt_digest(page, saved.fills, duplicates)):
-            return dict(cursor=page.cursor, result="conflict", matched=False)
-        return dict(cursor=page.cursor, result="confirmed", matched=True, accepted=len(saved.fills),
-                    duplicates=duplicates, recorded_at_utc=replay.recorded_at[page.cursor])
+        index = _receipt_index(db)
+    return _receipt(*index, page)
+
+
+def _receipt(replay, checkpoints, receipts, page):
+    if page.scope != replay.scope:
+        raise ValueError("批次来源、账户或币种与期初不一致")
+    if not _identifier(page.cursor) or page.complete is not True:
+        raise ValueError("请提供完整批次和有效的同步位置")
+    saved = checkpoints.get(page.cursor)
+    if saved is None:
+        return dict(cursor=page.cursor, result="not_found", matched=False)
+    digest, duplicates = receipts.get(page.cursor, (None, None))
+    if digest is None:
+        raise ValueError("该批次没有文件回执，无法确认原始内容，请人工核对")
+    if (page.previous, page.as_of, page.positions) != (saved.previous, saved.as_of, saved.positions) or (
+            digest != _receipt_digest(page, saved.fills, duplicates)):
+        return dict(cursor=page.cursor, result="conflict", matched=False)
+    return dict(cursor=page.cursor, result="confirmed", matched=True, accepted=len(saved.fills),
+                duplicates=duplicates, recorded_at_utc=replay.recorded_at[page.cursor])
+
+
+def resume(path, scope, authorized, readers, clock, max_age):
+    """Skip an exact saved prefix, then commit each new local batch independently."""
+    _check(scope, authorized)
+    readers = iter(readers)
+    previous = None
+    skipped = saved = 0
+    # Index the verified history once, even when retrying a long list of files.
+    with _reader(path) as db:
+        index = _receipt_index(db)
+    replay = index[0]
+    if replay.scope != scope:
+        raise PermissionError("核对文件与授权范围不符")
+    cursor = replay.latest.cursor if replay.latest else ""
+    for read in readers:
+        _check(scope, authorized)
+        page = read()
+        _check(scope, authorized)
+        if previous is not None and page.previous != previous:
+            raise ValueError("恢复批次不连续，请检查文件顺序")
+        result = _receipt(*index, page)
+        if result["result"] == "conflict":
+            raise ValueError("已保存批次与原件冲突，请人工核对")
+        if not result["matched"]:
+            break
+        previous = page.cursor
+        skipped += 1
+    else:
+        return dict(cursor=cursor, skipped=skipped, saved=0, matched=True, gaps=[])
+
+    def read_new(read, cursor, key, expected):
+        if expected != cursor:
+            raise ValueError("核对进度已变化，请重试")
+        candidate = read()
+        if candidate.previous != cursor:
+            raise ValueError("恢复批次与成功位置不连续，请检查 status 和文件顺序")
+        return candidate
+
+    # advance checks the grant before and after each read, and records failed attempts.
+    for read in chain((lambda: page,), readers):
+        outcome = advance(path, scope, authorized, partial(read_new, read, cursor), clock, max_age)
+        if outcome["gaps"]:
+            return dict(cursor=cursor, skipped=skipped, saved=saved, matched=False, gaps=outcome["gaps"])
+        cursor = outcome["cursor"]
+        saved += 1
+    return dict(cursor=cursor, skipped=skipped, saved=saved, matched=True, gaps=[])
 
 
 def _checkpoint(db):

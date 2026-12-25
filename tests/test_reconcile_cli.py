@@ -470,3 +470,82 @@ def test_receipts_upgrade_legacy_only_on_success(staged, capsys):
         cli.main(receipt)
     assert exc.value.code == 2 and "人工核对" in capsys.readouterr().err
     assert sync.verify(db)["batches"] == 2
+
+
+def test_resume_stops_at_gap_then_recovers_without_duplicate_writes(local, capsys):
+    db, source, first = local
+    second = dict(first, previous="p1", cursor="p2", as_of=128, fills=[])
+    correction = source.with_name("correction.json")
+    source.write_text(json.dumps(first))
+    correction.write_text(json.dumps(dict(second, positions=[])))
+    cmd = ["resume", str(db), str(source), str(correction), "--max-age", "10"]
+    capsys.readouterr()
+    assert cli.main(cmd[:-2] + [str(source.with_name("unread.json"))] + cmd[-2:]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["saved"] == 1 and result["cursor"] == "p1" and result["gaps"]
+    correction.write_text(json.dumps(second))
+    # A saved first batch may be outside the freshness window, but a new one may not.
+    cmd[-1] = "1"
+    with pytest.raises(SystemExit):
+        cli.main(cmd)
+    assert "过期" in capsys.readouterr().err
+    cmd[-1] = "2"
+    assert cli.main(cmd) == 0
+    assert json.loads(capsys.readouterr().out) == dict(
+        saved=1, skipped=1, matched=True, cursor="p2", gaps=[])
+    before = db.read_bytes()
+    assert cli.main(cmd) == 0
+    assert json.loads(capsys.readouterr().out)["skipped"] == 2
+    assert db.read_bytes() == before
+    assert sync.verify(db) == dict(batches=2, revisions=1, cursor="p2")
+
+
+def test_resume_rejects_fork_and_altered_original(local, capsys):
+    db, source, first = local
+    source.write_text(json.dumps(first))
+    cmd = ["resume", str(db), str(source), "--max-age", "10"]
+    assert cli.main(cmd) == 0
+    before = db.read_bytes()
+    for change, message in [(dict(fills=first["fills"] * 2), "冲突"),
+                            (dict(account="B"), "不一致")]:
+        source.write_text(json.dumps(dict(first, **change)))
+        with pytest.raises(SystemExit):
+            cli.main(cmd)
+        assert message in capsys.readouterr().err
+        assert db.read_bytes() == before
+
+    source.write_text(json.dumps(dict(first, cursor="p3", previous="p2")))
+    with pytest.raises(SystemExit):
+        cli.main(cmd)
+    assert "不连续" in capsys.readouterr().err
+    assert sync.status(db)["cursor"] == "p1"
+
+
+def test_resume_revoked_between_files(local):
+    db, _, batch = local
+    first = cli.Batch.model_validate(batch).page()
+    second = cli.Batch.model_validate(dict(batch, previous="p1", cursor="p2", as_of=129)).page()
+    allowed = True
+
+    def revoke():
+        nonlocal allowed
+        allowed = False
+        return second
+
+    with pytest.raises(PermissionError):
+        sync.resume(db, first.scope, lambda _: allowed,
+                    [lambda: first, revoke, lambda: pytest.fail("read after revoke")], lambda: 130, 10)
+    assert sync.status(db)["cursor"] == "p1"
+
+
+def test_resume_does_not_hold_lock_or_reapply_concurrent_commit(local):
+    db, _, batch = local
+    page = cli.Batch.model_validate(batch).page()
+
+    def competing_read():
+        sync.advance(db, page.scope, lambda _: True, lambda *_: page, lambda: 130, 10)
+        return page
+
+    with pytest.raises(ValueError, match="进度已变化"):
+        sync.resume(db, page.scope, lambda _: True, [competing_read], lambda: 130, 10)
+    assert sync.verify(db) == dict(batches=1, revisions=1, cursor="p1")

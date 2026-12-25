@@ -16,6 +16,19 @@ pipenv run python scripts/reconcile.py verify sample.recon.db
 
 合成账户 sample-A 期初持有 10 股 GOOGL。首批买入 2 股，持仓应为 12 股。第二批重复提供原成交，并将同一编号的数量修订为 3 股，期末应为 13 股。第二次核对返回 `accepted=1`、`duplicates=1`。复核结果为 2 个成功批次、2 条成交版本、当前位置 `batch-2`。
 
+## 中断后按顺序续接
+
+使用上面的合成期初，按同步顺序列出本地文件。若不确定上次运行保存到了哪里，可以重跑同一条命令。
+
+```sh
+pipenv run python scripts/reconcile.py resume sample.recon.db docs/pios/r13/batch.json docs/pios/r13/correction.json --max-age 315360000
+pipenv run python scripts/reconcile.py status sample.recon.db --history
+```
+
+- 从期初运行会保存两批。若首批已成功，命令先核对原件与回执，再跳过首批并保存第二批。两批都已成功时返回 `skipped=2`、`saved=0`，不新增尝试。已保存原件仅核实历史，不刷新数据时点。新批次仍须满足时效。
+- 每批独立提交。持仓差异返回退出码 1 和差异明细。缺批、同游标内容冲突、缺少旧回执、文件错误或核对进度变化返回退出码 2。两种情况都停止读取后续文件，已成功批次保留。用 `status --history` 查看成功位置。进入提交前的文件检查错误不一定有尝试记录。
+- 样例有效期仅用于复现。正式演练按数据时效设置，过期时获取新快照。此命令仅操作独立暂存库，不接入券商或交易账本。
+
 ## 文件格式与边界
 
 - [期初](opening.json)和[核对批次](batch.json)均需提供来源、脱敏账户代号、三位大写币种、完整持仓和 UTC 秒时间戳。来源、账户、币种在一个库内固定。标的按原文精确匹配。余额为零的标的可省略。
