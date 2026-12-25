@@ -3,6 +3,7 @@
 from fastapi import HTTPException
 
 from api.services import local_actions
+from api.services.account_valuation import current_rows
 from api.services.ledger_csv import HEADER, parse_rows, reconcile_rows, totals
 from api.schemas.accounts import ManualRow
 from data import account_ledger as ledger
@@ -17,7 +18,7 @@ def register(path, body):
     return dict(id=account, broker=broker, alias=body.alias)
 
 
-def overview(path, symbol):
+def overview(path, symbol, *, current=False):
     if not path.exists():
         return dict(reconcile_rows({}, symbol, sandbox=False), assigned={})
     with ledger.transaction(path) as db:
@@ -25,11 +26,14 @@ def overview(path, symbol):
         histories = ledger.all_histories(db, accounts)
         assigned = account_origins.links(db)
         protected = {r[0] for r in db.execute("SELECT batch FROM pios_origins")} if assigned else set()
-    result = reconcile_rows(histories, symbol, sandbox=False)
+    visible = {key: current_rows(rows) for key, rows in histories.items()} if current else histories
+    result = reconcile_rows(visible, symbol, sandbox=False, separate_fees=current)
     result["assigned"] = assigned
     for item, account in zip(result["accounts"], accounts, strict=True):
         item.update(alias=account["alias"], broker=account["broker"])
         rows = histories[account["id"]]
+        # Writes and valuation snapshots always use the full ledger revision.
+        item["revision"] = holdings.revision(rows)
         item["cancelled_symbols"] = sorted({r["symbol"] for r in rows if r["cancelled"]})
         latest = next((r for r in reversed(rows) if not r["cancelled"]), None)
         item["last_batch"] = latest["batch"] if latest and latest["batch"] not in protected else None
@@ -101,15 +105,19 @@ def current(path, account, config, provider):
     return cycles(config, None, provider, None, current=True, rows=rows)
 
 
-def flows(path, account, symbol, page, cancelled):
+def flows(path, account, symbol, page, cancelled, *, current=False):
     with ledger.transaction(path) as db:
         revision = ledger.account_revision(db, account)
         rows = ledger.symbol_history(db, account, symbol)
+    if current and cancelled:
+        raise HTTPException(422, "已撤销流水不属于有效持仓周期")
     if cancelled:
         rows = [r for r in rows if r["cancelled"]]
     else:
         # Replay the full symbol in chronological order before slicing realized P&L.
-        holdings.balances(rows)
+        if current:
+            rows = current_rows(rows)
+        holdings.balances(rows, separate_fees=current)
     size = 12
     end = max(0, len(rows) - (page - 1) * size)
     entries = [

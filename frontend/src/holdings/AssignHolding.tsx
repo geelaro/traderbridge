@@ -39,7 +39,7 @@ export function AssignHolding({pending,accounts,saved}:{
     </div> : <p className="ledger-note">先添加券商并确认登记，再选择原持仓。</p>}
     {plan && account && <>
       <p>{symbol} → {label(account)} · {plan.first} 至 {plan.last} · {plan.count} 笔有效流水 · {plan.reviews} 条复盘</p>
-      <p>持仓 {plan.balance.quantity} 股 · 含费成本 {plan.balance.basis} · 已实现净盈亏 {plan.balance.realized}（标的原币）</p>
+      <p>持仓 {plan.balance.quantity} 股 · 含费成本 {plan.balance.basis}（标的原币）</p>
       {!!plan.others.length && <p role="alert">{plan.others.join("、")} 也有此标的记录，请确认不是同一笔持仓。</p>}
       <p className="ledger-note">确认后原记录留作存档，后续交易和复盘在该账户继续。归户无法直接撤销，请先备份两份账本。</p>
       <div className="account-actions">

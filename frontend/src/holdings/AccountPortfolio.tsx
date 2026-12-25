@@ -21,9 +21,9 @@ function Amounts({ row }: { row: Balance }) {
   const pnl = Number(row.realized);
   return <>
     <span data-title="数量">{decimal(qty)}</span>
-    <span data-title="含费均价">{qty ? decimal(cost / qty, 2) : "—"}</span>
-    <span data-title="含费成本">{decimal(cost, 2)}</span>
-    <span data-title="已实现净盈亏"><ToneValue tone={signedTone(pnl)}>{decimal(pnl, 2)}</ToneValue></span>
+    <span data-title="持仓均价">{qty ? decimal(cost / qty, 2) : "—"}</span>
+    <span data-title="持仓成本">{decimal(cost, 2)}</span>
+    <span data-title="已实现毛盈亏"><ToneValue tone={signedTone(pnl)}>{decimal(pnl, 2)}</ToneValue></span>
   </>;
 }
 
@@ -32,7 +32,7 @@ function Flows({ symbol, account, onRetry, cancelledOnly = false }: {
 }) {
   const [retry, setRetry] = useState(0);
   const [page, setPage] = useState(1);
-  const query = new URLSearchParams({symbol, page:String(page), cancelled:String(cancelledOnly)});
+  const query = new URLSearchParams({symbol, page:String(page), cancelled:String(cancelledOnly), current:String(!cancelledOnly)});
   const { loading, data, error } = useApiResource<{revision:number;entries:Flow[];pages:number;page:number}>(
     endpoint + "/" + account.account + "/flows?" + query, retry);
   if (loading) return <LoadingBlock rows={2}/>;
@@ -42,7 +42,7 @@ function Flows({ symbol, account, onRetry, cancelledOnly = false }: {
   }
   return <div className="book-flows">
     <h3>{label(account)} · {symbol} 流水</h3>
-    <Records headers={["日期", "类型", "数量", "单价", "费用", "已实现盈亏", "来源编号", "状态"]}
+    <Records headers={["日期", "类型", "数量", "单价", "费用", "已实现毛盈亏", "来源编号", "状态"]}
       rows={data.entries.map(e => [
         e.day, kinds[e.kind], e.kind === "split" ? "× " + e.quantity : decimal(Number(e.quantity)),
         e.kind === "split" ? "—" : decimal(Number(e.price), 2),
@@ -77,16 +77,17 @@ function Holding({ row, data, parts, onRetry, report }: {
       <Amounts row={row}/>
       <span className="book-trigger">{parts.length} 户明细 <ChevronDown size={16} aria-hidden/></span>
       {mark && <span className="book-valuation">
-        <span>{quote?quote.day+" 收盘 "+decimal(quote.close,2):Number(row.quantity)?"收盘价待补":"已清仓"}</span>
+        <span>{quote?quote.day+" 收盘 "+decimal(quote.close,2):"收盘价待补"}</span>
         <span>市值 {exactMoney(mark.value,currency)}</span>
         <span>浮盈 {cumulative(mark.floating,currency)}</span>
+        <span>费用 {exactMoney(mark.fees,currency)}</span>
         <span>累计 {cumulative(mark.cumulative,currency)}</span>
       </span>}
     </button>
     {open && <div className="book-parts">
       {parts.map(({ account, balance }) => <div key={account.account}>
         <div className="book-grid book-account">
-          <span className="book-name">{label(account)}{!Number(balance.quantity) && <small>已清仓</small>}</span>
+          <span className="book-name">{label(account)}</span>
           <Amounts row={balance}/>
           <button className="text-command book-trigger" aria-expanded={source === account.account}
             aria-label={label(account) + " " + row.symbol + " 流水"}
@@ -106,11 +107,10 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
   const [version, setVersion] = useState(0);
   const [action, setAction] = useState<Action | null>(null);
   const [message, setMessage] = useState("");
-  const { data, loading, error } = useApiResource<Portfolio>(endpoint, refreshKey + version);
+  const { data, loading, error } = useApiResource<Portfolio>(funds ? endpoint : endpoint+"?current=true", refreshKey + version);
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
   const [history, setHistory] = useState("");
-  const [closed, setClosed] = useState(false);
   const combined = !funds && !filter && !!data?.balances.length;
   const marks = useApiResource<Valuation>(combined ? endpoint+"/valuation" : null, refreshKey+version);
   if (loading) return <LoadingBlock/>;
@@ -139,12 +139,12 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
     }
   }
   const balances = filter ? accounts[0]?.balances ?? [] : data.balances;
-  const empty = accounts.filter(a => !a.balances.length);
+  const empty = accounts.filter(a => !a.revision);
   const cancelled = accounts.flatMap(account => account.cancelled_symbols.map(symbol => ({
     account, symbol, key: account.account + ":" + symbol,
   })));
   const selected = cancelled.find(item => item.key === history);
-  const rows = balances.filter(row => (closed || Number(row.quantity) > 0) &&
+  const rows = balances.filter(row => Number(row.quantity) > 0 &&
     (row.symbol + " " + data.assets[row.symbol]?.name).toUpperCase().includes(search.trim().toUpperCase()));
   return <section className="book-portfolio">
     <div className="account-actions">
@@ -160,7 +160,7 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
     {message && <p role="status" className="account-success">{message}</p>}
     {!!pending.length && <AssignHolding key={pending.map(p=>p.symbol).join(",")} pending={pending} accounts={data.accounts} saved={saved}/>}
     {!data.accounts.length ? <EmptyState title="尚未登记券商账户" detail="无需连接券商。登记账户后，可手动录入观察列表中的标的或导入 CSV。"/> : <>
-    <p className="ledger-note">选择账户可查看当前周期分析和持仓复盘。</p>
+    <p className="ledger-note">选择账户可查看持仓分析。<a href={"/research/cards?tab=closed"+(filter?"&account="+filter:"")}>按账户查看历史周期与流水</a></p>
     <div className="book-tools">
       <select aria-label="筛选券商账户" value={filter} onChange={e => { setFilter(e.target.value); setHistory(""); }}>
         <option value="">全部账户（{data.accounts.length}）</option>
@@ -168,7 +168,6 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
       </select>
       <label><Search size={16} aria-hidden/><input type="search" aria-label="搜索代码或名称"
         placeholder="搜索代码或名称" value={search} onChange={e => setSearch(e.target.value)}/></label>
-      <label><input type="checkbox" checked={closed} onChange={e => setClosed(e.target.checked)}/>含已清仓</label>
       {!!cancelled.length && <>
         <select className={selected ? "book-history-open" : undefined}
           aria-label="已撤销流水" value={selected?.key ?? ""} onChange={e => setHistory(e.target.value)}>
@@ -191,9 +190,9 @@ export function AccountPortfolio({ refreshKey, onRetry, choices, funds, original
     {!!empty.length && <p className="ledger-note">{empty.map(label).join("、")} 暂无有效流水，汇总仅覆盖已录入部分。</p>}
     <SectionHeader title={filter ? "账户持仓" : "合并持仓"} subtitle={rows.length + " 个标的"}/>
     {!rows.length ? <EmptyState title={search ? "没有匹配的标的" : "暂无持仓"}
-      detail={balances.length && !closed ? "可勾选「含已清仓」查看历史记录。" : undefined}/> : <>
+      detail={search ? "请更换搜索条件。" : "清仓记录可在复盘页的「历史周期」查看。"}/> : <>
       <div className="book-grid book-head" aria-hidden="true">
-        <span>标的 / 币种</span><span>数量</span><span>含费均价</span><span>含费成本</span><span>已实现净盈亏</span><span>券商账户</span>
+        <span>标的 / 币种</span><span>数量</span><span>持仓均价</span><span>持仓成本</span><span>已实现毛盈亏</span><span>券商账户</span>
       </div>
       {rows.map(row => <Holding key={filter + ":" + row.symbol} row={row} parts={partsBySymbol.get(row.symbol) ?? []} data={data} report={report} onRetry={onRetry}/>)}
     </>}

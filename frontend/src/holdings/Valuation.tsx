@@ -36,12 +36,12 @@ export function MarkTotals({totals,currency}:{totals:Totals;currency:string}) {
 
 export function CombinedMarks({report}:{report:Valuation}) {
   return <section className="combined-marks">
-    <p className="ledger-note">全部账户按币种汇总，含已清仓周期。按成交价计算成本，累计盈亏已扣除交易费用。搜索仅筛选下方明细。</p>
+    <p className="ledger-note">各账户持仓按币种汇总。交易费用单列，累计盈亏已扣费。搜索仅筛选下方明细。</p>
     {Object.entries(report.currencies).sort(([a],[b])=>b.localeCompare(a)).map(([currency,group])=>{
       const missing=report.missing.filter(s=>Object.hasOwn(group.symbols,s));
       return <div key={currency}>
         <SectionHeader title={currency==="USD"?"美元 · USD":currency==="CNY"?"人民币 · CNY":currency}
-          subtitle={Object.keys(group.symbols).length+" 个标的 · 全部周期"}/>
+          subtitle={Object.keys(group.symbols).length+" 个标的"}/>
         <MarkTotals totals={group.totals} currency={currency}/>
         {!!missing.length && <p className="ledger-note">{missing.join("、")} 缺少有效收盘价，暂不汇总该币种的市值、浮动盈亏和累计盈亏。</p>}
       </div>;

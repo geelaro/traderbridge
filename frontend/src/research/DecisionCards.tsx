@@ -182,9 +182,10 @@ function SummaryView({book,select}:{book:Book;select:(c:Card)=>void}) {
 function CycleBook({book,focus,saved}:{book:Book;focus?:number;saved:(id?:number)=>void}) {
   const open=book.items.filter(c=>!c.closed_on);
   const closed=book.items.filter(c=>c.closed_on).reverse();
-  const initial=new URLSearchParams(location.search).get("symbol");
+  const query=new URLSearchParams(location.search);
+  const initial=query.get("symbol");
   const selected=book.items.find(c=>c.cycle_id===focus);
-  const beginClosed=selected ? !!selected.closed_on : !open.length ||
+  const beginClosed=selected ? !!selected.closed_on : query.get("tab")==="closed" || !open.length ||
     (!open.some(c=>c.symbol===initial) && closed.some(c=>c.symbol===initial));
   const [tab,switchTab]=useState<Tab>(beginClosed?"closed":"open");
   const [id,pick]=useState<number|undefined>(focus);

@@ -106,9 +106,9 @@ function Review({ preview, account, csv }: { preview: Preview; account: Account;
       rows={preview.rows.map(r => [...(csv ? [r.line] : []), r.external_id, r.day, r.symbol, kinds[r.kind],
         r.kind === "split" ? "× " + r.quantity : r.quantity, r.price, r.fee])}/>
     <strong>本户变动后的余额 · 标的原币</strong>
-    <Records headers={["标的", "数量", "持仓成本", "累计已实现盈亏"]}
+    <Records headers={["标的", "数量", "含费成本"]}
       rows={preview.balances.filter(b => symbols.has(b.symbol)).map(b =>
-        [b.symbol, b.quantity, decimal(Number(b.basis), 2), decimal(Number(b.realized), 2)])}/>
+        [b.symbol, b.quantity, decimal(Number(b.basis), 2)])}/>
   </div>;
 }
 

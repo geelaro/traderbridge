@@ -54,7 +54,10 @@ def test_isolation_closed_cycles_and_quote_reuse(portfolio):
     assert sorted(data["revisions"].values()) == [2, 2, 2]
     usd = data["currencies"]["USD"]
     assert usd["symbols"]["GOOGL"] == usd["totals"] == dict(
-        basis="620.00", value="660.00", floating="40.00", realized="-80.00", fees="8.00", cumulative="-48.00")
+        basis="620.00", value="660.00", floating="40.00", realized="20.00", fees="3.00", cumulative="57.00")
+    overview = c.get(BASE+"?current=true").json()
+    assert next(b for b in overview["balances"] if b["symbol"] == "GOOGL")["realized"] == "20"
+    assert sum(bool(a["balances"]) for a in overview["accounts"]) == 2
     cny = data["currencies"]["CNY"]["totals"]
     assert cny["basis"] == "30.00" and cny["value"] is cny["cumulative"] is None
 
@@ -62,7 +65,8 @@ def test_isolation_closed_cycles_and_quote_reuse(portfolio):
 def test_closed_account_and_stale_price(portfolio):
     c, calls = portfolio
     add(c, "甲", ["GOOGL,2025-02-03,buy,1,100,1", "GOOGL,2025-02-04,sell,1,90,1"])
-    assert c.get(URL).json()["currencies"]["USD"]["totals"]["cumulative"] == "-12.00"
+    assert not c.get(URL).json()["currencies"]
+    assert not c.get(BASE+"?current=true").json()["balances"]
     assert not calls
 
     class Stale:
@@ -71,6 +75,31 @@ def test_closed_account_and_stale_price(portfolio):
     c.app.dependency_overrides[get_provider] = Stale
     add(c, "乙", [f"GOOGL,{date.today()},opening,2,110,0"])
     assert c.get(URL).json()["missing"] == ["GOOGL"]
+
+
+def test_reentry_keeps_same_day_and_archives_previous_exit(portfolio):
+    c, _ = portfolio
+    account = add(c, "甲", [
+        "GOOGL,2025-02-03,buy,1,100,1", "GOOGL,2025-02-04,sell,1,90,1",
+        "GOOGL,2025-02-05,buy,1,100,2", "GOOGL,2025-02-06,sell,1,105,1",
+        "GOOGL,2025-02-06,buy,2,101,1",
+    ])
+    report = c.get(URL).json()
+    mark = report["currencies"]["USD"]["totals"]
+    assert mark == dict(basis="202.00", value="220.00", floating="18.00",
+                        realized="5.00", fees="4.00", cumulative="19.00")
+    item = c.get(BASE+"?current=true").json()["accounts"][0]
+    assert item["revision"] == report["revisions"][item["account"]] == 5
+    assert item["balances"] == [dict(symbol="GOOGL", quantity="2", basis="202", realized="5")]
+    flows = c.get(account+"/flows?symbol=GOOGL&current=true").json()
+    assert flows["revision"] == 5
+    assert [e["external_id"] for e in flows["entries"]] == ["ref4", "ref3", "ref2"]
+    assert flows["entries"][1]["realized"] == "5"
+    review = c.get(account+"/cycles?day="+date.today().isoformat()).json()["summaries"][0]
+    assert review["historical"]["cumulative"] == "-12.00"
+    assert review["historical"]["fees"] == "2.00"
+    assert review["current"]["cumulative"] == mark["cumulative"]
+    assert review["combined"]["cumulative"] == "7.00"
 
 
 def test_missing_extension_only_disables_valuation(portfolio, monkeypatch):

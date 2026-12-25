@@ -1209,7 +1209,8 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .book-valuation {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(128px, 2fr) repeat(3, minmax(0, 1.55fr)) 96px;
+  grid-template-columns: minmax(128px, 2fr) repeat(4, minmax(0, 1.55fr));
+  overflow-wrap: anywhere;
   gap: 12px;
   font-size: 13px;
   font-weight: 400;

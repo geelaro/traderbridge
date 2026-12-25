@@ -52,8 +52,9 @@ def owner_book(request: Request, response: Response):
 
 
 @router.get("")
-def overview(symbol: str | None = Query(None, min_length=1, max_length=32), path=Depends(owner_book)):
-    result = accounts.overview(path, symbol.strip().upper() if symbol else None)
+def overview(symbol: str | None = Query(None, min_length=1, max_length=32),
+             current: bool = False, path=Depends(owner_book)):
+    result = accounts.overview(path, symbol.strip().upper() if symbol else None, current=current)
     assets = holdings.instruments(load_toml(local_actions.WATCHLIST))
     result["assets"] = {row["symbol"]: holdings.asset_for(assets, row["symbol"])
                         for row in result["balances"]}
@@ -300,5 +301,6 @@ def portfolio_valuation(path=Depends(owner_book), config=Depends(get_config), pr
 
 @router.get("/{account}/flows")
 def account_flows(account: str, symbol: str = Query(min_length=1, max_length=32),
-                  page: int = Query(default=1, ge=1), cancelled: bool = False, path=Depends(owner_book)):
-    return accounts.flows(path, account, symbol.strip().upper(), page, cancelled)
+                  page: int = Query(default=1, ge=1), cancelled: bool = False,
+                  current: bool = False, path=Depends(owner_book)):
+    return accounts.flows(path, account, symbol.strip().upper(), page, cancelled, current=current)

@@ -21,11 +21,11 @@ def totals(positions):
             for s, pos in positions.items()]
 
 
-def reconcile_rows(ledgers, symbol=None, *, sandbox):
+def reconcile_rows(ledgers, symbol=None, *, sandbox, separate_fees=False):
     """Replay accounts independently before adding per-symbol balances."""
     accounts, combined = [], {}
     for account, rows in ledgers.items():
-        positions = holdings.balances(rows or [])
+        positions = holdings.balances(rows or [], separate_fees=separate_fees)
         item = dict(account=account, revision=holdings.revision(rows or []),
                     status="ready" if positions else "empty" if rows is not None else "missing",
                     balances=totals(positions))

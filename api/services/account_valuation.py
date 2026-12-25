@@ -10,6 +10,25 @@ from api.services import holdings as positions
 from data import account_ledger as ledger, holdings
 
 
+def current_rows(rows):
+    """Select one account's open cycles before aggregation or pagination."""
+    effective = [row for row in rows if not row["cancelled"]]
+    if not effective:
+        return []
+    try:
+        core = import_module("pios_core")
+        if core.API_VERSION != 1 or not callable(getattr(core, "holding_cycles", None)):
+            raise ImportError
+    except (AttributeError, ImportError, OSError) as exc:
+        raise HTTPException(503, "分户持仓需要支持周期识别的 pios_core，请检查扩展并重启 API") from exc
+    try:
+        cycles = core.holding_cycles(positions.cycle_trades(effective), {})
+        ids = {key for cycle in cycles if not cycle["closed"] for key in cycle["entry_ids"]}
+    except (TypeError, ValueError, ArithmeticError, RuntimeError) as exc:
+        raise HTTPException(409, "分户周期识别失败，请核对流水") from exc
+    return [row for row in effective if row["id"] in ids]
+
+
 def report(path, config, provider):
     result = dict(revisions={}, currencies={}, quotes={}, missing=[], unknown=[])
     if not path.exists():
@@ -31,7 +50,8 @@ def report(path, config, provider):
     assets = positions.instruments(config, day)
     currencies, active = {}, {}
     groups = defaultdict(list)
-    for rows in histories.values():
+    for history in histories.values():
+        rows = current_rows(history)
         for symbol, balance in holdings.balances(rows).items():
             if symbol not in currencies:
                 currencies[symbol] = positions.asset_for(assets, symbol, day)["currency"]
@@ -40,7 +60,7 @@ def report(path, config, provider):
                     active[symbol] = balance
         by_currency = defaultdict(list)
         for row in rows:
-            if not row["cancelled"] and currencies[row["symbol"]] != "XXX":
+            if currencies[row["symbol"]] != "XXX":
                 by_currency[currencies[row["symbol"]]].append(row)
         for currency, entries in by_currency.items():
             groups[currency].append(positions.cycle_trades(entries))
