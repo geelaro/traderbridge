@@ -1,7 +1,10 @@
 from datetime import date
 from decimal import Decimal
 import sqlite3
+import sys
 from types import SimpleNamespace
+
+import pytest
 
 from api.dependencies import get_cache
 from api.services import wealth
@@ -11,6 +14,7 @@ from .test_decisions import save
 
 
 def test_live_and_archive(book, tmp_path, monkeypatch):
+    pytest.importorskip("pios_core")
     cache = tmp_path / "prices.db"
     first, second = date(2025, 2, 3), date(2025, 2, 4)
     monkeypatch.setattr(wealth, "latest_close", lambda now: first)
@@ -51,6 +55,7 @@ def test_live_and_archive(book, tmp_path, monkeypatch):
 
 
 def test_fx_and_missing_opening(book, tmp_path):
+    pytest.importorskip("pios_core")
     cache = tmp_path / "prices.db"
     day = date(2025, 2, 3)
     with connect() as c:
@@ -65,6 +70,7 @@ def test_fx_and_missing_opening(book, tmp_path):
 
 
 def test_scheduler_reuses_market_day_without_rewriting(book, tmp_path, monkeypatch):
+    pytest.importorskip("pios_core")
     from api import archive_scheduler as job
 
     day = date(2025, 2, 3)
@@ -80,3 +86,13 @@ def test_scheduler_reuses_market_day_without_rewriting(book, tmp_path, monkeypat
         history = wealth_archive.history(book, None, None, [])
         assert list(history) == [day.isoformat()]
         assert c.get(WEALTH).json()["version"] == 0
+
+
+def test_missing_core_blocks_automatic_valuation_only(book, monkeypatch):
+    monkeypatch.setitem(sys.modules, "pios_core", None)
+    with connect() as c:
+        add_fund(c, register(c), "opening", 500, "initial", debt="0")
+        response = c.get(WEALTH + "?automatic=true")
+        assert response.status_code == 503 and "pios_core" in response.json()["detail"]
+        assert c.get(WEALTH).json()["version"] == 0
+        assert not wealth_archive.location(book).exists()
