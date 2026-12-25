@@ -627,3 +627,24 @@ def test_cancelled_only_history_is_discoverable_without_affecting_totals(book):
         assert left["balances"] == [] and left["entries"][0]["cancelled"]
         assert right["cancelled_symbols"] == []
         assert result["balances"] == active["balances"]
+
+
+def test_symbol_flow_page_keeps_prior_basis(book):
+    with connect() as c:
+        account, other = register(c), register(c, "另一个账户")
+        rows = HEADER + "start,GOOGL,2025-02-03,opening,20,30,0\n" + "".join(
+            f"sell{i},GOOGL,2025-02-04,sell,1,40,1\n" for i in range(13))
+        assert c.post(account+"/confirm", json=preview(c, account, {"text": rows})).is_success
+        url = account+"/flows?symbol=googl"
+        first = c.get(url).json()
+        assert first["pages"] == 2 and len(first["entries"]) == 12
+        assert first["entries"][0]["external_id"] == "sell12"
+        assert first["entries"][0]["realized"] == "9"
+        assert c.get(url+"&page=2").json()["entries"][-1]["external_id"] == "start"
+        assert not c.get(other+"/flows?symbol=GOOGL").json()["entries"]
+        assert not c.get(url+"&cancelled=true").json()["entries"]
+        assert c.get(url, auth=READER).status_code == 403
+        batch = c.get(BASE).json()["accounts"][0]["last_batch"]
+        assert c.post(account+"/undo", json=dict(batch=batch,revision=14)).is_success
+        last = c.get(url+"&cancelled=true&page=2").json()
+        assert len(last["entries"]) == 2 and last["revision"] == 28

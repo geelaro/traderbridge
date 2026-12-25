@@ -296,3 +296,9 @@ def account_current(account: str, path=Depends(owner_book), config=Depends(get_c
 @router.get("/valuation")
 def portfolio_valuation(path=Depends(owner_book), config=Depends(get_config), provider=Depends(get_provider)):
     return account_valuation.report(path, config, provider)
+
+
+@router.get("/{account}/flows")
+def account_flows(account: str, symbol: str = Query(min_length=1, max_length=32),
+                  page: int = Query(default=1, ge=1), cancelled: bool = False, path=Depends(owner_book)):
+    return accounts.flows(path, account, symbol.strip().upper(), page, cancelled)

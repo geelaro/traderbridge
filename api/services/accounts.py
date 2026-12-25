@@ -99,3 +99,21 @@ def current(path, account, config, provider):
     with ledger.transaction(path) as db:
         rows = ledger.history(db, account)
     return cycles(config, None, provider, None, current=True, rows=rows)
+
+
+def flows(path, account, symbol, page, cancelled):
+    with ledger.transaction(path) as db:
+        revision = ledger.account_revision(db, account)
+        rows = ledger.symbol_history(db, account, symbol)
+    if cancelled:
+        rows = [r for r in rows if r["cancelled"]]
+    else:
+        # Replay the full symbol in chronological order before slicing realized P&L.
+        holdings.balances(rows)
+    size = 12
+    end = max(0, len(rows) - (page - 1) * size)
+    entries = [
+        dict(r, realized=str(r["realized"]) if "realized" in r else None)
+        for r in reversed(rows[max(0, end - size):end])
+    ]
+    return dict(revision=revision, entries=entries, pages=(len(rows)+size-1)//size, page=page)

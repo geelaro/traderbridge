@@ -171,7 +171,7 @@ def all_histories(db, accounts):
     return histories
 
 
-def assignment_state(db, account, symbol):
+def account_revision(db, account):
     """Match holdings.revision for raw broker rows without materializing all trades."""
     row = db.execute("""
         SELECT count(e.id) + count(e.undone_at)
@@ -179,12 +179,24 @@ def assignment_state(db, account, symbol):
         WHERE a.id=? GROUP BY a.id""", (account,)).fetchone()
     if row is None:
         raise LedgerConflict("未知账户")
+    return row[0]
+
+
+def assignment_state(db, account, symbol):
+    revision = account_revision(db, account)
     overlaps = {}
     for owner, alias, entry_id in db.execute("""
             SELECT a.id,a.alias,e.id FROM pios_entries e JOIN pios_accounts a ON a.id=e.account_id
             WHERE e.symbol=? AND e.undone_at IS NULL ORDER BY a.rowid,e.id""", (symbol,)):
         overlaps.setdefault(owner, (alias, []))[1].append(entry_id)
-    return row[0], overlaps
+    return revision, overlaps
+
+
+def symbol_history(db, account, symbol):
+    return [dict(row) for row in db.execute("""
+        SELECT id,external_id,source_line,symbol,day,kind,quantity,price,fee,undone_at IS NOT NULL AS cancelled
+        FROM pios_entries WHERE account_id=? AND symbol=? ORDER BY id
+    """, (account, symbol))]
 
 
 def history(db, account):
