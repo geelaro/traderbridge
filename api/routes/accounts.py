@@ -103,7 +103,10 @@ def portfolio_report(benchmark: Literal["SPY", "QQQ", "SMH"] = "SPY", start: dat
 
 
 @router.get("/wealth")
-def wealth_overview(version: int | None = Query(None, ge=1), path=Depends(owner_book)):
+def wealth_overview(version: int | None = Query(None, ge=1), automatic: bool = False,
+                    path=Depends(owner_book), cache=Depends(get_cache)):
+    if automatic and version is None:
+        return wealth.automatic(path, cache.db_path)
     return wealth.overview(path, version)
 
 

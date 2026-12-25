@@ -56,7 +56,7 @@ export function PlanEditor({book, draft, submit, cancel, busy}:{
       goals:Object.fromEntries(enabled.map(k=>[k,{target:get(k),deadline:get(k+"date"),contribution:get(k+"add"),liquidity:get(k+"cash")}]))});
   }}>
     <fieldset disabled={busy}>
-      <section><h2>估值口径</h2><div className="w-grid">
+      <section><h2>估值口径</h2><p>持仓、现金与负债随账本更新，无需重复填写。财富目标可选。人工方案单独保留现金和负债，确认前请核对估值日。</p><div className="w-grid">
         <label>基准币种<select name="base" required value={base} onChange={e=>{
           if(base && !window.confirm("切换币种将重置汇率、预留、账外项目和目标，继续吗？")) return;
           if(base) reset(true); setBase(e.target.value); setRows([]); setEnabled([]);
@@ -68,7 +68,7 @@ export function PlanEditor({book, draft, submit, cancel, busy}:{
         <select required name={a.id} defaultValue={draft?.scope[a.id] ?? ""}><option value="" disabled>选择用途</option>
           <option value="invest">可投资</option><option value="personal">个人自用</option></select></label>)}</div></section>
       {base && <div key={base}>
-        {(prices.length+rates.length)>0 && <section><h2>证券价格与汇率</h2><p>使用估值日原币单价和汇率。缺失或日期不一致时，暂停计算总额。</p>
+        {(prices.length+rates.length)>0 && <section><h2>证券价格与汇率</h2><p>已带入可用行情。人工确认需使用估值日的原币单价和汇率。缺失或日期不一致时，暂停计算总额。</p>
           {fields("prices",prices)}{fields("rates",rates)}</section>}
         <section><h2>账外资产与负债 · {base}</h2><p>仅填未记入券商分户的项目，金额按估值日折算。</p>
           {rows.map(i=><div className="w-grid" key={i}><label>名称<input name={"name"+i} required maxLength={60} defaultValue={initial?.other[i]?.name}/></label>

@@ -30,6 +30,7 @@ output/
 *.db-shm
 *.db-wal
 *.pios.db-journal
+*.wealth-auto.db-journal
 *.tbvault
 
 # IDE

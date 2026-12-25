@@ -26,7 +26,7 @@ export function useReturns() {
   const response=useApiResource<Report>("/api/v1/accounts/performance?"+params,revision);
   const data=response.loading || response.error ? null : response.data;
   const points=data?.points??[];
-  const range=points.length ? points[0].day+" – "+points[points.length-1].day : "已确认的投资账户估值";
+  const range=points.length ? points[0].day+" – "+points[points.length-1].day : "投资账户 · 自动归档与人工快照";
   return {...response,data,range,benchmark,select,period,setPeriod,refresh:()=>retry(n=>n+1)};
 }
 
@@ -101,7 +101,7 @@ export function ReturnsPanel({state:s}:{state:ReturnType<typeof useReturns>}) {
       </details>}
       <details><summary>估值明细 · {data.points.length} 日</summary>
         {data.points.map(p=><div className="return-day" key={p.day}>
-          <b>{p.day} · {p.version?"V"+p.version:"缺估值"}</b>
+          <b>{p.day} · {p.version?"V"+p.version:p.nav!=null?"自动归档":"缺估值"}</b>
           <p>净值 {cash(p.nav)}　净流入 {cash(p.flow)}　累计收益 {pct(p.twr)}</p>
           <small>{benchmark} {pct(p.benchmark)}　{p.mark?cash(p.mark.close)+" · "+p.mark.source:"缺收盘价"}</small>
         </div>)}

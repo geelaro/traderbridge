@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 from threading import Event, Thread
 from zoneinfo import ZoneInfo
 
+from api.book_setup import LocalOwner, book_path
+from api.services.wealth import archive_close
 from api.dependencies import get_config
 from api.services.daily_archive import archive
 from data import DataProvider
@@ -27,8 +29,17 @@ def due_slot(now):
 
 def run(day, *, replace=False):
     with closing(CacheManager()) as cache:
-        result = archive(get_config(), day, cache,
-                         DataProvider(cache=cache), replace=replace)
+        try:
+            result = archive(get_config(), day, cache,
+                             DataProvider(cache=cache), replace=replace)
+        finally:
+            try:
+                path = book_path()
+                if path and path.exists() and (os.getenv("TRADERBRIDGE_OWNER_PASSWORD") or LocalOwner(path).verifier):
+                    if archive_close(path, cache.db_path, day):
+                        logger.info("%s 已归档分户收盘估值", day)
+            except Exception:
+                logger.warning("%s 本地财富估值归档失败，请核对账本与行情缓存", day)
         if result is None:
             logger.info("%s 已归档，跳过", day)
             return

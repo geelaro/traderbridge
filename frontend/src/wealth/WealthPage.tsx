@@ -14,7 +14,7 @@ type Result = {
   lines:(Item & {value:Amount;weight:Amount;eligible:boolean})[];
   goals:Record<string,Plan["goals"][string] & {progress:Amount;gap:Amount;liquid_gap:Amount}>;
 };
-type Snapshot = {result:Result;accounts:Account[];plan:Plan|null;version:number;saved_at:string};
+type Snapshot = {close_day?:string;settings_day?:string;result:Result;accounts:Account[];plan:Plan|null;version:number;saved_at:string};
 const fmt = (v:Amount)=>v==null?"—":Number(v).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
 const pct = (v:Amount|number)=>v==null?"—":(Number(v)*100).toFixed(1)+"%";
 const colors = ["#7ac9c5","#759fe9","#d5ae77","#ad99d9"];
@@ -33,9 +33,14 @@ function Dashboard({r}:{r:Result}) {
   });
   return <>
     <div className="w-grid">
-      <Metric label={"组合资产 · "+(r.base??"待设币种")} value={fmt(r.gross)} hint={r.net==null?"估值待补全":"个人净资产 "+fmt(r.net)}/>
+      <Metric label={"净资产 · "+(r.base??"待设币种")} value={fmt(r.net)} hint={r.net==null?"估值待补全":"总资产 "+fmt(r.gross)+" − 负债 "+fmt(r.debt)}/>
       <Metric label="投资账户 · 时间加权收益" value={returns.data?.metrics?.twr==null?"—":(returns.data.metrics.twr*100).toFixed(2)+"%"} hint={returns.range}/>
       <Metric label="风险敞口" value={Number(r.gross)>0?pct(Number(r.allocation.security??0)/Number(r.gross)):"—"} hint="证券市值 / 总资产"/>
+    </div>
+    <div className="w-grid">
+      <Metric label="证券市值" value={r.gross==null?"—":fmt(r.allocation.security??"0")} hint="按各账户持仓数量合并"/>
+      <Metric label="现金余额" value={r.gross==null?"—":fmt(r.allocation.cash??"0")} hint="账户正余额及已登记的账外现金"/>
+      <Metric label="可投资资产" value={fmt(r.investable)} hint="已扣除负债及生活预留"/>
     </div>
     <div className="w-charts">
       <ReturnsPanel state={returns}/>
@@ -98,7 +103,7 @@ export default function WealthPage() {
   const [menu,toggle]=useState(false);
   const trigger=useRef<HTMLButtonElement>(null);
   const title=useRef<HTMLHeadingElement>(null);
-  const live=useApiResource<Book & Snapshot>("/api/v1/accounts/wealth",refresh);
+  const live=useApiResource<Book & Snapshot>("/api/v1/accounts/wealth?automatic=true",refresh);
   const prior=useApiResource<Snapshot>(version?"/api/v1/accounts/wealth?version="+version:null,refresh);
   const book=live.data;
   const data=version?prior.data:book;
@@ -133,11 +138,11 @@ export default function WealthPage() {
     </aside>
     <main>
       <div className="w-row"><div><h1 ref={title} tabIndex={-1}>{{home:"投资总览",budget:"组合风险预算",exposure:"ETF 穿透",strategy:"财富战略",edit:"管理资产与目标",preview:"核对估值与目标"}[view]}</h1>
-        {r && view!=="budget" && view!=="exposure" && view!=="edit" && <small>{r.day?"手工估值 · "+r.day+" · "+r.base:"未设估值日"}{view==="preview"?" · 尚未保存":version?" · 历史快照 V"+version:book?.version?" · 当前账本 / 方案 V"+book.version:""}</small>}</div>
+        {r && view!=="budget" && view!=="exposure" && view!=="edit" && <small>{version||view==="preview"?"手工估值 · "+r.day+" · "+r.base:"已登记资产 · 自动估值 · "+r.base}{view==="preview"?" · 尚未保存":version?" · 历史快照 V"+version:book?.version?" · 沿用方案 V"+book.version+"（"+book.settings_day+"）":""}</small>}</div>
         {view==="home" && <button className="w-primary" onClick={()=>navigate(true)}>财富战略 →</button>}
         {view==="strategy" && book && !version && !!book.accounts.length && <button className="w-primary" onClick={()=>{edit(book.plan);show("edit")}}>管理资产与目标</button>}
       </div>
-      {view==="strategy" && <div className="w-actions"><a href="/holdings">分户与资金 ↗</a>
+      {view==="strategy" && <div className="w-actions">
         {!version && <button className="budget-link" onClick={()=>show("budget")}>组合风险预算 →</button>}
         {!!book?.version && <button onClick={()=>show("exposure")}>ETF 穿透 →</button>}
         {!!book?.version && <select aria-label="历史版本" value={version} onChange={e=>history(Number(e.target.value))}>
@@ -149,8 +154,17 @@ export default function WealthPage() {
        view==="budget"?<BudgetPanel back={()=>navigate(true)}/>:data && book && r && (view==="edit"?
         <PlanEditor book={book} draft={draft} submit={save} cancel={()=>navigate(true)} busy={busy}/>:
         <>
-          {!!r.issues.length && <details className="w-warning" open={view!=="home"}><summary>估值未完成 · {r.issues.length} 项待核对</summary>
-            {r.issues.map(t=><p key={t}>{t}</p>)}<a href="/holdings">查看真实持仓 ↗</a></details>}
+          {!version && view!=="preview" && <>
+            <div className="w-actions">
+              <a href="/holdings">真实持仓 ↗</a><a href="/holdings?view=funds">资金与负债 ↗</a>
+              <small>最新流水 {book.last_day||"暂无"} · 最近美股收盘 {book.close_day}</small>
+              <button disabled={live.loading} onClick={()=>reload(n=>n+1)}>刷新估值</button>
+            </div>
+            <small>按账户和币种抵扣负债，负现金列为融资借贷。{book.version?"账外项目沿用已保存金额。":"账户默认可投资，尚未核对账外资产。"}风险预算需单独确认方案。</small>
+          </>}
+          {!!r.issues.length && <details className="w-warning" open><summary>估值未完成 · {r.issues.length} 项待核对</summary>
+            {r.issues.map(t=><p key={t}>{t}</p>)}{!version && view!=="preview" && book.accounts.length>0 &&
+              <button onClick={()=>{edit(book.plan);show("edit")}}>核对用途、价格与汇率</button>}</details>}
           {view==="home"?<Dashboard r={r}/>:<Strategy key={version} r={r} accounts={data.accounts} plan={view==="preview"?draft:data.plan}/>}
           {view==="preview" && <div className="w-actions">
             <button disabled={busy} className="w-primary" onClick={()=>save()}>{r.issues.length?"保存未完整方案":"确认保存"}</button>

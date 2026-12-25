@@ -2,16 +2,16 @@
 from decimal import Decimal, localcontext
 
 
-def calculate(book, plan):
+def calculate(book, plan, *, close_day=None):
     with localcontext() as ctx:
         ctx.prec = 72
-        return _calculate(book, plan)
+        return _calculate(book, plan, close_day)
 
 
-def _calculate(book, plan):
+def _calculate(book, plan, close_day):
     base, day = plan.get("base"), plan.get("day")
     issues = list(book["issues"])
-    if not plan.get("complete"):
+    if close_day is None and not plan.get("complete"):
         issues.append("尚未确认全部账户及账外资产负债已登记")
     if day and day < book["last_day"]:
         issues.append("估值日早于最新流水，请更新估值")
@@ -22,7 +22,7 @@ def _calculate(book, plan):
 
     def mark(group, key, label):
         item = plan.get(group, {}).get(key)
-        if not item or item["day"] != day:
+        if not item or item["day"] not in (day, close_day or day):
             issues.append(f"{key} 缺少估值日{label}")
             return None
         return Decimal(item["value"])

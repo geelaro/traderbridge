@@ -1,4 +1,4 @@
-"""Read-only attribution from confirmed investment-account marks and matched ledger rows."""
+"""Read-only attribution from archived and confirmed investment-account marks and matched ledger rows."""
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP, localcontext
@@ -9,7 +9,7 @@ import sqlite3
 from fastapi import HTTPException
 
 from api.services.wealth import ledger_digest
-from data import account_ledger as ledger, company_prices, funds, holdings
+from data import account_ledger as ledger, company_prices, funds, holdings, wealth_archive
 from utils.sectors import get_sector
 
 
@@ -35,6 +35,10 @@ def _read(path, start, end):
                 if (not start or day >= start.isoformat()) and (not end or day <= end.isoformat()):
                     snapshots[day] = dict(version=row["id"], plan=plan, **json.loads(row["snapshot"]))
         accounts = ledger.accounts(db)
+        automatic = wealth_archive.history(path, start, end, accounts)
+        for day, snapshot in automatic.items():
+            if day not in snapshots or snapshots[day]["result"]["issues"]:
+                snapshots[day] = snapshot
         trades = []
         for a in accounts:
             rows = ledger.history(db, a["id"])
@@ -99,7 +103,7 @@ def report(path, cache, benchmark, start=None, end=None):
     result = dict(symbol=benchmark, issues=[], points=[], metrics=None, attribution=None, dates=days)
     issues = result["issues"]
     if len(days) < 2:
-        issues.append("请在不同日期保存至少两次完整估值")
+        issues.append("收益曲线需至少两个日期的完整估值，可等待每日自动归档或手动确认估值")
         return result
     first = snapshots[days[0]]["plan"]
     base = result["base"] = first["base"]

@@ -87,7 +87,7 @@ function AccountAnalysis({account,choices,onRetry,refreshKey}:{
 export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
   const [version, setVersion] = useState(0);
   const ledger = useApiResource<Book>("/api/v1/holdings", refreshKey + version);
-  const [view, setView] = useState<"positions" | "funds">("positions");
+  const [view, setView] = useState<"positions" | "funds">(()=>new URLSearchParams(window.location.search).get("view")==="funds"?"funds":"positions");
   const accounts = !!ledger.data?.account_books;
   const showManual = !!ledger.data && !accounts;
   const report = useApiResource<Current>(showManual ? "/api/v1/holdings/current" : null, refreshKey + version);
