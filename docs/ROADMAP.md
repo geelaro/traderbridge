@@ -4,7 +4,7 @@
 
 [开发计划](pios/pios-v1.md) · [开发计划进度书与验收记录](pios/pios-progress.md) · [投资总览设计稿](pios/pios-dashboard-reference.svg) · [历史工程计划](#历史工程计划)
 
-**PIOS V1.1 后续增量** · [开发计划 R15–R18](pios/pios-v1.md#v11) · [独立验收清单](pios/pios-progress.md#v11-progress)。原 V1.0 发布复核后，依次完善风险贡献、事件与策略档案、连续仓位与执行缓冲区、样本外验证及模拟监控。新计划单独计数（0/4），不改变原 28 项验收口径、持仓专项或原排期。
+**PIOS V1.1 后续增量** · [开发计划 R15–R18](pios/pios-v1.md#v11) · [独立验收清单](pios/pios-progress.md#v11-progress)。原 V1.0 发布复核后，依次完善风险贡献、事件与策略档案、连续仓位与执行缓冲区、样本外验证及模拟监控。新计划单独计数（0/4），不改变原 28 项验收口径、持仓专项或原排期。R15 纳入 [VIX 与逆周期仓位管理](pios/pios-v1.md#vix-risk)，R18 验证降杠杆与现金储备规则。
 
 **真实持仓与多周期复盘** · [P01–P07 隔离样本验收完成](pios/pios-progress.md#holding-cycles)。手工账本按当前周期展示，复盘支持独立归档和标的对账。升级前备份手工账本，按[原生模块说明](../native/README.md)安装 pios_core 0.19.0 并重启 API。此专项单独计数。
 
