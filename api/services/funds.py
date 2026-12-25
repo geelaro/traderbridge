@@ -53,15 +53,15 @@ def _cached_close(cache, symbol, day):
 def assets(path, config, cache):
     """One account and currency per row, with a shared ledger revision."""
     if not path.exists():
-        return dict(revision="", items=[])
+        return dict(revision="", items=[], totals=[])
     with ledger.transaction(path) as db:
         accounts, rows, trades, revision = _read(db)
     try:
         core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "account_assets", None)):
+        if core.API_VERSION != 1 or not callable(getattr(core, "currency_assets", None)):
             raise ImportError
     except (ImportError, AttributeError, OSError) as exc:
-        raise HTTPException(503, "账户资产需要 pios_core 0.21.0 或更新版本，请升级并重启 API") from exc
+        raise HTTPException(503, "账户资产需要 pios_core 0.22.0 或更新版本，请升级并重启 API") from exc
     cash = {(r["account_id"], r["currency"]): (format(r["cash"], "f"), format(r["debt"], "f"))
             for r in replay(accounts, rows, trades)["balances"]}
     day = date.today()
@@ -71,7 +71,7 @@ def assets(path, config, cache):
         if not trade["cancelled"] and trade["day"] <= day.isoformat():
             unit = positions.asset_for(catalog, trade["symbol"], day)["currency"]
             groups[trade["account_id"], unit].append(trade)
-    prices, items = {}, []
+    prices, by_currency = {}, defaultdict(list)
     for key in sorted(cash.keys() | groups.keys()):
         owner, unit = key
         entries = groups.get(key, [])
@@ -88,15 +88,28 @@ def assets(path, config, cache):
             if quote and quote[0] >= position["last_day"]:
                 closes[symbol] = quote[1]
                 days.add(quote[0])
+        book = (positions.cycle_trades(entries), closes, cash.get(key))
+        by_currency[unit].append((owner, book, symbols.keys() - closes.keys(), days))
+
+    def line(unit, amounts, missing, days):
+        total, value, pnl, net = amounts
+        return dict(currency=unit, assets=total, market_value=value, holding_pnl=pnl,
+                    cash=net, missing=sorted(missing), quote_days=sorted(days))
+
+    items, totals = [], []
+    for unit, parts in sorted(by_currency.items()):
         try:
-            total, value, pnl, net = core.account_assets(
-                positions.cycle_trades(entries), closes, cash.get(key))
+            amounts, combined = core.currency_assets([part[1] for part in parts])
         except (TypeError, ValueError, ArithmeticError, RuntimeError) as exc:
             raise HTTPException(409, "账户资产核算失败，请核对持仓与资金记录") from exc
-        items.append(dict(account_id=owner, currency=unit, assets=total, market_value=value,
-                          holding_pnl=pnl, cash=net, missing=sorted(symbols.keys() - closes.keys()),
-                          quote_days=sorted(days)))
-    return dict(revision=revision, items=items)
+        missing_all, days_all = set(), set()
+        for (owner, _, missing, days), account in zip(parts, amounts, strict=True):
+            items.append(dict(account_id=owner, **line(unit, account, missing, days)))
+            missing_all.update(missing)
+            days_all.update(days)
+        if unit != "XXX":
+            totals.append(dict(accounts=len(parts), **line(unit, combined, missing_all, days_all)))
+    return dict(revision=revision, items=items, totals=totals)
 
 
 def _simulate(accounts, rows, trades, row):

@@ -223,16 +223,11 @@ fn aggregate_raw<'a>(
     let mut totals = Cycle::default();
     let mut value = Some(0_i128);
     for c in cycles {
-        totals.basis = totals.basis.checked_add(c.basis).ok_or(OVERFLOW)?;
-        totals.net = totals.net.checked_add(c.net).ok_or(OVERFLOW)?;
-        totals.fees = totals.fees.checked_add(c.fees).ok_or(OVERFLOW)?;
-        value = match (
+        add_position(&mut totals, c)?;
+        value = add_known(
             value,
             c.market_value(closes.get(&c.symbol).map(String::as_str))?,
-        ) {
-            (Some(a), Some(b)) => Some(a.checked_add(b).ok_or(OVERFLOW)?),
-            _ => None,
-        };
+        )?;
     }
     Ok((totals, value))
 }
@@ -264,32 +259,90 @@ pub type AccountAssets = (
     Option<String>,
 );
 
-/// One account, one currency. Only open cycles contribute to holdings P&L.
+fn add_position(total: &mut Cycle, part: &Cycle) -> Result<(), &'static str> {
+    total.basis = total.basis.checked_add(part.basis).ok_or(OVERFLOW)?;
+    total.net = total.net.checked_add(part.net).ok_or(OVERFLOW)?;
+    total.fees = total.fees.checked_add(part.fees).ok_or(OVERFLOW)?;
+    Ok(())
+}
+
+fn add_known(a: Option<i128>, b: Option<i128>) -> Result<Option<i128>, &'static str> {
+    a.zip(b)
+        .map(|(x, y)| x.checked_add(y).ok_or(OVERFLOW))
+        .transpose()
+}
+
+struct Assets {
+    positions: Cycle,
+    value: Option<i128>,
+    cash: Option<i128>,
+}
+
+impl Assets {
+    fn replay_account(
+        entries: Vec<Entry>,
+        closes: &HashMap<String, String>,
+        balance: Option<(String, String)>,
+    ) -> Result<Self, &'static str> {
+        let cycles = replay(entries)?;
+        let (positions, value) = aggregate_raw(cycles.iter().filter(|c| c.quantity > 0), closes)?;
+        let cash = match balance {
+            Some((cash, debt)) => {
+                let debt = units(&debt)?.checked_mul(SCALE).ok_or(OVERFLOW)?;
+                Some(cash_units(&cash)?.checked_sub(debt).ok_or(OVERFLOW)?)
+            }
+            None => None,
+        };
+        Ok(Self {
+            positions,
+            value,
+            cash,
+        })
+    }
+
+    fn display(&self) -> Result<AccountAssets, &'static str> {
+        let mark = self.positions.mark_value(self.value)?;
+        Ok((
+            add_known(self.value, self.cash)?.map(money),
+            mark.value,
+            mark.cumulative,
+            self.cash.map(money),
+        ))
+    }
+}
+
 pub fn account_assets(
     entries: Vec<Entry>,
     closes: &HashMap<String, String>,
     balance: Option<(String, String)>,
 ) -> Result<AccountAssets, &'static str> {
-    let cycles = replay(entries)?;
-    let (totals, value) = aggregate_raw(cycles.iter().filter(|c| c.quantity > 0), closes)?;
-    let mark = totals.mark_value(value)?;
-    let cash = match balance {
-        Some((cash, debt)) => {
-            let debt = units(&debt)?.checked_mul(SCALE).ok_or(OVERFLOW)?;
-            Some(cash_units(&cash)?.checked_sub(debt).ok_or(OVERFLOW)?)
-        }
-        None => None,
+    Assets::replay_account(entries, closes, balance)?.display()
+}
+
+pub type AssetBook = (
+    Vec<Entry>,
+    HashMap<String, String>,
+    Option<(String, String)>,
+);
+
+/// Call once per currency. Each account has independent cycle boundaries and quote cutoffs.
+pub fn currency_assets(
+    books: Vec<AssetBook>,
+) -> Result<(Vec<AccountAssets>, AccountAssets), &'static str> {
+    let mut combined = Assets {
+        positions: Cycle::default(),
+        value: Some(0),
+        cash: Some(0),
     };
-    let assets = value
-        .zip(cash)
-        .map(|(v, c)| v.checked_add(c).ok_or(OVERFLOW))
-        .transpose()?;
-    Ok((
-        assets.map(money),
-        mark.value,
-        mark.cumulative,
-        cash.map(money),
-    ))
+    let mut rows = Vec::with_capacity(books.len());
+    for (entries, closes, balance) in books {
+        let account = Assets::replay_account(entries, &closes, balance)?;
+        add_position(&mut combined.positions, &account.positions)?;
+        combined.value = add_known(combined.value, account.value)?;
+        combined.cash = add_known(combined.cash, account.cash)?;
+        rows.push(account.display()?);
+    }
+    Ok((rows, combined.display()?))
 }
 
 #[cfg(test)]
@@ -305,6 +358,33 @@ mod tests {
             if k == "split" { "0" } else { "10" }.into(),
             "0".into(),
         )
+    }
+
+    #[test]
+    fn currency_rounds_after_netting_and_propagates_missing_fields() {
+        let a = (
+            vec![row(1, "A", 1, "buy", "0.0004")],
+            HashMap::from([("A".into(), "11".into())]),
+            Some(("1.004".into(), "0".into())),
+        );
+        let b = (
+            a.0.clone(),
+            a.1.clone(),
+            Some(("-0.996".into(), "0".into())),
+        );
+        let (rows, combined) = currency_assets(vec![a.clone(), b.clone()]).unwrap();
+        assert_eq!(rows[0].1.as_deref(), Some("0.00"));
+        assert_eq!(combined.1.as_deref(), Some("0.01"));
+        assert_eq!(combined.3.as_deref(), Some("0.01"));
+        assert_eq!(combined.0.as_deref(), Some("0.02"));
+        let (_, missing) =
+            currency_assets(vec![a.clone(), (b.0.clone(), HashMap::new(), b.2)]).unwrap();
+        assert_eq!(missing, (None, None, None, Some("0.01".into())));
+        let (_, unknown) = currency_assets(vec![a, (b.0, b.1, None)]).unwrap();
+        assert_eq!(
+            unknown,
+            (None, Some("0.01".into()), Some("0.00".into()), None)
+        );
     }
 
     #[test]

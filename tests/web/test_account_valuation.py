@@ -146,8 +146,15 @@ def test_fund_assets_local_only_and_separate_currencies(portfolio):
     second = items[b.split("/")[-1], "USD"]
     assert second["cash"] == "-40.00" and second["assets"] == "70.00"
     assert items[b.split("/")[-1], "HKD"]["assets"] == "15.00"
+    totals = {t["currency"]: t for t in data["totals"]}
+    assert set(totals) == {"HKD", "USD"}
+    assert totals["USD"] == dict(currency="USD", accounts=2, assets="275.00", market_value="330.00",
+                                 holding_pnl="27.00", cash="-55.00", missing=[], quote_days=[date.today().isoformat()])
+    assert totals["HKD"] == dict(currency="HKD", accounts=1, assets="15.00", market_value="0.00",
+                                 holding_pnl="0.00", cash="15.00", missing=[], quote_days=[])
     add_fund(c, a, "borrow", 20, "loan", day="2025-02-06")
-    assert first in c.get(url).json()["items"]
+    refreshed = c.get(url).json()
+    assert first in refreshed["items"] and data["totals"] == refreshed["totals"]
 
 
 def test_fund_assets_missing_cash_or_quote(portfolio, monkeypatch):
@@ -163,7 +170,10 @@ def test_fund_assets_missing_cash_or_quote(portfolio, monkeypatch):
     def query(day):
         frame = pd.DataFrame({"Close": [110]}, index=pd.to_datetime([day]))
         c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(load=lambda *_: frame)
-        return c.get(url).json()["items"][0]
+        data = c.get(url).json()
+        item, total = data["items"][0], data["totals"][0]
+        assert all(item[k] == total[k] for k in ("assets", "cash", "market_value", "holding_pnl", "missing"))
+        return item
 
     missing = query(date.today())
     assert missing["market_value"] == "110.00" and missing["holding_pnl"] == "10.00"
@@ -174,4 +184,33 @@ def test_fund_assets_missing_cash_or_quote(portfolio, monkeypatch):
     assert stale["assets"] is stale["market_value"] is stale["holding_pnl"] is None
     monkeypatch.setattr(funds, "import_module", lambda _: None)
     assert c.get(url).status_code == 503 and c.get(FUNDS).is_success
+    assert not calls
+
+
+def test_fund_totals_missing_balance_or_quote_stays_local_to_currency(portfolio):
+    from types import SimpleNamespace
+    from api.dependencies import get_cache
+    from .test_accounts import FUNDS, add_fund
+
+    c, calls = portfolio
+    a = add(c, "甲", ["GOOGL,2025-02-03,opening,1,100,0"])
+    b = add(c, "乙", ["GOOGL,2025-02-03,opening,2,90,0"])
+    add_fund(c, a, "opening", 10, "usd", debt="0")
+    add_fund(c, b, "opening", 50, "eur", debt="0", currency="EUR")
+    frame = pd.DataFrame({"Close": [110]}, index=pd.to_datetime([date.today()]))
+    c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(load=lambda *_: frame)
+
+    def totals():
+        return {t["currency"]: t for t in c.get(FUNDS + "/assets").json()["totals"]}
+
+    before = totals()
+    assert before["USD"]["cash"] is before["USD"]["assets"] is None
+    assert before["USD"]["market_value"] == "330.00" and before["USD"]["holding_pnl"] == "50.00"
+    add_fund(c, b, "opening", 0, "usd", debt="4")
+    assert totals()["USD"]["assets"] == "336.00"
+    frame = pd.DataFrame()
+    after = totals()
+    assert after["USD"]["missing"] == ["GOOGL"] and after["USD"]["cash"] == "6.00"
+    assert after["USD"]["assets"] is after["USD"]["holding_pnl"] is after["USD"]["market_value"] is None
+    assert after["EUR"] == before["EUR"] and after["EUR"]["assets"] == "50.00"
     assert not calls

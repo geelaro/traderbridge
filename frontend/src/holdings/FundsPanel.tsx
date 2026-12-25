@@ -42,39 +42,55 @@ function gap(row: Leg) {
 }
 
 type AssetLine = {
-  account_id: string; currency: string; assets: string | null; market_value: string | null;
+  currency: string; assets: string | null; market_value: string | null;
   holding_pnl: string | null; cash: string | null; missing: string[]; quote_days: string[];
 };
-type AssetReport = { revision: string; items: AssetLine[] };
+type AssetReport = {
+  revision: string;
+  items: (AssetLine & { account_id: string })[];
+  totals: (AssetLine & { accounts: number })[];
+};
 
-function AccountAssets({ accounts, revision, refreshKey, onRetry }: {
+function AssetMetrics({ line, title, combined = false }: {
+  line: AssetLine; title: string; combined?: boolean;
+}) {
+  const money = (n: string | null) => n === null ? "—" : amount(n);
+  const { currency, cash, holding_pnl: pnl, quote_days: days } = line;
+  const cashLabel = cash === null || cash === "0.00" ? "现金" : cash.startsWith("-") ? "现金 · 融资借贷" : "现金 · 余额";
+  return <section className={combined ? "fund-combined" : undefined}>
+    <SectionHeader title={title} subtitle={days.length ? "本地收盘价 · " + days.join(" / ") : undefined}/>
+    <Metrics items={{
+      总资产: money(line.assets),
+      持仓市值: money(line.market_value),
+      持仓总盈亏: pnl === null ? "—" : <ToneValue tone={signedTone(Number(pnl))}>{money(pnl)}</ToneValue>,
+      [cashLabel]: <span className={cash?.startsWith("-") ? "fund-warning" : undefined}>{money(cash)}</span>,
+    }}/>
+    {cash === null && currency !== "XXX" && <p className="ledger-note">{combined
+      ? "部分账户缺少 " + currency + " 期初现金，暂不汇总现金与总资产。"
+      : "请登记 " + currency + " 期初现金，补齐后显示总资产。"}</p>}
+    {!!line.missing.length && <p className="fund-warning">{line.missing.join("、")} 缺少有效的本地收盘价或币种信息，暂无法汇总持仓。</p>}
+  </section>;
+}
+
+function AccountAssets({ accounts, revision, refreshKey, onRetry, combined }: {
+  combined: boolean;
   accounts: Account[]; revision: string; refreshKey: number; onRetry: () => void;
 }) {
   const { data, error, loading } = useApiResource<AssetReport>("/api/v1/accounts/funds/assets", refreshKey);
   if (loading) return <LoadingBlock rows={2}/>;
   if (!data || data.revision !== revision)
     return <ErrorBlock message={error ?? "账本已变化，请刷新账户资产"} onRetry={onRetry}/>;
-  const money = (n: string | null) => n === null ? "—" : amount(n);
   return <div className="fund-assets">
+    {combined && data.totals.map(line => <AssetMetrics key={line.currency} combined line={line}
+      title={"所有账户合计 · " + line.currency + "（" + line.accounts + " 户）"}/>)}
+    {combined && data.items.some(line => line.currency === "XXX") &&
+      <p className="fund-warning">币种待核对的持仓未计入汇总。</p>}
+    {combined && data.totals.length > 0 && <h3 className="fund-detail-title">分户明细</h3>}
     {accounts.map(account => {
       const lines = data.items.filter(i => i.account_id === account.account);
       if (!lines.length) return <p key={account.account} className="ledger-note">{label(account)} · 暂无持仓或资金期初</p>;
-      return lines.map(line => {
-        const { currency, cash, holding_pnl: pnl, quote_days: days } = line;
-        const cashLabel = cash === null || cash === "0.00" ? "现金" : cash.startsWith("-") ? "现金 · 融资借贷" : "现金 · 余额";
-        return <section key={account.account + currency}>
-          <SectionHeader title={label(account) + " · " + (currency === "XXX" ? "币种待核对" : currency)}
-            subtitle={days.length ? "本地收盘价 · " + days.join(" / ") : undefined}/>
-          <Metrics items={{
-            总资产: money(line.assets),
-            持仓市值: money(line.market_value),
-            持仓总盈亏: pnl === null ? "—" : <ToneValue tone={signedTone(Number(pnl))}>{money(pnl)}</ToneValue>,
-            [cashLabel]: <span className={cash?.startsWith("-") ? "fund-warning" : undefined}>{money(cash)}</span>,
-          }}/>
-          {cash === null && currency !== "XXX" && <p className="ledger-note">请登记 {currency} 期初现金，补齐后显示总资产。</p>}
-          {!!line.missing.length && <p className="fund-warning">{line.missing.join("、")} 缺少有效的本地收盘价或币种信息，暂无法汇总持仓。</p>}
-        </section>;
-      });
+      return lines.map(line => <AssetMetrics key={account.account + line.currency} line={line}
+        title={label(account) + " · " + (line.currency === "XXX" ? "币种待核对" : line.currency)}/>);
     })}
   </div>;
 }
@@ -243,7 +259,7 @@ export function FundsPanel({ accounts, refreshKey, onRetry }: {
       </select>
     </SectionHeader>
     <p className="ledger-note">总资产 = 持仓市值 + 现金。现金已扣除未偿本金，正数为余额，负数为融资借贷。持仓总盈亏仅计仍持有的周期，已扣交易费用。</p>
-    <AccountAssets accounts={selected} revision={data.revision} refreshKey={version + refreshKey} onRetry={onRetry}/>
+    <AccountAssets combined={!filter} accounts={selected} revision={data.revision} refreshKey={version + refreshKey} onRetry={onRetry}/>
     <details className="fund-section">
       <summary>现金与负债明细</summary>
       {!filter && <Records headers={["币种", "账面现金合计", "未偿负债合计", "累计外部净流入"]}

@@ -1173,6 +1173,9 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 .fund-panel { overflow-wrap: anywhere; }
 .fund-assets > section { margin-top: 24px; }
+.fund-assets .fund-combined .metric-line { background: var(--wash); }
+.fund-assets .fund-combined + .fund-combined { margin-top: 16px; }
+.fund-detail-title { margin: 30px 0 0; color: var(--muted); font-size: 14px; font-weight: 600; }
 .fund-assets .metric-line { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 10px 0; }
 .fund-panel .account-fields .fund-separate { display: flex; align-items: center; gap: 8px; }
 .fund-panel .fund-separate input { width: auto; min-height: auto; }

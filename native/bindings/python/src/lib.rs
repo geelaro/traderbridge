@@ -5,6 +5,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(broker_portfolio, module)?)?;
     module.add_function(wrap_pyfunction!(account_assets, module)?)?;
+    module.add_function(wrap_pyfunction!(currency_assets, module)?)?;
     module.add_function(wrap_pyfunction!(holding_summary, module)?)?;
     module.add_function(wrap_pyfunction!(current_holdings, module)?)?;
     module.add_function(wrap_pyfunction!(holding_cycles, module)?)?;
@@ -717,5 +718,14 @@ fn account_assets(
     balance: Option<(String, String)>,
 ) -> PyResult<pios_risk::holding_cycles::AccountAssets> {
     py.detach(move || pios_risk::holding_cycles::account_assets(entries, &closes, balance))
+        .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn currency_assets(
+    py: Python<'_>,
+    books: Vec<pios_risk::holding_cycles::AssetBook>,
+) -> PyResult<(Vec<pios_risk::holding_cycles::AccountAssets>, pios_risk::holding_cycles::AccountAssets)> {
+    py.detach(move || pios_risk::holding_cycles::currency_assets(books))
         .map_err(PyValueError::new_err)
 }
