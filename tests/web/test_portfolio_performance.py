@@ -75,6 +75,12 @@ def test_dated_report(book, tmp_path, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(service, "import_module", lambda _: None)
             assert c.get(URL).status_code == 503
+        with monkeypatch.context() as patch:
+            def load_failure(name):
+                raise OSError("private path")
+            patch.setattr(service, "import_module", load_failure)
+            failed = c.get(URL)
+            assert failed.status_code == 503 and "private" not in failed.text
         add_fund(c, a, "deposit", 20, "revision", day=DAYS[1])
         stale = c.get(URL).json()
         assert stale["metrics"] is None and "补录" in stale["issues"][0]

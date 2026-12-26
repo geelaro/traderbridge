@@ -76,10 +76,14 @@ node --test frontend/tests/route-chunks.test.mjs
 安装当前[兼容扩展](../native/README.md)后，在项目根目录运行以下用例。确认结果为通过，缺少扩展时用例会跳过。
 
 ```bash
+pipenv run check-core
 pipenv run pytest -q tests/web/test_pios_mvp.py::test_restart_without_native_extension_preserves_receipts_and_orders
+pipenv run pytest -q tests/web/test_auto_wealth.py::test_cold_restart_preserves_automatic_marks_and_manual_access
 ```
 
 用例创建临时分户库与研究库，关闭预热和定时归档。两个独立的 Uvicorn 进程先后监听本机回环地址的临时端口。首个进程在导入 API 前阻止加载扩展，第二个进程正常加载。测试不卸载本机 wheel，不使用真实账本或发送简报。
+
+第二个用例核对手工财富策略、资金流水和两日估值。扩展不可用时，手工查询仍可用，依赖扩展的自动估值、分币种资产和组合绩效在该样本下返回 503。恢复兼容扩展后检查每日净值及原文件。旧版扩展若缺少 `currency_assets`，分币种资产查询仍返回 503。自动估值遇到不兼容接口或无效净现金结果时中止，本次估值不入库。
 
 实际维护时按以下顺序核对。
 

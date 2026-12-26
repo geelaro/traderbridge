@@ -155,7 +155,7 @@ def report(path, cache, benchmark, start=None, end=None):
     except ValueError as exc:
         issues.append(str(exc))
         return result
-    except (ImportError, AttributeError, RuntimeError, TypeError, KeyError, OverflowError) as exc:
+    except (ImportError, OSError, AttributeError, RuntimeError, TypeError, KeyError, ArithmeticError) as exc:
         raise HTTPException(503, "组合绩效需要兼容的 pios_core 0.9.0 扩展") from exc
     if attribution is None:
         issues.append("交易或费用涉及外币，缺少成交日汇率，暂停交易归因")

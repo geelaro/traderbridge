@@ -4,6 +4,7 @@ import sqlite3
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
+from importlib import import_module
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
@@ -19,6 +20,27 @@ from data.asset_catalog import describe
 def ledger_digest(accounts, trades, movements):
     payload = json.dumps([accounts, trades, movements], sort_keys=True, default=str)
     return sha256(payload.encode()).hexdigest()
+
+
+def _net_cash(balances):
+    """Only automatic valuation needs native netting. Never publish a partial result."""
+    try:
+        core = import_module("pios_core")
+        if core.API_VERSION != 1 or not callable(getattr(core, "sum_amounts", None)):
+            raise ImportError
+        for balance in balances:
+            amount = core.sum_amounts([format(balance["cash"], "f"), format(balance["debt"].copy_negate(), "f")])
+            if not isinstance(amount, str):
+                raise TypeError
+            net = Decimal(amount)
+            if not net.is_finite():
+                raise ValueError
+            if net:
+                yield dict(account_id=balance["account_id"], currency=balance["currency"],
+                           kind="cash" if net > 0 else "debt",
+                           name="现金" if net > 0 else "融资借贷", quantity=str(net.copy_abs()))
+    except (ImportError, AttributeError, OSError, TypeError, RuntimeError, ValueError, ArithmeticError) as exc:
+        raise HTTPException(503, "自动估值需要兼容的 pios_core 和有效的资金余额") from exc
 
 
 def _book(db, *, automatic=False):
@@ -65,21 +87,17 @@ def _book(db, *, automatic=False):
             checked.add(pocket)
             if r["cash_gap"] or r["debt_gap"]:
                 issues.append(f"{names[pocket[0]]} {pocket[1]} 对账存在差额")
-    for b in report["balances"]:
-        if automatic:
-            from pios_core import sum_amounts
-            net = Decimal(sum_amounts([format(b["cash"], "f"), format(b["debt"].copy_negate(), "f")]))
-            if net:
-                items.append(dict(account_id=b["account_id"], currency=b["currency"],
-                                  kind="cash" if net > 0 else "debt",
-                                  name="现金" if net > 0 else "融资借贷", quantity=str(net.copy_abs())))
-            continue
-        if b["cash"] < 0:
-            issues.append(f"{names[b['account_id']]} {b['currency']} 现金为负，请核对负债")
-        for kind in ("cash", "debt"):
-            if b[kind]:
-                items.append(dict(account_id=b["account_id"], currency=b["currency"], kind=kind,
-                                  name="现金" if kind == "cash" else "负债", quantity=str(b[kind])))
+    if automatic:
+        if report["balances"]:
+            items.extend(_net_cash(report["balances"]))
+    else:
+        for b in report["balances"]:
+            if b["cash"] < 0:
+                issues.append(f"{names[b['account_id']]} {b['currency']} 现金为负，请核对负债")
+            for kind in ("cash", "debt"):
+                if b[kind]:
+                    items.append(dict(account_id=b["account_id"], currency=b["currency"], kind=kind,
+                                      name="现金" if kind == "cash" else "负债", quantity=str(b[kind])))
     last_day = max((r["day"] for r in report["history"] + report["pending"]), default="")
     last_day = max(last_day, max((r["day"] for r in trades if not r["cancelled"]), default=""))
     latest = ledger.wealth_version(db) if db else None
@@ -161,10 +179,7 @@ def automatic(path, cache, session=None):
     close = (session or latest_close(datetime.now(timezone.utc))).isoformat()
     if path.exists():
         with ledger.transaction(path) as db:
-            try:
-                book = _book(db, automatic=True)
-            except (ImportError, AttributeError, ValueError, OverflowError) as exc:
-                raise HTTPException(503, "自动估值需要兼容的 pios_core 和有效的资金余额") from exc
+            book = _book(db, automatic=True)
     else:
         book = _book(None)
     saved = book["plan"] or {}

@@ -127,3 +127,71 @@ def test_restore_automatic_performance_without_replaying_trades(book, tmp_path):
     restore_archive(history, restored, password)
     assert restored.read_bytes() == original
     assert report(restored, cache, "SPY") == expected
+
+
+@pytest.mark.parametrize("fault", ["load", "version", "missing", "signature", "nan", "float", "invalid"])
+def test_automatic_valuation_refuses_bad_core_without_archiving(book, tmp_path, monkeypatch, fault):
+    from fastapi import HTTPException
+
+    def load(name):
+        assert name == "pios_core"
+        if fault == "load":
+            raise OSError("private path")
+        calls = iter(["500.000000", {"nan": "NaN", "float": 100.0, "invalid": "bad"}.get(fault)])
+
+        def total(amounts):
+            if fault == "version":
+                pytest.fail("incompatible extension must not be called")
+            if fault == "signature":
+                raise TypeError("private amounts")
+            return next(calls)
+
+        return SimpleNamespace(API_VERSION=2 if fault == "version" else 1,
+                               sum_amounts=None if fault == "missing" else total)
+
+    with connect() as c:
+        add_fund(c, register(c), "opening", 500, "first", debt="0")
+        add_fund(c, register(c, "另一户"), "opening", 100, "second", debt="0")
+        before = book.read_bytes()
+        monkeypatch.setattr(wealth, "import_module", load)
+        response = c.get(WEALTH + "?automatic=true")
+        assert response.status_code == 503 and "private" not in response.text
+        assert c.get(WEALTH).json()["version"] == 0
+        with pytest.raises(HTTPException) as error:
+            wealth.archive_close(book, tmp_path / "prices.db", date(2025, 2, 3))
+        assert error.value.status_code == 503
+        assert not wealth_archive.location(book).exists()
+        assert book.read_bytes() == before
+
+
+def test_cold_restart_preserves_automatic_marks_and_manual_access(book, tmp_path):
+    from .rollback_server import cold_api
+    from .test_accounts import FUNDS, OWNER
+
+    core = pytest.importorskip("pios_core")
+    cache = tmp_path / "offline.db"
+    with connect() as c:
+        add_fund(c, register(c), "opening", 500, "initial", debt="100")
+        manual = c.get(WEALTH).json()
+        movements = c.get(FUNDS).json()
+    for day in (3, 4):
+        assert wealth.archive_close(book, cache, date(2025, 2, day))
+    archive = wealth_archive.location(book)
+    before = book.read_bytes(), archive.read_bytes()
+    for missing in (True, False):
+        with cold_api(book, cache, missing, OWNER) as api:
+            assert api.get(WEALTH).json() == manual
+            assert api.get(FUNDS).json() == movements
+            live = api.get(WEALTH, params={"automatic": True})
+            performance = api.get(BASE + "/performance")
+            assets = api.get(FUNDS + "/assets")
+            if missing:
+                assert live.status_code == performance.status_code == 503
+            else:
+                assert Decimal(live.json()["result"]["net"]) == 400
+                assert [Decimal(p["nav"]) for p in performance.json()["points"]] == [400, 400]
+            if missing or not hasattr(core, "currency_assets"):
+                assert assets.status_code == 503
+            else:
+                assert Decimal(assets.json()["totals"][0]["assets"]) == 400
+        assert (book.read_bytes(), archive.read_bytes()) == before

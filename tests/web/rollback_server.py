@@ -18,6 +18,8 @@ def _serve(control, book, research, missing):
         # Block the wheel before importing the API, including module-level imports.
         sys.modules["pios_core"] = None
 
+    # Importing the broker guard initializes SDK logging even with all connections blocked.
+    os.environ["APPDATA" if os.name == "nt" else "HOME"] = str(book.parent)
     import uvicorn
     from api.main import app
     from api.services import local_actions
