@@ -391,3 +391,48 @@ def test_daily_audit_flags_overlapping_attempts(tmp_path):
         db.execute("UPDATE briefing_attempts SET resolved_at='2099-01-05 10:00:00' WHERE slot='08:00'")
     report = store.audit_delivery_day(path, "fixture", DAY)
     assert report["issues"] == [dict(slot="14:00", reason="order_unconfirmed")]
+
+
+def test_range_audit_counts_missing_days_and_isolates_targets(status_cli):
+    path, query = status_cli
+    last = "2026-01-07"
+    for slot in ("08:00", "14:00"):
+        save(path, slot=slot)
+        save(path, day=last, slot=slot)
+        first = store.reserve_delivery(path, DAY, slot, 1, "fixture")
+        store.resolve_delivery(path, first["attempt"], "delivered", "private " + slot)
+        store.reserve_delivery(path, DAY, slot, 1, "other")
+    store.reserve_delivery(path, last, "08:00", 1, "fixture")
+    save(path, day=last, digest="correction")
+    assert query("--audit-range", DAY, DAY) == dict(
+        start=DAY, end=DAY, checked_days=1, passed_days=1, flagged_days=[])
+    result = query("--audit-range", DAY, last, expected=1)
+    assert result["checked_days"] == 3 and result["passed_days"] == 1
+    assert result["flagged_days"] == [
+        store.audit_delivery_day(path, "fixture", day) for day in ("2026-01-06", last)]
+    absent, corrected = result["flagged_days"]
+    assert [s["status"] for s in absent["slots"]] == ["missing", "missing"]
+    assert [i["reason"] for i in corrected["issues"]] == ["unknown", "not_attempted", "baseline_mismatch"]
+
+
+def test_range_audit_boundaries_and_errors(status_cli):
+    path, query = status_cli
+    save(path)
+    for extra in (["--day", DAY], ["--history"], ["--compare-restored", "other.db"], ["--audit-day", DAY]):
+        query("--audit-range", DAY, DAY, *extra, expected=2)
+    query("--audit-range", "2026-01-06", DAY, expected=2)
+    query("--audit-range", "2024-01-01", "2025-01-01", expected=2)
+    leap = query("--audit-range", "2024-01-01", "2024-12-31", expected=1)
+    assert leap["checked_days"] == len(leap["flagged_days"]) == 366
+    assert leap["flagged_days"][59]["day"] == "2024-02-29"
+
+
+def test_range_checks_reused_receipt_outside_window(status_cli):
+    path, query = status_cli
+    for day in (DAY, "2026-01-10"):
+        save(path, day=day)
+        attempt = store.reserve_delivery(path, day, "08:00", 1, "fixture")
+        store.resolve_delivery(path, attempt["attempt"], "delivered", "private " + day)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE briefing_attempts SET evidence='private duplicated'")
+    query("--audit-range", DAY, DAY, expected=2)

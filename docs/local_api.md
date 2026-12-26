@@ -406,6 +406,16 @@ pipenv run python scripts/briefing_status.py sample.db --destination fixture --a
 
 本地核对无法确认目标代号实际对应哪个聊天窗口，也不证明外部消息的到达时间。命令不会预约、重试或发送消息。
 
+#### 按日期区间核对晨报和午报
+
+```sh
+pipenv run python scripts/briefing_status.py sample.db --destination fixture --audit-range 2026-01-05 2026-01-11
+```
+
+按新加坡自然日逐日检查同一目标的两个时段。含首尾两日，最多 366 天，周末与节假日也计算在内。建议选择已经结束的日期，尚未到达的时段也会列为缺报。所有日期在同一个只读事务中核对，回执依据仍在该目标的全部日期中查重。
+
+`checked_days` 是检查天数，`passed_days` 是两个时段均通过核对的天数。仅在 `flagged_days` 中列出待核对日期，逐日结构和原因与 `--audit-day` 一致。整日没有简报时会列出两条 `missing`。退出码 0 表示区间内全部通过，1 表示需要人工核对，2 表示参数、读取或记录校验失败。命令不会发送或补发简报。
+
 #### 切换研究库前核对简报回执
 
 暂停两个库的写入和投递。第一个路径是当前研究库，`--compare-restored` 后是独立恢复副本。每个目标代号分别核对，不能与 `--day` 或 `--history` 同时使用。

@@ -1,7 +1,7 @@
 """Append-only Singapore briefing editions in the local research database."""
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import sqlite3
 
 
@@ -124,15 +124,15 @@ def _timestamp(value):
         return False
 
 
-def _checked_attempts(db, destination, day=None, slot=None):
+def _checked_attempts(db, destination, day=None, slot=None, *, through=None):
     # Count evidence uses across the whole target, before narrowing to one day.
     rows = db.execute("""WITH attempts AS (
         SELECT *,count(*) OVER (PARTITION BY evidence) AS uses
         FROM briefing_attempts WHERE destination=?)
         SELECT a.*,b.version AS saved,b.digest AS edition_digest FROM attempts a LEFT JOIN research_briefings b
         ON a.day=b.day AND a.slot=b.slot AND a.version=b.version
-        WHERE (? IS NULL OR a.day=?) AND (? IS NULL OR a.slot=?)
-        ORDER BY a.day,a.slot,a.id""", (destination, day, day, slot, slot))
+        WHERE (? IS NULL OR a.day BETWEEN ? AND ?) AND (? IS NULL OR a.slot=?)
+        ORDER BY a.day,a.slot,a.id""", (destination, day, day, through or day, slot, slot))
     previous = None
     for row in rows:
         result, evidence, resolved = row["result"], row["evidence"], row["resolved_at"]
@@ -169,43 +169,75 @@ def delivery_status(path, destination, *, day=None, history=False):
         return _delivery_rows(db, destination, day, history)
 
 
-def _delivery_rows(db, destination, day, history):
+def _delivery_rows(db, destination, day, history, *, through=None):
     has_attempts = db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_attempts'").fetchone()
     latest, attempts = {}, {}
     if has_attempts:
-        for row in _checked_attempts(db, destination, day):
+        for row in _checked_attempts(db, destination, day, through=through):
             key = row["day"], row["slot"]
             latest[key] = row
             if history:
                 attempts.setdefault(key, []).append(_attempt_info(row))
     reports = []
-    for date, slot, version in db.execute("""SELECT day,slot,max(version) FROM research_briefings
-            WHERE ? IS NULL OR day=? GROUP BY day,slot ORDER BY day,slot""", (day, day)):
-        recent = latest.get((date, slot))
+    for stamp, slot, version in db.execute("""SELECT day,slot,max(version) FROM research_briefings
+            WHERE ? IS NULL OR day BETWEEN ? AND ? GROUP BY day,slot ORDER BY day,slot""",
+            (day, day, through or day)):
+        recent = latest.get((stamp, slot))
         status = _delivery_state(recent, version)
         if day is None and status != "unknown":
             continue
-        report = dict(day=date, slot=slot, current_version=version, status=status,
+        report = dict(day=stamp, slot=slot, current_version=version, status=status,
                       latest_attempt=_attempt_info(recent) if recent else None)
         if history:
-            report["attempts"] = attempts.get((date, slot), [])
+            report["attempts"] = attempts.get((stamp, slot), [])
         reports.append(report)
     return reports
 
 
-def audit_delivery_day(path, destination, day):
-    """Check a morning/noon pair using only the selected target's local receipts."""
+def _audit_snapshot(path, destination, start, end):
     _check_destination(destination)
-    if not day:
-        raise ValueError("缺少简报业务日")
     with _transaction(path) as db:
         if db is None:
             raise ValueError("找不到已保存简报的研究库")
-        rows = {r["slot"]: r for r in _delivery_rows(db, destination, day, True)}
-        noon = db.execute("""SELECT baseline FROM research_briefings
-                             WHERE day=? AND slot='14:00' ORDER BY version DESC LIMIT 1""",
-                          (day,)).fetchone()
+        days = {}
+        for row in _delivery_rows(db, destination, start, True, through=end):
+            days.setdefault(row["day"], {})[row["slot"]] = row
+        baselines = dict(db.execute("""
+            SELECT b.day,b.baseline FROM research_briefings b
+            JOIN (SELECT day,max(version) AS version FROM research_briefings
+                  WHERE day BETWEEN ? AND ? AND slot='14:00' GROUP BY day) latest
+            ON b.day=latest.day AND b.version=latest.version WHERE b.slot='14:00'
+        """, (start, end)))
+    return days, baselines
+
+
+def audit_delivery_day(path, destination, day):
+    """Check a morning/noon pair using only the selected target's local receipts."""
+    if not day:
+        raise ValueError("缺少简报业务日")
+    days, baselines = _audit_snapshot(path, destination, day, day)
+    return _audit_pair(day, days.get(day, {}), baselines.get(day))
+
+
+def audit_delivery_range(path, destination, start: date, end: date):
+    """Audit every Singapore calendar day, including days with no editions at all."""
+    count = (end - start).days + 1
+    if not 1 <= count <= 366:
+        raise ValueError("请按先后顺序指定 1 至 366 个自然日")
+    first, last = start.isoformat(), end.isoformat()
+    days, baselines = _audit_snapshot(path, destination, first, last)
+    flagged = []
+    for offset in range(count):
+        day = (start + timedelta(days=offset)).isoformat()
+        report = _audit_pair(day, days.get(day, {}), baselines.get(day))
+        if report["issues"]:
+            flagged.append(report)
+    return dict(start=first, end=last, checked_days=count, passed_days=count - len(flagged),
+                flagged_days=flagged)
+
+
+def _audit_pair(day, rows, baseline):
     issues, slots = [], []
     for slot in ("08:00", "14:00"):
         row = rows.get(slot)
@@ -218,8 +250,7 @@ def audit_delivery_day(path, destination, day):
             issues.append(dict(slot=slot, reason=status))
         if len(delivered) > 1:
             issues.append(dict(slot=slot, reason="multiple_deliveries"))
-    baseline = noon["baseline"] if noon else None
-    if noon and (baseline is None or baseline != slots[0]["current_version"]):
+    if "14:00" in rows and (baseline is None or baseline != slots[0]["current_version"]):
         issues.append(dict(slot="14:00", reason="baseline_mismatch"))
     if all(slot["status"] == "delivered" for slot in slots):
         morning = rows["08:00"]["latest_attempt"]
