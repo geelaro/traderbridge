@@ -40,8 +40,7 @@ def _read(path, start, end):
             if day not in snapshots or snapshots[day]["result"]["issues"]:
                 snapshots[day] = snapshot
         trades = []
-        for a in accounts:
-            rows = ledger.history(db, a["id"])
+        for rows in ledger.all_histories(db, accounts).values():
             holdings.balances(rows)  # restores the realized amounts present in the saved digest
             trades.extend(rows)
         return snapshots, accounts, trades, ledger.fund_rows(db)

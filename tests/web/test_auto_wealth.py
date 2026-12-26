@@ -195,3 +195,47 @@ def test_cold_restart_preserves_automatic_marks_and_manual_access(book, tmp_path
             else:
                 assert Decimal(assets.json()["totals"][0]["assets"]) == 400
         assert (book.read_bytes(), archive.read_bytes()) == before
+
+
+def test_one_read_per_book_and_quote_snapshot(book, tmp_path, monkeypatch):
+    from api.services import funds, portfolio_performance
+    from data import account_ledger as ledger
+
+    pytest.importorskip("pios_core")
+    cache = tmp_path / "prices.db"
+    day = date(2025, 2, 3)
+    with connect() as c:
+        a, b = register(c), register(c, "另一户")
+        for owner in (b, a):
+            assert c.post(owner+"/confirm", json=preview(c, owner)).is_success
+            add_fund(c, owner, "opening", 100, "initial", debt="0")
+        add_fund(c, a, "opening", 100, "foreign", debt="0", currency="HKD")
+    with sqlite3.connect(cache) as db:
+        db.execute("CREATE TABLE ohlcv_daily(symbol TEXT,date TEXT,close REAL,source TEXT)")
+        db.executemany("INSERT INTO ohlcv_daily VALUES (?, '2025-02-03', ?, 'test')",
+                       [("GOOGL", 50), ("HKDUSD=X", 0.12)])
+    # Existing confirmed snapshots depend on registration order, even when trades
+    # arrived in the opposite order.
+    with ledger.transaction(book) as db:
+        accounts = ledger.accounts(db)
+        rows = [r for owner in accounts for r in ledger.history(db, owner["id"])]
+        revision = wealth.ledger_digest(accounts, rows, ledger.fund_rows(db))
+
+    connect_db = sqlite3.connect
+    statements = []
+
+    def traced(*args, **kwargs):
+        db = connect_db(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    live = wealth.automatic(book, cache, day)
+    assert live["ledger_revision"] == revision
+    assert Decimal(live["result"]["net"]) == 1212
+    assert len([s for s in statements if "FROM ohlcv_daily" in s]) == 1
+    assert len([s for s in statements if "FROM pios_entries" in s]) == 1
+    statements.clear()
+    funds.overview(book)
+    portfolio_performance.report(book, cache, "SPY")
+    assert len([s for s in statements if "FROM pios_entries" in s]) == 2

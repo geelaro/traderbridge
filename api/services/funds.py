@@ -17,9 +17,10 @@ from data.funds import CURRENCIES, replay
 
 
 def _read(db):
-    accounts = [a["id"] for a in ledger.accounts(db)]
+    histories = ledger.all_histories(db, ledger.accounts(db))
+    accounts = list(histories)
     rows = ledger.fund_rows(db)
-    trades = [t for account in accounts for t in ledger.history(db, account)]
+    trades = [t for entries in histories.values() for t in entries]
     revision = sha256(json.dumps([accounts, rows, trades], sort_keys=True).encode()).hexdigest()
     return accounts, rows, trades, revision
 

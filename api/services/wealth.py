@@ -51,9 +51,8 @@ def _book(db, *, automatic=False):
     if not accounts:
         issues.append("尚未登记账户，请先在真实持仓登记")
     trade_days = {}
-    for account in accounts:
-        key = account["id"]
-        rows = ledger.history(db, key)
+    histories = ledger.all_histories(db, accounts) if db else {}
+    for key, rows in histories.items():
         trades.extend(rows)
         if automatic:
             for row in rows:
@@ -74,8 +73,9 @@ def _book(db, *, automatic=False):
     for owner, currency in sorted({(r["account_id"], r["currency"]) for r in items} - pockets):
         if currency != "XXX":
             issues.append(f"{names[owner]} 缺少 {currency} 现金与负债期初，零余额也需登记")
+    funded = {owner for owner, _ in pockets}
     for key in ids:
-        if not any(owner == key for owner, _ in pockets):
+        if key not in funded:
             issues.append(names[key] + " 未登记现金与负债期初")
     for r in report["pending"]:
         if (r["account_id"], r["currency"]) not in pockets:
@@ -190,6 +190,7 @@ def automatic(path, cache, session=None):
                 other=saved.get("other", []), goals=saved.get("goals", {}), prices={}, rates={})
     securities = {i["name"]: book["trade_days"][i["name"]] for i in book["items"] if i["kind"] == "security"}
     currencies = {i["currency"] for i in book["items"]} - {base, "XXX"}
+    requested = []
     for group, keys in (("prices", securities), ("rates", sorted(currencies))):
         for key in keys:
             earliest = max(close, securities.get(key, "") if group == "prices" else "")
@@ -201,13 +202,16 @@ def automatic(path, cache, session=None):
                 book["issues"].append(f"{key} 最新成交晚于收盘行情，请等待收盘或补录价格")
                 continue
             symbol = key if group == "prices" else key + base + "=X"
-            try:
-                mark = company_prices.marks(cache, symbol, symbol, {close}).get((symbol, close))
-            except sqlite3.Error:
-                book["issues"].append("本地行情缓存不可用")
-                continue
-            if mark:
-                plan[group][key] = dict(day=close, value=mark["close"], source=("本地收盘 · " + mark["source"])[:60])
+            requested.append((group, key, symbol))
+    try:
+        marks = company_prices.marks_for_symbols(cache, (s for _, _, s in requested), {close})
+    except sqlite3.Error:
+        book["issues"].append("本地行情缓存不可用")
+        marks = {}
+    for group, key, symbol in requested:
+        mark = marks.get((symbol, close))
+        if mark:
+            plan[group][key] = dict(day=close, value=mark["close"], source=("本地收盘 · " + mark["source"])[:60])
     book.update(plan=plan, close_day=close, automatic=True, settings_day=saved.get("day"))
     return dict(**book, result=_value(book, plan, close_day=close))
 
