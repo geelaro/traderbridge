@@ -12,7 +12,7 @@ pipenv run check-core
 pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
-仅拉取代码或运行 `pipenv install --dev` 不会更新已安装的本地扩展。检查命令会显示解释器、模块位置、版本和缺少的接口。当前代码构建 0.22.0，新增 `currency_assets(books)`，每次传入一个币种的分户流水、报价与余额，按原精度汇总后返回分户和合计。0.21.0 新增分户资产 `account_assets(entries, closes, balance)`。单账户单币种调用，balance 传账面现金与未偿本金的十进制字符串，未登记时传 None。返回总资产、持仓市值、当前持仓净盈亏和净现金。现金与持仓市值保留十二位小数参与加总，展示时舍入至分。0.20.0 新增多券商合并估值 `broker_portfolio(books, closes)`。按原币调用，账户独立回放后汇总，缺价时仅保留可核对的金额。持仓页使用 0.18.0 引入的 `current_holdings`，复盘页还需要 `holding_summary`。若检查通过但页面仍报错，请核对启动 API 的解释器并完整重启进程。
+仅拉取代码或运行 `pipenv install --dev` 不会更新已安装的本地扩展。本地与 Linux、Windows CI 共用 `check-core`。检查命令会显示解释器、模块位置、版本，核对 API_VERSION=1 并按功能列出所有缺失或不可调用的接口。退出码 0 表示接口齐全，1 表示扩展未加载或不兼容。它不打开账本，也不验证计算结果。旧版本可能只支持部分功能，请以各接口的实际要求为准。当前代码构建 0.22.0，新增 `currency_assets(books)`，每次传入一个币种的分户流水、报价与余额，按原精度汇总后返回分户和合计。0.21.0 新增分户资产 `account_assets(entries, closes, balance)`。单账户单币种调用，balance 传账面现金与未偿本金的十进制字符串，未登记时传 None。返回总资产、持仓市值、当前持仓净盈亏和净现金。现金与持仓市值保留十二位小数参与加总，展示时舍入至分。0.20.0 新增多券商合并估值 `broker_portfolio(books, closes)`。按原币调用，账户独立回放后汇总，缺价时仅保留可核对的金额。持仓页使用 0.18.0 引入的 `current_holdings`，复盘页还需要 `holding_summary`。若检查通过但页面仍报错，请核对启动 API 的解释器并完整重启进程。
 
 ### 独立构建及离线安装
 
