@@ -392,6 +392,11 @@ pipenv run pytest tests/test_reconcile_cli.py tests/test_native_reconciliation.p
 - 全量回归后增加上述用例。日线网格、黄金样本、分层、账户恢复、模拟提醒、八步及回退专项 59 项通过。Node 24.22.3 使用干净目录和本机 npm 缓存按锁文件安装，TypeScript 检查和 Vite 生产构建通过。新增独立前端 CI 任务。
 - [上一版 CI](https://github.com/geelaro/traderbridge/actions/runs/51259105163) 对应 `030f111`。Python 测试、前端构建以及 Linux 和 Windows 原生任务均通过。真实部署中的进程替换待核实，R14B 保持待验。
 
+#### 每日估值归档恢复
+
+- [操作手册](../local_api.md#每日估值归档备份与恢复) · [独立加密备份与比对](../../tests/test_account_recovery.py) · [绩效恢复测试](../../tests/web/test_auto_wealth.py)。两份备份需暂停写入后配套制作。已验证账本不匹配、口令错误、格式混用、历史文件冲突、异常日期与账户拦截。两个收盘日的模拟绩效报告恢复前后一致，恢复估值未修改分户账本。
+- Linux 隔离环境使用 pios_core 0.22.0，恢复、估值、绩效、黄金、启动和分层测试共 84 项通过。模拟无扩展时，分户恢复与自动估值专项 24 项通过、4 项依赖扩展的测试跳过。单次使用 2,000 个合成日期、每天一条现金明细，加密备份约 0.91 秒、恢复约 0.86 秒、比对约 0.10 秒，差异为零。Windows 与真实部署待验，R14B 保持未勾选。
+
 #### 本机进程回退与恢复
 
 2026-12-23 · Linux · [演练命令与维护步骤](../local_api.md#原生扩展回退演练)

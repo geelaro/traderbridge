@@ -96,3 +96,34 @@ def test_missing_core_blocks_automatic_valuation_only(book, monkeypatch):
         assert response.status_code == 503 and "pios_core" in response.json()["detail"]
         assert c.get(WEALTH).json()["version"] == 0
         assert not wealth_archive.location(book).exists()
+
+
+def test_restore_automatic_performance_without_replaying_trades(book, tmp_path):
+    pytest.importorskip("pios_core")
+    from api.services.portfolio_performance import report
+    from data.ledger_backup import backup, backup_archive, restore, restore_archive
+
+    cache = tmp_path / "prices.db"
+    with connect() as c:
+        a = register(c)
+        assert c.post(a+"/confirm", json=preview(c, a)).is_success
+        add_fund(c, a, "opening", 100, "cash", debt="0")
+    with sqlite3.connect(cache) as db:
+        db.execute("CREATE TABLE ohlcv_daily(symbol TEXT,date TEXT,close REAL,source TEXT)")
+        db.executemany("INSERT INTO ohlcv_daily VALUES ('GOOGL',?,?,'test')",
+                       [("2025-02-03", 50), ("2025-02-04", 51)])
+    for day in (3, 4):
+        assert wealth.archive_close(book, cache, date(2025, 2, day))
+    expected = report(book, cache, "SPY")
+    assert Decimal(expected["metrics"]["profit"]) == 10
+    password = "fixture-only-password"
+    vault, history = tmp_path / "book.tbvault", tmp_path / "history.tbvault"
+    restored = tmp_path / "restored.pios.db"
+    backup(book, vault, password, accounts=True)
+    backup_archive(book, history, password)
+    restore(vault, restored, password, accounts=True)
+    assert not wealth_archive.location(restored).exists()
+    original = restored.read_bytes()
+    restore_archive(history, restored, password)
+    assert restored.read_bytes() == original
+    assert report(restored, cache, "SPY") == expected

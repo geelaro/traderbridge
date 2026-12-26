@@ -222,7 +222,7 @@ demo-2,GOOGL,2025-02-04,sell,2,60,1
 
 优先沿用日期匹配的已保存价格或汇率，其次读取最近美股收盘日的本地日线和直接汇率（如 HKDUSD=X）。不联网、不使用成本补价。收盘后登记的现金可即时显示，收盘后有新成交则需更新价格。其他市场休市日期不同时可能需要补录。页面显示最近流水及美股收盘日期，各项实际来源见资产明细。
 
-每日归档任务（北京时间 06:30，API 运行且已配置所有者）同步检查收盘估值。缺资料、账本或方案晚于收盘日时跳过，GET 不写入。自动快照在账本旁的 `*.pios.db.wealth-auto.db` 单独保存，每日最多一份，包含账户标识、价格、汇率及估值明细，属本机敏感数据，不在分户账本加密备份内。关闭每日任务可设置 `TRADERBRIDGE_DAILY_ARCHIVE=0`。
+每日归档任务（北京时间 06:30，API 运行且已配置所有者）同步检查收盘估值。缺资料、账本或方案晚于收盘日时跳过，GET 不写入。自动快照在账本旁的 `*.pios.db.wealth-auto.db` 单独保存，每日最多一份，包含账户标识、价格、汇率及估值明细，属本机敏感数据，不在分户账本加密备份内，可[单独加密备份](#每日估值归档备份与恢复)。关闭每日任务可设置 `TRADERBRIDGE_DAILY_ARCHIVE=0`。
 
 ### ETF 穿透
 
@@ -687,6 +687,24 @@ pipenv run python scripts/ledger_backup.py restore --accounts $vault $check
 - 分户模式在同一个只读事务中导出账户、别名、券商、流水、来源编号、原始行号、批次和撤销时间。不含登录口令、旧手工账本、观察列表或交易状态。工具使用 scrypt 派生密钥和 AES-256-GCM 加密，分户格式与旧账本格式分开验证。
 - 恢复时先验证口令与密文完整性，再建临时库，核对原始行、外键、批次完整性并逐户重算。已有目标或同名 SQLite 辅助文件会阻止恢复。使用新文件名重试，保留原文件。
 - **恢复结果是明文 SQLite**。工具不会改动原库或切换工作台。用独立测试实例打开恢复副本，按备份时点核对账户顺序、余额、版本和最近批次，再用 `GET /api/v1/accounts?symbol=GOOGL` 等查询抽查来源和撤销记录。演练仅使用合成样本。
+
+### 每日估值归档备份与恢复
+
+如果需要保留自动归档的历史收益曲线，请在执行上节操作前暂停 API、每日任务及其他账本写入，直到两份备份、试恢复和比对全部完成。分户账本和每日估值是两份独立文件，不能保证跨库同时快照。旧的 `--accounts` 备份格式不变，手工确认的估值仍随分户账本保存。
+
+沿用上节的 `$book` 和新恢复的 `$check`。始终传入 **分户账本路径**，工具自动定位同目录下追加 `.wealth-auto.db` 的文件。只在已有自动归档时运行，缺失或空库会报错，不会创建空备份。
+
+```powershell
+$historyVault = Join-Path $env:LOCALAPPDATA 'sample-wealth-auto.tbvault'
+pipenv run python scripts/ledger_backup.py backup --wealth-archive $book $historyVault
+pipenv run python scripts/ledger_backup.py restore --wealth-archive $historyVault $check
+pipenv run python scripts/ledger_backup.py compare --wealth-archive $check $book
+$LASTEXITCODE
+```
+
+- 备份复用分户备份的加密方式，使用独立文件格式。工具检查日期、账户归属、币种、估值明细和行情字段。账本内容与备份时不一致时拒绝恢复。若中途录入流水或更改账户，请重新制作配套备份。
+- 恢复只创建估值库，不会改写分户账本、补算估值或重放成交。已有估值库或同名 SQLite 辅助文件会阻止恢复，分户账本恢复也会检查同名旧估值库。恢复文件为明文，请保护所在目录。
+- 比对以恢复副本为基准，`book_changed` 表示账本内容发生变化，`changes` 按日期统计当前库新增、缺少、修改的记录数。退出码 0 表示一致，1 表示有差异，2 表示操作失败。比对不输出账户或金额。切换前还需核对绩效日期及收益，并保留原库。
 
 ### 回退前比对两个分户账本
 

@@ -288,3 +288,109 @@ def test_verify_links_no_references_or_invalid_source(book, tmp_path, monkeypatc
         cli.main()
     assert exc.value.code == 1
     assert all(not row["checked"] for row in json.loads(capsys.readouterr().out).values())
+
+
+def _archive(book, day="2025-02-03", value="500"):
+    from data import wealth_archive
+    with ledger.transaction(book) as db:
+        account = ledger.accounts(db)[0]["id"]
+    wealth_archive.record(book, dict(
+        plan=dict(base="USD", scope={account: "invest"}, day=day, prices={}, rates={}),
+        ledger_revision="a" * 64,
+        result=dict(lines=[dict(account_id=account, kind="security", name="GOOGL", value=value)])))
+    return wealth_archive.location(book)
+
+
+def test_archive_cli_roundtrip_and_private_comparison(book, tmp_path, monkeypatch, capsys):
+    from data import wealth_archive
+
+    archive = _archive(book)
+    vault = tmp_path / "archive.tbvault"
+    other = tmp_path / "copy.pios.db"
+    other.write_bytes(book.read_bytes())
+    before = book.read_bytes(), archive.read_bytes()
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: PASSWORD)
+
+    def run(action, source, target):
+        monkeypatch.setattr(sys, "argv", ["ledger_backup", action, "--wealth-archive", str(source), str(target)])
+        cli.main()
+
+    run("backup", book, vault)
+    assert b"GOOGL" not in vault.read_bytes()
+    run("restore", vault, other)
+    assert wealth_archive.location(other).exists()
+    assert before == (book.read_bytes(), archive.read_bytes())
+    assert other.read_bytes() == book.read_bytes()
+    capsys.readouterr()
+    run("compare", other, book)
+    assert json.loads(capsys.readouterr().out) == dict(book_changed=False, changes=dict(added=0, missing=0, changed=0))
+    _archive(book, "2025-02-04")
+    _archive(other, "2025-02-05")
+    with closing(sqlite3.connect(archive)) as db, db:
+        db.execute("UPDATE valuations SET payload=replace(payload, 'GOOGL', 'MSFT') WHERE day='2025-02-03'")
+    with pytest.raises(SystemExit) as error:
+        run("compare", other, book)
+    assert error.value.code == 1
+    assert json.loads(capsys.readouterr().out)["changes"] == dict(added=1, missing=1, changed=1)
+
+
+def test_archive_rejects_unpaired_ledger_conflicts_and_wrong_vault(book, tmp_path):
+    from data import wealth_archive
+    from data.ledger_backup import backup_archive, restore_archive
+
+    vault = tmp_path / "snap.tbvault"
+    other = tmp_path / "other.pios.db"
+    target = wealth_archive.location(other)
+    with pytest.raises(sqlite3.OperationalError):
+        backup_archive(book, vault, PASSWORD)
+    assert not wealth_archive.location(book).exists()
+    _archive(book)
+    backup_archive(book, vault, PASSWORD)
+    with pytest.raises(ValueError):
+        restore(vault, other, PASSWORD, accounts=True)
+    other.write_bytes(book.read_bytes())
+    with ledger.transaction(other, write=True) as db:
+        ledger.register(db, "OTHER", "新增")
+    with pytest.raises(ValueError, match="同一备份时点"):
+        restore_archive(vault, other, PASSWORD)
+    other.write_bytes(book.read_bytes())
+    with pytest.raises(ValueError):
+        restore_archive(vault, other, "incorrect-password")
+    assert not target.exists()
+    target.with_name(target.name + "-wal").touch()
+    with pytest.raises(FileExistsError):
+        restore_archive(vault, other, PASSWORD)
+    assert not target.exists()
+    before = wealth_archive.location(book).read_bytes()
+    with pytest.raises(FileExistsError):
+        restore_archive(vault, book, PASSWORD)
+    assert before == wealth_archive.location(book).read_bytes()
+
+
+def test_archive_malformed_or_unrelated_records_are_not_exported(book, tmp_path):
+    from data.ledger_backup import backup_archive
+
+    archive = _archive(book)
+    vault = tmp_path / "snap.tbvault"
+    with closing(sqlite3.connect(archive)) as db:
+        original = db.execute("SELECT payload FROM valuations").fetchone()[0]
+        for invalid in ('{}', original.replace('"500"', '"NaN"'), original.replace("2025-02-03", "2025-02-04"),
+                        original.replace('"account_id": "', '"account_id": "unrelated-')):
+            with db:
+                db.execute("UPDATE valuations SET payload=?", (invalid,))
+            with pytest.raises((KeyError, ValueError)):
+                backup_archive(book, vault, PASSWORD)
+            assert not vault.exists()
+
+
+def test_stale_archive_blocks_ledger_restore(book, tmp_path):
+    from data import wealth_archive
+
+    vault = tmp_path / "book.tbvault"
+    backup(book, vault, PASSWORD, accounts=True)
+    target = tmp_path / "new.pios.db"
+    stale = wealth_archive.location(target)
+    stale.write_bytes(b"unrelated")
+    with pytest.raises(FileExistsError):
+        restore(vault, target, PASSWORD, accounts=True)
+    assert stale.read_bytes() == b"unrelated" and not target.exists()
