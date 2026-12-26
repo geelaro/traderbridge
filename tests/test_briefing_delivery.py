@@ -3,16 +3,18 @@ import sqlite3
 
 import pytest
 
+from analysis.briefing_delta import content_digest
 from data import briefings as store
 
 
 DAY = "2026-01-05"
 
 
-def save(path, day=DAY, slot="08:00", digest="v1"):
+def save(path, day=DAY, slot="08:00", edition="v1"):
     stamp = day + "T08:00:00+08:00"
-    item = dict(day=day, slot=slot, digest=digest, source="private source", event_at=stamp,
-                acquired_at=stamp, content="private content")
+    content = "private content " + edition
+    item = dict(day=day, slot=slot, digest=content_digest(content), source="private source", event_at=stamp,
+                acquired_at=stamp, content=content)
     return store.append(path, item, store.inspect_import(path, item), stamp)
 
 
@@ -38,7 +40,7 @@ def test_unresolved_across_days_and_correction(tmp_path):
     first = store.reserve_delivery(*args, 1, "fixture")["attempt"]
     store.reserve_delivery(path, DAY, "14:00", 1, "other")
     store.reserve_delivery(path, "2026-01-06", "08:00", 1, "fixture")
-    save(path, digest="v2")
+    save(path, edition="v2")
     before = path.read_bytes()
     pending = store.delivery_status(path, "fixture")
     assert [(r["day"], r["slot"]) for r in pending] == [(DAY, "08:00"), ("2026-01-06", "08:00")]
@@ -168,7 +170,7 @@ def test_manual_receipt_is_bound_to_original_attempt(tmp_path):
     save(path)
     args = path, DAY, "08:00"
     store.reserve_delivery(*args, 1, "fixture")
-    save(path, digest="v2")
+    save(path, edition="v2")
     script = Path(__file__).resolve().parents[1] / "scripts" / "briefing_receipt.py"
 
     def run(evidence="private-id\n", code=2, **changes):
@@ -273,7 +275,7 @@ def test_restore_comparison_detects_receipt_and_edition_drift(tmp_path):
     store.reserve_delivery(restored, DAY, "08:00", 1, "other")
     assert compare(0) == dict(checked=1, issues=[])
     assert compare(1, "other")["issues"][0]["extra"] == 1
-    save(current, digest="v2")
+    save(current, edition="v2")
     issue.update(changed=0, edition_changed=True)
     assert compare(1)["issues"] == [issue]
 
@@ -361,11 +363,11 @@ def test_daily_audit_flags_corrections_and_out_of_order_receipts(tmp_path):
     deliver("14:00", 1)
     deliver("08:00", 1)
     assert audit()["issues"] == [dict(slot="14:00", reason="order_unconfirmed")]
-    save(path, digest="v2")
+    save(path, edition="v2")
     assert audit()["issues"] == [dict(slot="08:00", reason="not_attempted"),
                                   dict(slot="14:00", reason="baseline_mismatch")]
     deliver("08:00", 2)
-    save(path, slot="14:00", digest="v2")
+    save(path, slot="14:00", edition="v2")
     deliver("14:00", 2)
     report = audit()
     assert report["baseline"] == 2
@@ -403,7 +405,7 @@ def test_range_audit_counts_missing_days_and_isolates_targets(status_cli):
         store.resolve_delivery(path, first["attempt"], "delivered", "private " + slot)
         store.reserve_delivery(path, DAY, slot, 1, "other")
     store.reserve_delivery(path, last, "08:00", 1, "fixture")
-    save(path, day=last, digest="correction")
+    save(path, day=last, edition="correction")
     assert query("--audit-range", DAY, DAY) == dict(
         start=DAY, end=DAY, checked_days=1, passed_days=1, flagged_days=[])
     result = query("--audit-range", DAY, last, expected=1)
@@ -436,3 +438,68 @@ def test_range_checks_reused_receipt_outside_window(status_cli):
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("UPDATE briefing_attempts SET evidence='private duplicated'")
     query("--audit-range", DAY, DAY, expected=2)
+
+
+@pytest.mark.parametrize("damage", [
+    "UPDATE research_briefings SET content='private damaged' WHERE slot='14:00' AND version=1",
+    "UPDATE research_briefings SET content='private damaged' WHERE slot='14:00' AND version=2",
+    "UPDATE research_briefings SET content='private damaged' WHERE slot='08:00' AND version=1",
+    "DELETE FROM research_briefings WHERE slot='08:00' AND version=1",
+    "UPDATE research_briefings SET baseline=1 WHERE slot='08:00'",
+])
+def test_restore_validates_originals_corrections_and_frozen_baselines(status_cli, damage):
+    path, query = status_cli
+    save(path)
+    save(path, slot="14:00")
+    attempt = store.reserve_delivery(path, DAY, "14:00", 1, "fixture")
+    store.resolve_delivery(path, attempt["attempt"], "delivered", "private proof")
+    save(path, edition="v2")
+    save(path, slot="14:00", edition="v2")
+    copy = path.with_name("restored.db")
+    copy.write_bytes(path.read_bytes())
+    assert query("--compare-restored", copy.name) == dict(checked=1, issues=[])
+    with closing(sqlite3.connect(copy)) as db, db:
+        db.execute(damage)
+    before = copy.read_bytes()
+    query("--compare-restored", copy.name, expected=2)
+    assert copy.read_bytes() == before
+
+
+def test_restore_detects_relinked_or_replaced_morning_without_its_own_receipt(status_cli):
+    path, query = status_cli
+    save(path)
+    save(path, edition="v2")
+    save(path, slot="14:00")
+    attempt = store.reserve_delivery(path, DAY, "14:00", 1, "fixture")
+    store.resolve_delivery(path, attempt["attempt"], "delivered", "private proof")
+    copy = path.with_name("restored.db")
+    copy.write_bytes(path.read_bytes())
+    with closing(sqlite3.connect(copy)) as db, db:
+        db.execute("UPDATE research_briefings SET baseline=1 WHERE slot='14:00'")
+    issue = query("--compare-restored", copy.name, expected=1)["issues"][0]
+    assert issue["slot"] == "14:00" and issue["edition_changed"] and issue["changed"] == 1
+    with closing(sqlite3.connect(copy)) as db, db:
+        db.execute("UPDATE research_briefings SET baseline=2 WHERE slot='14:00'")
+        db.execute("UPDATE research_briefings SET content=?,digest=? WHERE slot='08:00' AND version=2",
+                   ("private replacement", content_digest("private replacement")))
+    assert query("--compare-restored", copy.name, expected=1)["issues"] == [issue]
+
+
+def test_restore_checks_attempted_version_even_after_correction_and_skips_unrelated_day(status_cli):
+    path, query = status_cli
+    save(path)
+    attempt = store.reserve_delivery(path, DAY, "08:00", 1, "fixture")
+    store.resolve_delivery(path, attempt["attempt"], "delivered", "private proof")
+    save(path, edition="v2")
+    save(path, day="2026-01-06")
+    store.reserve_delivery(path, "2026-01-06", "08:00", 1, "other")
+    copy = path.with_name("restored.db")
+    copy.write_bytes(path.read_bytes())
+    with closing(sqlite3.connect(copy)) as db, db:
+        db.execute("UPDATE research_briefings SET content='private broken' WHERE day='2026-01-06'")
+    assert query("--compare-restored", copy.name) == dict(checked=1, issues=[])
+    with closing(sqlite3.connect(copy)) as db, db:
+        db.execute("UPDATE research_briefings SET content=?,digest=? WHERE day=? AND version=1",
+                   ("private older edition", content_digest("private older edition"), DAY))
+    issue = query("--compare-restored", copy.name, expected=1)["issues"][0]
+    assert issue["changed"] == 1 and not issue["edition_changed"]

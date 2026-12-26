@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 import sqlite3
 
+from analysis.briefing_delta import content_digest
+
 
 class PreviewChanged(Exception):
     pass
@@ -129,7 +131,7 @@ def _checked_attempts(db, destination, day=None, slot=None, *, through=None):
     rows = db.execute("""WITH attempts AS (
         SELECT *,count(*) OVER (PARTITION BY evidence) AS uses
         FROM briefing_attempts WHERE destination=?)
-        SELECT a.*,b.version AS saved,b.digest AS edition_digest FROM attempts a LEFT JOIN research_briefings b
+        SELECT a.*,b.version AS saved FROM attempts a LEFT JOIN research_briefings b
         ON a.day=b.day AND a.slot=b.slot AND a.version=b.version
         WHERE (? IS NULL OR a.day BETWEEN ? AND ?) AND (? IS NULL OR a.slot=?)
         ORDER BY a.day,a.slot,a.id""", (destination, day, day, through or day, slot, slot))
@@ -262,24 +264,47 @@ def _audit_pair(day, rows, baseline):
     return dict(day=day, slots=slots, baseline=baseline, issues=issues)
 
 
-def _receipt_snapshot(path, destination):
+def _receipt_snapshot(db, destination):
     """Include private references in memory only, never in the comparison report."""
-    with _transaction(path) as db:
-        if db is None:
-            raise ValueError("找不到已保存简报的研究库")
-        latest = {(row["day"], row["slot"]): (row["version"], row["digest"])
-                  for row in db.execute("""SELECT day,slot,version,digest FROM research_briefings
-                      JOIN (SELECT day,slot,max(version) AS version FROM research_briefings
-                            GROUP BY day,slot) USING(day,slot,version)""")}
-        attempts = {}
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_attempts'").fetchone():
-            for row in _checked_attempts(db, destination):
-                key = row["day"], row["slot"]
-                # The derived "uses" column can vary when another slot is still unresolved.
-                attempts.setdefault(key, {})[row["id"]] = dict(
-                    version=row["version"], digest=row["edition_digest"], started_at=row["started_at"],
-                    result=row["result"], evidence=row["evidence"], resolved_at=row["resolved_at"])
-        return latest, attempts
+    attempts = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_attempts'").fetchone():
+        for row in _checked_attempts(db, destination):
+            key = row["day"], row["slot"]
+            # The derived "uses" column can vary when another slot is still unresolved.
+            attempts.setdefault(key, {})[row["id"]] = dict(
+                version=row["version"], started_at=row["started_at"], result=row["result"],
+                evidence=row["evidence"], resolved_at=row["resolved_at"])
+    return attempts
+
+
+def _verified_editions(db, keys, attempts):
+    """Verify each relevant body once, including the exact morning cited by a noon edition."""
+    verified = {}
+
+    def reference(day, slot, version):
+        key = day, slot, version
+        if key not in verified:
+            row = db.execute("""SELECT content,digest,baseline FROM research_briefings
+                                WHERE day=? AND slot=? AND version=?""", key).fetchone()
+            if not row or not isinstance(row["content"], str) or content_digest(row["content"]) != row["digest"]:
+                raise ValueError("简报原文缺失或与归档摘要不一致，请人工核对")
+            baseline = row["baseline"]
+            morning = None
+            if baseline is not None:
+                if slot != "14:00" or type(baseline) is not int or baseline < 1:
+                    raise ValueError("简报基线版本异常，请人工核对")
+                morning = reference(day, "08:00", baseline)
+            verified[key] = version, row["digest"], morning
+        return verified[key]
+
+    latest = {}
+    for key in keys:
+        version = db.execute("SELECT max(version) FROM research_briefings WHERE day=? AND slot=?", key).fetchone()[0]
+        if version is not None:
+            latest[key] = reference(*key, version)
+        for attempt in attempts.get(key, {}).values():
+            attempt["edition"] = reference(*key, attempt["version"])
+    return latest
 
 
 def compare_delivery(current, restored, destination):
@@ -287,9 +312,14 @@ def compare_delivery(current, restored, destination):
     _check_destination(destination)
     if current.samefile(restored):
         raise ValueError("请使用独立的研究库和恢复副本")
-    versions, attempts = _receipt_snapshot(current, destination)
-    old_versions, old_attempts = _receipt_snapshot(restored, destination)
-    keys = attempts.keys() | old_attempts.keys()
+    with _transaction(current) as live, _transaction(restored) as copy:
+        if live is None or copy is None:
+            raise ValueError("找不到已保存简报的研究库")
+        attempts = _receipt_snapshot(live, destination)
+        old_attempts = _receipt_snapshot(copy, destination)
+        keys = attempts.keys() | old_attempts.keys()
+        versions = _verified_editions(live, keys, attempts)
+        old_versions = _verified_editions(copy, keys, old_attempts)
     issues = []
     for key in sorted(keys):
         left, right = attempts.get(key, {}), old_attempts.get(key, {})
