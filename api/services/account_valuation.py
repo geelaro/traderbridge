@@ -1,13 +1,16 @@
 """Snapshot broker histories once, price each open symbol once, then replay by currency."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
+import sqlite3
+
+import pandas as pd
 from decimal import Decimal
 from importlib import import_module
 
 from fastapi import HTTPException
 
 from api.services import holdings as positions
-from data import account_ledger as ledger, holdings
+from data import account_ledger as ledger, company_prices, holdings
 
 
 def current_rows(rows):
@@ -29,7 +32,25 @@ def current_rows(rows):
     return [row for row in effective if row["id"] in ids]
 
 
-def report(path, config, provider):
+class CachedFirst:
+    def __init__(self, path, provider):
+        self.path = path
+        self.provider = provider
+
+    def get_daily(self, symbol, start, end):
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        days = {(first + timedelta(days=i)).isoformat() for i in range((last-first).days + 1)}
+        try:
+            marks = company_prices.marks(self.path, symbol, symbol, days)
+        except sqlite3.Error:
+            marks = {}
+        if marks:
+            return pd.DataFrame({"Close": [float(m["close"]) for m in marks.values()]},
+                                index=pd.to_datetime([day for _, day in marks])).sort_index()
+        return self.provider.get_daily(symbol, start=start, end=end)
+
+
+def report(path, config, provider, *, cache_path=None):
     result = dict(revisions={}, currencies={}, quotes={}, missing=[], unknown=[])
     if not path.exists():
         return result
@@ -69,7 +90,8 @@ def report(path, config, provider):
         balance["reference_split_days"] = [r["day"] for history in histories.values()
                                            for r in history if r["symbol"] == symbol
                                            and r["kind"] == "split" and not r["cancelled"]]
-    quotes = positions._prices(assets, active, provider, day=day)
+    source = CachedFirst(cache_path, provider) if cache_path is not None else provider
+    quotes = positions._prices(assets, active, source, day=day)
     result["unknown"] = sorted(s for s, currency in currencies.items() if currency == "XXX")
     result["missing"] = sorted(active.keys() - quotes.keys())
     result["quotes"] = {s: dict(day=q["day"], close=float(q["close"])) for s, q in quotes.items()}

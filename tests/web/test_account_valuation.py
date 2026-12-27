@@ -239,3 +239,20 @@ def test_reference_close_holiday_and_split(monkeypatch):
     assert not service._prices(choices, {"GOOGL": position}, None)
     position.update(last_day="2025-12-26", reference_split_days=[])
     assert not service._prices(choices, {"GOOGL": position}, None)
+
+def test_combined_prefers_local_close_cache(tmp_path):
+    import sqlite3
+    from api.services.account_valuation import CachedFirst
+
+    path = tmp_path / "prices.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE ohlcv_daily(symbol TEXT,date TEXT,close REAL,source TEXT)")
+        db.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL','2025-12-24',110,'sample')")
+
+    class Unavailable:
+        def get_daily(self, *args, **kwargs):
+            raise AssertionError("Unexpected provider request")
+
+    frame = CachedFirst(path, Unavailable()).get_daily("GOOGL", "2025-12-01", "2025-12-27")
+    assert frame.index[-1].date().isoformat() == "2025-12-24"
+    assert frame["Close"].iloc[-1] == 110

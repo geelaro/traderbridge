@@ -303,8 +303,9 @@ def account_current(account: str, path=Depends(owner_book), config=Depends(get_c
 
 
 @router.get("/valuation")
-def portfolio_valuation(path=Depends(owner_book), config=Depends(get_config), provider=Depends(get_provider)):
-    return account_valuation.report(path, config, provider)
+def portfolio_valuation(path=Depends(owner_book), config=Depends(get_config), provider=Depends(get_provider),
+                        cache=Depends(get_cache)):
+    return account_valuation.report(path, config, provider, cache_path=cache.db_path)
 
 
 @router.get("/{account}/flows")
