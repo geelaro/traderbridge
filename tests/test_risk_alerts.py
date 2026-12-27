@@ -552,3 +552,39 @@ class TestStrategyStopInputs:
         assert alerter.check_positions(invalid + [_pos("OTHER", 100, 97)]) == 1
         assert alerter.check_positions([near]) == 0
         assert len(temp_cache.load_alert_history()) == 3
+
+
+def test_fallback_yellow_does_not_clear_red_across_outages(temp_cache, ohlcv):
+    from analysis.risk_monitor import compute_risk_state
+
+    spy = ohlcv.assign(Close=100.0)
+    vix = ohlcv.assign(Close=20.0)
+    red = compute_risk_state(spy, vix, realtime_vix=35)
+    assert red.level == RiskLevel.RED
+    notifier = _make_notifier()
+    alerter = RiskAlerter(notifier, temp_cache)
+    assert alerter.check_risk_light(red)
+
+    for gap in (
+        compute_risk_state(spy.iloc[:0], vix),
+        compute_risk_state(spy, vix.iloc[:0]),
+        compute_risk_state(spy.iloc[-50:], vix),
+        compute_risk_state(spy.assign(Close=float("nan")), vix),
+        compute_risk_state(spy, vix.assign(Close=float("inf"))),
+        compute_risk_state(spy, vix.assign(Close=0)),
+        compute_risk_state(spy, vix.assign(Close="unavailable")),
+        compute_risk_state(spy, vix.drop(columns="Close")),
+        compute_risk_state(spy.drop(columns="Close"), vix),
+    ):
+        assert gap.level == RiskLevel.YELLOW and gap.is_fallback
+        assert not alerter.check_risk_light(gap)
+        assert temp_cache.load_risk_state(_KEY_RISK_LIGHT) == "red"
+        assert not alerter.check_risk_light(red)
+
+    measured = compute_risk_state(spy, vix, realtime_vix=float("inf"))
+    assert not measured.is_fallback and measured.level == RiskLevel.YELLOW
+    assert measured.indicators["vix_source"] == "eod"
+    assert not alerter.check_risk_light(measured)
+    assert alerter.check_risk_light(red)
+    assert notifier.risk_alert_card.call_count == 2
+    assert len(temp_cache.load_alert_history(alert_type="risk_light")) == 2

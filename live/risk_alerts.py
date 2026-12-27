@@ -30,23 +30,16 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from numbers import Real
 from typing import TYPE_CHECKING, Optional
 
 from analysis.hypothetical_positions import stop_distance_pct
+from analysis.risk_monitor import RiskState, is_valid_quote
 
 if TYPE_CHECKING:
-    from analysis.risk_monitor import RiskState
     from data.cache import StateStore
     from utils.notify import Notifier
 
 logger = logging.getLogger(__name__)
-
-
-def _valid_price(value: object) -> bool:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        return False
-    return math.isfinite(value) and value > 0
 
 
 def _incr_alert(alert_type: str) -> None:
@@ -111,6 +104,9 @@ class RiskAlerter:
         if not (self.config.enabled and self.config.risk_light_enabled):
             return False
 
+        if state.is_fallback:
+            # A data gap is not evidence that the preceding RED has cleared.
+            return False
         current = state.level.value
         if current != "red":
             self._transition(_KEY_RISK_LIGHT, current)
@@ -139,7 +135,7 @@ class RiskAlerter:
         """
         if not (self.config.enabled and self.config.vix_spike_enabled):
             return False
-        if not _valid_price(vix_value):
+        if not is_valid_quote(vix_value):
             return False
 
         if vix_value >= self.config.vix_alert_threshold:
@@ -190,7 +186,7 @@ class RiskAlerter:
             stop = pos.get("stop_price")
             if not symbol or direction not in ("LONG", "SHORT"):
                 continue
-            if not _valid_price(current) or not _valid_price(stop):
+            if not is_valid_quote(current) or not is_valid_quote(stop):
                 continue
 
             distance_pct = stop_distance_pct(float(current), float(stop), direction)

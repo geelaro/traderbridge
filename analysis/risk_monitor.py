@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass, field
 from enum import Enum
 from math import isfinite
+from numbers import Real
 from typing import List, Optional
 
 import pandas as pd
@@ -20,6 +21,13 @@ import pandas as pd
 from strategy.base import compute_adx
 
 logger = logging.getLogger(__name__)
+
+
+def is_valid_quote(value: object) -> bool:
+    """Only finite, positive numeric readings can move a risk alert."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return False
+    return isfinite(value) and value > 0
 
 
 class RiskLevel(str, Enum):
@@ -71,6 +79,15 @@ class RiskState:
     sentiment_components: dict = field(default_factory=dict)
     market_sentiments: dict = field(default_factory=dict)
     directional_risks: dict = field(default_factory=dict)
+    is_fallback: bool = False
+
+    @classmethod
+    def unavailable(cls, reasons: List[str], indicators: Optional[dict] = None) -> "RiskState":
+        """Show a caution light without implying a measured recovery."""
+        return cls(
+            level=RiskLevel.YELLOW, reasons=reasons, indicators=indicators or {},
+            is_fallback=True,
+        )
 
     @property
     def emoji(self) -> str:
@@ -399,6 +416,12 @@ def _compute_market_detail(df: pd.DataFrame, label: str, vix: float, p: dict) ->
     if len(df) < required:
         return {"available": False, "reasons": [f"{label} 数据不足 {required} 根, 无法判定"]}
 
+    if "Close" not in df.columns:
+        return {"available": False, "reasons": [f"{label} 收盘价缺失"]}
+    window = df["Close"].tail(max(int(p["ma200_period"]), 21))
+    if not all(is_valid_quote(x) for x in window):
+        return {"available": False, "reasons": [f"{label} 收盘价异常，无法判定"]}
+
     frame = df.copy()
     frame["MA200"] = frame["Close"].rolling(p["ma200_period"]).mean()
     adx_frame = compute_adx(frame.copy(), 14)
@@ -468,16 +491,18 @@ def compute_risk_state(
     """Compute SPY, QQQ, overall sentiment, and composite stress state."""
     p = {**_DEFAULTS, **(params or {})}
     if spy_df is None or spy_df.empty:
-        return RiskState(level=RiskLevel.YELLOW, reasons=["SPY 数据缺失, 默认黄"])
-    if vix_df is None or vix_df.empty:
-        return RiskState(level=RiskLevel.YELLOW, reasons=["VIX 数据缺失, 默认黄"])
+        return RiskState.unavailable(["SPY 数据缺失, 默认黄"])
+    if vix_df is None or vix_df.empty or "Close" not in vix_df:
+        return RiskState.unavailable(["VIX 数据缺失, 默认黄"])
 
-    vix_aligned = vix_df["Close"].reindex(spy_df.index, method="ffill")
-    if realtime_vix is not None and realtime_vix > 0:
+    if is_valid_quote(realtime_vix):
         vix_now, vix_source = float(realtime_vix), "realtime"
     else:
-        vix_now = float(vix_aligned.iloc[-1]) if not vix_aligned.empty else float(vix_df["Close"].iloc[-1])
-        vix_source = "eod"
+        vix_aligned = vix_df["Close"].reindex(spy_df.index, method="ffill")
+        latest = vix_aligned.iloc[-1]
+        if not is_valid_quote(latest):
+            return RiskState.unavailable(["VIX 收盘价异常, 默认黄"])
+        vix_now, vix_source = float(latest), "eod"
 
     details = {"SPY": _compute_market_detail(spy_df, "SPY", vix_now, p)}
     if qqq_df is not None and not qqq_df.empty:
@@ -487,15 +512,14 @@ def compute_risk_state(
 
     spy_detail = details["SPY"]
     if not spy_detail.get("available"):
-        return RiskState(
-            level=RiskLevel.YELLOW,
+        return RiskState.unavailable(
             reasons=spy_detail.get("reasons", ["SPY 数据不可用, 默认黄"]),
             indicators={"vix": round(vix_now, 2), "vix_source": vix_source},
         )
 
     available = [detail for detail in details.values() if detail.get("available")]
     if not available:
-        return RiskState(level=RiskLevel.YELLOW, reasons=["SPY/QQQ 数据不足, 默认黄"])
+        return RiskState.unavailable(["SPY/QQQ 数据不足, 默认黄"])
 
     level = max((detail["level"] for detail in available), key=_LEVEL_RANK.get)
     reasons = [reason for detail in available for reason in detail["reasons"]]
