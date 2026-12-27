@@ -459,7 +459,7 @@ class TestDurableTransitions:
         restarted = RiskAlerter(_make_notifier(), temp_cache)
         quiet = {"risk_light": False, "vix": False, "positions": 0}
         assert restarted.tick(red, 35, near) == quiet
-        assert restarted.tick(red, 27, [_pos("AAPL", 100, 94)]) == quiet
+        assert restarted.tick(red, 27, [_pos("AAPL", 100, 93)]) == quiet
         assert restarted.tick(red, 35, near) == quiet
         assert restarted.tick(_make_state(RiskLevel.GREEN), 26, [_pos("AAPL", 100, 90)]) == quiet
         assert len(temp_cache.load_alert_history()) == 3
@@ -494,3 +494,61 @@ class TestDurableTransitions:
             notifier.vix_alert_card.assert_not_called()
         assert temp_cache.load_alert_history() == []
         assert alerter.check_vix(35)
+
+
+class TestStrategyStopInputs:
+    @pytest.mark.parametrize("direction,sign", [("LONG", 1), ("SHORT", -1)])
+    def test_strict_boundaries_on_both_sides(self, temp_cache, direction, sign):
+        alerter = RiskAlerter(_make_notifier(), temp_cache)
+
+        def check(distance):
+            return alerter.check_positions([
+                _pos("TEST", 100, 100 - sign * distance, direction=direction)
+            ])
+
+        assert check(12) == 0
+        assert check(5) == 0
+        assert check(4.9999) == 1
+        assert check(7) == 0
+        assert check(2) == 0
+        assert check(7.0001) == 0
+        assert check(-1) == 1
+        assert len(temp_cache.load_alert_history()) == 2
+
+    def test_flip_records_signed_distance_and_renders_direction(self, temp_cache):
+        from utils.notify import Notifier
+
+        notifier = Notifier(dry_run=True, async_mode=False)
+        notifier.enqueue = MagicMock(return_value=True)
+        alerter = RiskAlerter(notifier, temp_cache)
+        long = _pos("TEST", 100, 97)
+        short = _pos("TEST", 100, 103, direction="SHORT")
+        assert alerter.check_positions([long]) == 1
+        assert alerter.check_positions([short]) == 1
+        assert alerter.check_positions([short]) == 0
+        card = notifier.enqueue.call_args.args[0]["card"]
+        fields = [field["text"]["content"] for field in card["elements"] if "text" in field]
+        assert "**策略持仓方向**\n空头" in fields
+        assert "**距止损**\n3.00%" in fields
+        rows = temp_cache.load_alert_history(alert_type="position_stop")
+        assert {row["payload"]["direction"] for row in rows} == {"LONG", "SHORT"}
+        assert all(row["payload"]["distance_pct"] == 3 for row in rows)
+
+    @pytest.mark.parametrize("bad", [None, float("nan"), float("inf"), -float("inf"), "30", True])
+    def test_bad_quotes_do_not_fire_rearm_or_block_other_symbols(self, temp_cache, bad):
+        alerter = RiskAlerter(_make_notifier(), temp_cache)
+        invalid = [
+            _pos("TEST", bad, 98), _pos("TEST", 100, bad),
+            _pos("TEST", 100, 98, direction="FLAT"),
+            _pos("TEST", 100, 98, direction="UNKNOWN"),
+        ]
+        assert not alerter.check_vix(bad)
+        assert alerter.check_positions(invalid) == 0
+        assert alerter.check_vix(31)
+        near = _pos("TEST", 100, 98)
+        assert alerter.check_positions([near]) == 1
+        assert not alerter.check_vix(bad)
+        assert not alerter.check_vix(31)
+        assert alerter.check_positions(invalid + [_pos("OTHER", 100, 97)]) == 1
+        assert alerter.check_positions([near]) == 0
+        assert len(temp_cache.load_alert_history()) == 3

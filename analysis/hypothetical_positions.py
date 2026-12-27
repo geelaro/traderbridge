@@ -75,6 +75,12 @@ def _find_open_simulated_trade(df_sig: pd.DataFrame) -> Optional[int]:
     return None
 
 
+def stop_distance_pct(current_price: float, stop_price: float, direction: str) -> float:
+    """Signed distance for an open strategy position. Negative means breached."""
+    sign = 1 if direction == "LONG" else -1
+    return sign * (current_price - stop_price) / current_price * 100
+
+
 def compute_hypothetical_positions(
     config: dict,
     target_date,
@@ -246,7 +252,7 @@ def compute_hypothetical_positions(
         stop_price = extreme - sign * trail_mult * atr
 
         pnl_pct = sign * (current_price / entry_price - 1) * 100
-        dist_pct = sign * (current_price - stop_price) / current_price * 100 if current_price > 0 else 0
+        dist_pct = stop_distance_pct(current_price, stop_price, direction) if current_price > 0 else 0
         days_held = (df_sig.index[-1] - entry_date).days
 
         rows.append({

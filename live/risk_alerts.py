@@ -28,8 +28,12 @@ Usage
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
+from numbers import Real
 from typing import TYPE_CHECKING, Optional
+
+from analysis.hypothetical_positions import stop_distance_pct
 
 if TYPE_CHECKING:
     from analysis.risk_monitor import RiskState
@@ -37,6 +41,12 @@ if TYPE_CHECKING:
     from utils.notify import Notifier
 
 logger = logging.getLogger(__name__)
+
+
+def _valid_price(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return False
+    return math.isfinite(value) and value > 0
 
 
 def _incr_alert(alert_type: str) -> None:
@@ -129,7 +139,7 @@ class RiskAlerter:
         """
         if not (self.config.enabled and self.config.vix_spike_enabled):
             return False
-        if vix_value is None or vix_value <= 0:
+        if not _valid_price(vix_value):
             return False
 
         if vix_value >= self.config.vix_alert_threshold:
@@ -157,7 +167,8 @@ class RiskAlerter:
 
             {"symbol": str, "current_price": float, "stop_price": float}
 
-        Optional keys like ``shares`` / ``strategy`` are passed through to
+        Direction defaults to LONG for legacy rows. SHORT stops are above
+        the market. Optional keys like ``shares`` / ``strategy`` are passed to
         the notification card if present.
 
         Per-symbol hysteresis: once alerted, re-arms only when distance
@@ -170,30 +181,46 @@ class RiskAlerter:
             return 0
 
         fired = 0
+        alert = self.config.position_distance_alert_pct
+        clear = self.config.position_distance_clear_pct
         for pos in positions:
             symbol = pos.get("symbol")
-            current = pos.get("current_price", 0)
-            stop = pos.get("stop_price", 0)
-            if not symbol or current <= 0 or stop <= 0:
+            direction = pos.get("direction", "LONG")
+            current = pos.get("current_price")
+            stop = pos.get("stop_price")
+            if not symbol or direction not in ("LONG", "SHORT"):
+                continue
+            if not _valid_price(current) or not _valid_price(stop):
                 continue
 
-            distance_pct = (current - stop) / current * 100
+            distance_pct = stop_distance_pct(float(current), float(stop), direction)
+            if not math.isfinite(distance_pct):
+                continue
             key = _KEY_POS_ALERTED_FMT.format(symbol=symbol)
-            if distance_pct < self.config.position_distance_alert_pct:
+            # A nominal 7% can evaluate to 7.000000000000001%. Equality
+            # belongs inside the hysteresis band at both ends.
+            if distance_pct < alert and not math.isclose(
+                distance_pct, alert, rel_tol=0, abs_tol=1e-12,
+            ):
                 payload = {
                     "symbol": symbol,
-                    "current_price": current,
-                    "stop_price": stop,
+                    "direction": direction,
+                    "current_price": float(current),
+                    "stop_price": float(stop),
                     "distance_pct": float(distance_pct),
                     "strategy": pos.get("strategy"),
                     "shares": pos.get("shares"),
                 }
-                if not self._transition(key, "1", ("position_stop", payload)):
+                # Preserve existing long alerts while allowing a direction flip.
+                active = "1" if direction == "LONG" else "short"
+                if not self._transition(key, active, ("position_stop", payload)):
                     continue
                 self._notify_position(pos, distance_pct)
                 _incr_alert("position_stop")
                 fired += 1
-            elif distance_pct > self.config.position_distance_clear_pct:
+            elif distance_pct > clear and not math.isclose(
+                distance_pct, clear, rel_tol=0, abs_tol=1e-12,
+            ):
                 self._transition(key, "0")
         return fired
 

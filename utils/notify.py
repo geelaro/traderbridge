@@ -416,6 +416,9 @@ class Notifier:
             self._mk_field("止损价", f"${stop:.2f}"),
             self._mk_field("距止损", f"{distance_pct:.2f}%"),
         ]
+        direction = {"LONG": "多头", "SHORT": "空头"}.get(position.get("direction"))
+        if direction:
+            elements.append(self._mk_field("策略持仓方向", direction))
         if shares:
             elements.append(self._mk_field("持仓", f"{shares} 股"))
         if strategy:
