@@ -17,7 +17,7 @@ import threading
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 import pandas as pd
 from pandas import Timestamp
@@ -498,6 +498,9 @@ class OhlcvCache(_CacheBase):
 # ======================================================================
 
 
+AlertUpdate = tuple[str, Optional[tuple[str, dict]]]
+
+
 class StateStore(_CacheBase):
     """Risk state, entry prices, and trade PnL persistence."""
 
@@ -622,25 +625,39 @@ class StateStore(_CacheBase):
     def transition_alert(
         self, key: str, value: str, *, event: Optional[tuple[str, dict]] = None,
     ) -> bool:
-        """Commit a state change and its optional history row before dispatch.
+        """Persist a simple change, returning whether the state changed."""
+        changed, _ = self.update_alert(key, lambda _: (value, event))
+        return changed
 
-        The read avoids taking a writer lock on unchanged ticks. Only the
-        conditional write decides which competing connection owns the event.
+    def update_alert(
+        self, key: str,
+        decide: Callable[[Optional[str]], Optional[AlertUpdate]],
+    ) -> tuple[bool, bool]:
+        """Atomically update one alert. Return (state changed, event recorded).
+
+        The pure decision can be repeated under the SQLite writer lock if a
+        competing connection changed the state after the optimistic read.
         """
-        if self.load_risk_state(key) == value:
-            return False
+        previous = self.load_risk_state(key)
+        update = decide(previous)
+        if update is None or update[0] == previous:
+            return False, False
         with self.write_transaction():
-            changed = self.conn.execute(
+            row = self.conn.execute("SELECT value FROM risk_state WHERE key = ?", (key,)).fetchone()
+            current = row[0] if row else None
+            if current != previous:
+                update = decide(current)
+                if update is None or update[0] == current:
+                    return False, False
+            value, event = update
+            self.conn.execute(
                 "INSERT INTO risk_state (key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value "
-                "WHERE risk_state.value != excluded.value",
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, value),
-            ).rowcount
-            if not changed:
-                return False
+            )
             if event is not None:
                 self.record_alert(*event)
-        return True
+        return True, event is not None
 
     def record_alert(self, alert_type: str, payload: dict,
                      ts: Optional[str] = None) -> None:

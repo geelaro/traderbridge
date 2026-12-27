@@ -588,3 +588,92 @@ def test_fallback_yellow_does_not_clear_red_across_outages(temp_cache, ohlcv):
     assert alerter.check_risk_light(red)
     assert notifier.risk_alert_card.call_count == 2
     assert len(temp_cache.load_alert_history(alert_type="risk_light")) == 2
+
+
+class TestStrategyStopCycles:
+    @staticmethod
+    def holding(entry, observed, stop=98, strategy="trend"):
+        return _pos("TEST", 100, stop, entry_date=entry, price_as_of=observed, strategy=strategy)
+
+    def test_reopen_after_missed_flat_and_restart(self, temp_cache):
+        from utils.notify import Notifier
+
+        notifier = Notifier(dry_run=True, async_mode=False)
+        notifier.enqueue = MagicMock(return_value=True)
+        alerter = RiskAlerter(notifier, temp_cache)
+        first = self.holding("2025-01-02", "2025-01-03")
+        second = self.holding("2025-01-07", "2025-01-08")
+        assert alerter.check_positions([first]) == 1
+        assert alerter.check_positions([]) == 0
+        assert alerter.check_positions([first]) == 0
+        temp_cache.close()
+        restarted = RiskAlerter(notifier, temp_cache)
+        assert restarted.check_positions([second]) == 1
+        assert restarted.check_positions([second]) == 0
+        assert notifier.enqueue.call_count == 2
+        card = notifier.enqueue.call_args.args[0]["card"]
+        fields = [field["text"]["content"] for field in card["elements"] if "text" in field]
+        assert "**策略开仓日**\n2025-01-07" in fields
+        assert "**行情日期**\n2025-01-08" in fields
+        rows = temp_cache.load_alert_history(alert_type="position_stop")
+        assert sorted((r["payload"]["entry_date"], r["payload"]["price_as_of"]) for r in rows) == [
+            ("2025-01-02", "2025-01-03"), ("2025-01-07", "2025-01-08"),
+        ]
+
+    def test_stale_and_invalid_bars_cannot_rearm(self, temp_cache):
+        alerter = RiskAlerter(_make_notifier(), temp_cache)
+        entry = "2025-01-02"
+        assert alerter.check_positions([self.holding(entry, "2025-01-03")]) == 1
+        # A later neutral observation must also advance the last bar.
+        assert alerter.check_positions([self.holding(entry, "2025-01-08", 94)]) == 0
+        changes = temp_cache.conn.total_changes
+        for replay in (
+            self.holding(entry, "2025-01-06", 90),
+            self.holding(entry, "2025-01-01", 90),
+            self.holding("2025-02-30", "2025-03-05", 90),
+            self.holding("2024-12-30", "2025-01-08", 90),
+            self.holding(entry, None, 90),
+            _pos("TEST", 100, 90),
+        ):
+            assert alerter.check_positions([replay]) == 0
+        assert temp_cache.conn.total_changes == changes
+        assert alerter.check_positions([self.holding(entry, "2025-01-09")]) == 0
+        assert alerter.check_positions([self.holding(entry, "2025-01-10", 90)]) == 0
+        assert alerter.check_positions([self.holding(entry, "2025-01-09")]) == 0
+        assert alerter.check_positions([self.holding(entry, "2025-01-13")]) == 1
+
+    @pytest.mark.parametrize("legacy,direction,stop", [("1", "LONG", 98), ("short", "SHORT", 102)])
+    def test_migrate_active_symbol_without_realert(self, temp_cache, legacy, direction, stop):
+        key = _KEY_POS_ALERTED_FMT.format(symbol="TEST")
+        temp_cache.save_risk_state(key, legacy)
+        alerter = RiskAlerter(_make_notifier(), temp_cache)
+        position = self.holding("2025-01-02", "2025-01-03", stop)
+        position["direction"] = direction
+        assert alerter.check_positions([position]) == 0
+        assert temp_cache.load_alert_history() == []
+        position["strategy"] = "breakout"
+        assert alerter.check_positions([position]) == 1
+        assert alerter.check_positions([position]) == 0
+
+    def test_competing_old_recovery_cannot_undo_new_position(self, temp_cache, monkeypatch):
+        from data.cache import CacheManager
+
+        alerter = RiskAlerter(_make_notifier(), temp_cache)
+        assert alerter.check_positions([self.holding("2025-01-02", "2025-01-03")]) == 1
+        other = CacheManager(temp_cache.db_path)
+        new = self.holding("2025-01-08", "2025-01-09")
+        read = temp_cache.load_risk_state
+
+        def interleave(key):
+            previous = read(key)
+            assert RiskAlerter(_make_notifier(), other).check_positions([new]) == 1
+            return previous
+
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(temp_cache, "load_risk_state", interleave)
+                assert alerter.check_positions([self.holding("2025-01-02", "2025-01-06", 90)]) == 0
+        finally:
+            other.close()
+        assert alerter.check_positions([new]) == 0
+        assert len(temp_cache.load_alert_history()) == 2

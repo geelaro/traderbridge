@@ -27,16 +27,18 @@ Usage
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 from dataclasses import dataclass
+from datetime import date
 from typing import TYPE_CHECKING, Optional
 
 from analysis.hypothetical_positions import stop_distance_pct
 from analysis.risk_monitor import RiskState, is_valid_quote
 
 if TYPE_CHECKING:
-    from data.cache import StateStore
+    from data.cache import AlertUpdate, StateStore
     from utils.notify import Notifier
 
 logger = logging.getLogger(__name__)
@@ -55,6 +57,43 @@ def _incr_alert(alert_type: str) -> None:
 _KEY_RISK_LIGHT = "alert:last_risk_level"
 _KEY_VIX_ALERTED = "alert:vix_alerted"
 _KEY_POS_ALERTED_FMT = "alert:pos_alerted:{symbol}"
+
+
+def _position_update(
+    previous: Optional[str], payload: dict, near: bool, recovered: bool,
+) -> Optional["AlertUpdate"]:
+    """Deduplicate a strategy holding across scans, including missed flat days."""
+    entry = payload["entry_date"]
+    observed = payload["price_as_of"]
+    direction = payload["direction"]
+    legacy = "1" if direction == "LONG" else "short"
+    active = previous == legacy
+    if previous not in (None, "0", "1", "short"):
+        saved = json.loads(previous)
+        # Never let an older bar or undated replay reopen a completed cycle.
+        if not entry or observed < saved["price_as_of"]:
+            return None
+        same_strategy = saved["strategy"] == payload["strategy"]
+        if same_strategy and entry < saved["entry_date"]:
+            return None
+        active = (
+            same_strategy and entry == saved["entry_date"]
+            and direction == saved["direction"] and saved["active"]
+        )
+
+    event = ("position_stop", payload) if near and not active else None
+    if not entry:
+        # Callers without cycle metadata retain the original per-symbol latch.
+        if not near and not recovered:
+            return None
+        return (legacy if near else "0"), event
+
+    state = {
+        "strategy": payload["strategy"], "direction": direction,
+        "entry_date": entry, "price_as_of": observed,
+        "active": near or (active and not recovered),
+    }
+    return json.dumps(state, separators=(",", ":")), event
 
 
 @dataclass
@@ -167,9 +206,9 @@ class RiskAlerter:
         the market. Optional keys like ``shares`` / ``strategy`` are passed to
         the notification card if present.
 
-        Per-symbol hysteresis: once alerted, re-arms only when distance
-        recovers above ``position_distance_clear_pct``.  Returns the count
-        of fresh alerts fired this call.
+        Re-arm on recovery or a new strategy holding. Dated observations
+        use the actual last bar, never the wall clock. Missing symbols do
+        not imply a confirmed exit. Returns the count of fresh alerts.
         """
         if not (self.config.enabled and self.config.position_alert_enabled):
             return 0
@@ -195,29 +234,40 @@ class RiskAlerter:
             key = _KEY_POS_ALERTED_FMT.format(symbol=symbol)
             # A nominal 7% can evaluate to 7.000000000000001%. Equality
             # belongs inside the hysteresis band at both ends.
-            if distance_pct < alert and not math.isclose(
+            near = distance_pct < alert and not math.isclose(
                 distance_pct, alert, rel_tol=0, abs_tol=1e-12,
-            ):
-                payload = {
-                    "symbol": symbol,
-                    "direction": direction,
-                    "current_price": float(current),
-                    "stop_price": float(stop),
-                    "distance_pct": float(distance_pct),
-                    "strategy": pos.get("strategy"),
-                    "shares": pos.get("shares"),
-                }
-                # Preserve existing long alerts while allowing a direction flip.
-                active = "1" if direction == "LONG" else "short"
-                if not self._transition(key, active, ("position_stop", payload)):
+            )
+            recovered = distance_pct > clear and not math.isclose(
+                distance_pct, clear, rel_tol=0, abs_tol=1e-12,
+            )
+            entry = pos.get("entry_date")
+            observed = pos.get("price_as_of", entry)
+            if entry is not None or observed is not None:
+                try:
+                    entry = date.fromisoformat(entry).isoformat()
+                    observed = date.fromisoformat(observed).isoformat()
+                except (TypeError, ValueError):
                     continue
+                if observed < entry:
+                    continue
+            payload = {
+                "symbol": symbol, "direction": direction,
+                "entry_date": entry, "price_as_of": observed,
+                "current_price": float(current), "stop_price": float(stop),
+                "distance_pct": distance_pct, "strategy": pos.get("strategy"),
+                "shares": pos.get("shares"),
+            }
+            try:
+                _, recorded = self.store.update_alert(
+                    key, lambda previous: _position_update(previous, payload, near, recovered),
+                )
+            except Exception:
+                logger.exception("RiskAlerter: failed to persist transition for %s", key)
+                continue
+            if recorded:
                 self._notify_position(pos, distance_pct)
                 _incr_alert("position_stop")
                 fired += 1
-            elif distance_pct > clear and not math.isclose(
-                distance_pct, clear, rel_tol=0, abs_tol=1e-12,
-            ):
-                self._transition(key, "0")
         return fired
 
     # ------------------------------------------------------------------

@@ -37,6 +37,7 @@ Position-dict schema::
         "entry_date":     "YYYY-MM-DD",
         "entry_price":    float,
         "current_price":  float,
+        "price_as_of":    "YYYY-MM-DD",  # last actual bar of the open position
         "pnl_pct":        float,
         "stop_price":     float,
         "distance_pct":   float,
@@ -262,6 +263,7 @@ def compute_hypothetical_positions(
             "direction": direction,
             "action": action_state["action"],
             "entry_date": entry_date.date().isoformat(),
+            "price_as_of": df_sig.index[-1].date().isoformat(),
             "entry_price": entry_price,
             "current_price": current_price,
             "pnl_pct": pnl_pct,

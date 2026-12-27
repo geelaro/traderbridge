@@ -419,6 +419,10 @@ class Notifier:
         direction = {"LONG": "多头", "SHORT": "空头"}.get(position.get("direction"))
         if direction:
             elements.append(self._mk_field("策略持仓方向", direction))
+        if position.get("entry_date"):
+            elements.append(self._mk_field("策略开仓日", position["entry_date"]))
+        if position.get("price_as_of"):
+            elements.append(self._mk_field("行情日期", position["price_as_of"]))
         if shares:
             elements.append(self._mk_field("持仓", f"{shares} 股"))
         if strategy:

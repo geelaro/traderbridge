@@ -259,3 +259,32 @@ def test_us_and_cn_market_risk_expose_both_sides():
     cn = compute_china_market_state(df, market_frame(True))
     assert cn["directional_risks"]["available"]
     assert "long" in cn["markets"]["沪深300"]["directional_risks"]
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_stop_alert_tracks_replayed_cycles_without_weekend_duplicates(monkeypatch, temp_cache, side):
+    from live.risk_alerts import RiskAlerter
+
+    monkeypatch.setitem(STRATEGY_MAP, "both_test", BothWays)
+    provider = MagicMock()
+    provider.get_daily.return_value = frame([side, 0, -side, side, 0])
+    notifier = MagicMock(available=True)
+    alerter = RiskAlerter(notifier, temp_cache)
+
+    def scan(day):
+        rows = compute_hypothetical_positions(
+            {"watchlist": [{"symbol": "TEST", "active": "both_test"}]}, day, provider,
+        )
+        if day == "2025-01-12":
+            assert rows[0]["price_as_of"] == "2025-01-07"
+        return alerter.check_positions(rows)
+
+    assert scan("2025-01-02") == 1
+    assert scan("2025-01-03") == 0  # flat
+    assert scan("2025-01-06") == 1  # same direction, new entry
+    assert scan("2025-01-12") == 0  # Sunday with no new bar after Tuesday
+    assert scan("2025-01-02") == 0  # older holding
+    assert notifier.position_alert_card.call_count == 2
+    rows = temp_cache.load_alert_history(alert_type="position_stop")
+    assert sorted(row["payload"]["entry_date"] for row in rows) == ["2025-01-01", "2025-01-06"]
+    assert all(row["payload"]["price_as_of"] <= "2025-01-07" for row in rows)
