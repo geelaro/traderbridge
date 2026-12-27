@@ -65,6 +65,10 @@ def report(path, config, provider):
         for currency, entries in by_currency.items():
             groups[currency].append(positions.cycle_trades(entries))
 
+    for symbol, balance in active.items():
+        balance["reference_split_days"] = [r["day"] for history in histories.values()
+                                           for r in history if r["symbol"] == symbol
+                                           and r["kind"] == "split" and not r["cancelled"]]
     quotes = positions._prices(assets, active, provider, day=day)
     result["unknown"] = sorted(s for s, currency in currencies.items() if currency == "XXX")
     result["missing"] = sorted(active.keys() - quotes.keys())

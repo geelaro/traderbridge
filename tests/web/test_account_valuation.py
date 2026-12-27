@@ -214,3 +214,28 @@ def test_fund_totals_missing_balance_or_quote_stays_local_to_currency(portfolio)
     assert after["USD"]["assets"] is after["USD"]["holding_pnl"] is after["USD"]["market_value"] is None
     assert after["EUR"] == before["EUR"] and after["EUR"]["assets"] == "50.00"
     assert not calls
+
+def test_fund_assets_use_previous_us_close_on_holiday(portfolio, monkeypatch):
+    from api.services import funds
+    from .test_accounts import FUNDS, add_fund
+
+    c, calls = portfolio
+    account = add(c, "假日样本", ["GOOGL,2025-12-25,opening,1,100,0"])
+    add_fund(c, account, "opening", 200, "start", debt="0", day="2025-12-25")
+    monkeypatch.setattr(funds, "_cached_close", lambda *_: ("2025-12-24", "110.000000"))
+    item = c.get(FUNDS + "/assets").json()["totals"][0]
+    assert item["missing"] == [] and item["market_value"] == "110.00"
+    assert item["quote_days"] == ["2025-12-24"] and not calls
+
+def test_reference_close_holiday_and_split(monkeypatch):
+    from api.services import holdings as service
+
+    monkeypatch.setattr(service, "fetch_closes", lambda *a, **k: (
+        {"GOOGL": pd.Series([110])}, {"GOOGL": "2025-12-24"}))
+    choices = {"GOOGL": {"eligible": True, "currency": "USD"}}
+    position = {"quantity": 1, "last_day": "2025-12-25", "reference_split_days": []}
+    assert "GOOGL" in service._prices(choices, {"GOOGL": position}, None)
+    position["reference_split_days"] = ["2025-12-25"]
+    assert not service._prices(choices, {"GOOGL": position}, None)
+    position.update(last_day="2025-12-26", reference_split_days=[])
+    assert not service._prices(choices, {"GOOGL": position}, None)

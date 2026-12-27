@@ -11,6 +11,7 @@ from api.services.market_data import fetch_closes
 from data import holdings
 from data.asset_catalog import describe, directory
 from utils.env import load_toml
+from utils.market_calendar import us_reference_close
 
 
 def instruments(config, day=None):
@@ -90,8 +91,16 @@ def _prices(choices, positions, provider, *, day=None):
     today = day or date.today()
     prices, days = fetch_closes(symbols, (today - timedelta(days=30)).isoformat(),
                                 today.isoformat(), provider, min_samples=1)
+    def usable(symbol, quote_day):
+        position = positions[symbol]
+        if quote_day >= position["last_day"]:
+            return True
+        splits = position.get("reference_split_days")
+        return (splits is not None and choices[symbol]["currency"] == "USD"
+                and not any(d > quote_day for d in splits)
+                and us_reference_close(date.fromisoformat(position["last_day"])) == quote_day)
     return {s: {"day": day, "close": prices[s].dropna().iloc[-1]}
-            for s, day in days.items() if day >= positions[s]["last_day"]}
+            for s, day in days.items() if usable(s, day)}
 
 
 def valuation(config, cache, provider):

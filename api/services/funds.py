@@ -14,6 +14,7 @@ from api.services import holdings as positions, local_actions
 from data import holdings
 from data import account_ledger as ledger
 from data.funds import CURRENCIES, replay
+from utils.market_calendar import us_reference_close
 
 
 def _read(db):
@@ -86,7 +87,13 @@ def assets(path, config, cache):
             if symbol not in prices:
                 prices[symbol] = _cached_close(cache, symbol, day)
             quote = prices[symbol]
-            if quote and quote[0] >= position["last_day"]:
+            # A holiday entry may legitimately follow the last US close.
+            # Never carry a pre-split price across a split.
+            holiday_close = (quote and unit == "USD" and quote[0] < position["last_day"]
+                             and not any(r["symbol"] == symbol and r["kind"] == "split"
+                                         and r["day"] > quote[0] for r in entries)
+                             and us_reference_close(date.fromisoformat(position["last_day"])) == quote[0])
+            if quote and (quote[0] >= position["last_day"] or holiday_close):
                 closes[symbol] = quote[1]
                 days.add(quote[0])
         book = (positions.cycle_trades(entries), closes, cash.get(key))
