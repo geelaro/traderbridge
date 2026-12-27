@@ -257,3 +257,23 @@ class TestPnlSummary:
         assert s["total"] == 0
         assert s["realized"]["n_trades"] == 0
         assert s["unrealized"]["n_positions"] == 0
+
+
+def test_store_applies_exit_window_before_row_cap(temp_cache):
+    for symbol, when, pnl in [
+        ("AAPL", "2024-01-30", 200),
+        ("AAPL", "2024-01-31", 4),
+        ("MSFT", "2024-02-29T23:59:59", -2),
+        ("AAPL", "2024-03-01", 800),
+        ("AAPL", "2024-03-02", 900),
+    ]:
+        temp_cache.save_trade_pnl(symbol, "SELL", 1, 100, 100 + pnl, when, when)
+
+    window = {"since": "2024-01-31", "until": "2024-02-29"}
+    result = realized_pnl_summary(temp_cache, limit=2, **window)
+    assert result["total"] == 2
+    assert result["n_trades"] == 2
+    assert [row["symbol"] for row in result["trades"]] == ["MSFT", "AAPL"]
+    assert temp_cache.query_trade_pnl("aapl", limit=1, **window)[0]["pnl"] == 4
+    assert temp_cache.query_trade_pnl(limit=1)[0]["pnl"] == 900
+    assert temp_cache.query_trade_pnl(until="2024-01-29") == []

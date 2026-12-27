@@ -55,3 +55,19 @@ def test_operations_reports_quality_and_does_not_acknowledge_splits(tmp_path, mo
     assert body["splits_changed"] is True
     assert cache.load_metadata("splits_hash") == "old-hash"
     cache.close()
+
+
+def test_historical_pnl_excludes_later_trades_before_limit(temp_cache, monkeypatch):
+    temp_cache.save_trade_pnl("TEST", "SELL", 1, 100, 105, "2024-02-23", "past")
+    with temp_cache.write_transaction():
+        temp_cache.conn.executemany(
+            "INSERT INTO trade_pnl VALUES ('TEST', 'SELL', 1, 100, 101, 1, 1, '2024-02-24', ?)",
+            ((f"future-{i}",) for i in range(10_001)),
+        )
+    monkeypatch.setattr(performance, "compute_hypothetical_positions", lambda *args: [])
+    with _client(_Provider(), cache=temp_cache) as client:
+        response = client.get("/api/v1/pnl?period=all&date=2024-02-23")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["realized"]["total"] == 5
+    assert [row["order_id"] for row in body["realized"]["trades"]] == ["past"]

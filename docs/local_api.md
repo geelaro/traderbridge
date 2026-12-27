@@ -563,6 +563,8 @@ pipenv run python scripts/briefing_receipt.py sample.db --destination fixture --
 VIX 另给出日线日期及当前值来源。日线日期与 SPY 最后一根有效行情对齐，取不晚于该日的最近一条 VIX 日线。风险报告与守护进程也按目标日截取行情，只有当天才尝试实时 VIX。接口不会把
 “无信号”与“某标的数据缺失”混为一谈。
 
+风险报告的已实现盈亏按报告目标日回看 30 天。与 `/api/v1/pnl` 一致，区间包含首尾日期，按平仓日期过滤后再取最近 10,000 笔。区间内超过此数量时汇总也只覆盖这些记录。数据来源为 `trade_pnl`，策略持仓浮盈亏按每股展示，不能用两者的合计核对券商真实账户净值。
+
 这些 GET 接口不会提交订单、修改 watchlist、推送飞书、写入信号历史或持久化
 新的组合风险快照。`config` 仅返回 `watchlist.toml` 中的界面配置，
 不读取 `.env` 或代理/券商凭据。`kill-switch/status` 不读取真实券商持仓。

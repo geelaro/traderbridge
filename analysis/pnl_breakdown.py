@@ -26,6 +26,8 @@ from typing import Iterable, Mapping, Optional
 
 import pandas as pd
 
+from data.cache import StateStore
+
 
 # ---------------------------------------------------------------------------
 # Time-window helpers
@@ -98,7 +100,11 @@ def realized_pnl_summary(
             "trades":         list[dict],  # raw rows in the window, sorted by exit_date desc
         }
     """
-    raw = cache.query_trade_pnl(limit=limit) if hasattr(cache, "query_trade_pnl") else []
+    if isinstance(cache, StateStore):
+        raw = cache.query_trade_pnl(limit=limit, since=since, until=until)
+    else:
+        # Older read-only adapters only support a row limit.
+        raw = cache.query_trade_pnl(limit=limit) if hasattr(cache, "query_trade_pnl") else []
     rows = [r for r in raw if _in_window(r.get("exit_date"), since, until)]
     if not rows:
         return _empty_realized()

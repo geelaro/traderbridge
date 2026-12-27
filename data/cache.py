@@ -104,6 +104,7 @@ _SCHEMA_DDL = [
         exit_date   TEXT,
         order_id    TEXT PRIMARY KEY
     )""",
+    "CREATE INDEX IF NOT EXISTS idx_trade_pnl_exit ON trade_pnl(exit_date DESC)",
     """CREATE TABLE IF NOT EXISTS ops_log (
         ts         TEXT DEFAULT (datetime('now','localtime')),
         source     TEXT DEFAULT 'live_trader',
@@ -912,13 +913,28 @@ class StateStore(_CacheBase):
         )
         self._commit()
 
-    def query_trade_pnl(self, symbol: str = None, limit: int = 50) -> list[dict]:
-        """Return recent trade PnL records."""
+    def query_trade_pnl(
+        self, symbol: str = None, limit: int = 50, *,
+        since: Optional[str] = None, until: Optional[str] = None,
+    ) -> list[dict]:
+        """Apply the inclusive calendar window before limiting recent trades."""
         query = "SELECT * FROM trade_pnl"
+        conditions = []
         params = []
         if symbol:
-            query += " WHERE symbol = ?"
+            conditions.append("symbol = ?")
             params.append(symbol.upper())
+        if since:
+            conditions.append("exit_date >= ?")
+            params.append(since)
+        if until:
+            # exit_date may include a time. Keep the indexed column unmodified.
+            end = date.fromisoformat(until)
+            if end < date.max:
+                conditions.append("exit_date < ?")
+                params.append((end + timedelta(days=1)).isoformat())
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
         query += " ORDER BY exit_date DESC LIMIT ?"
         params.append(limit)
         with self._lock:

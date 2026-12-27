@@ -240,3 +240,15 @@ def test_risk_report_does_not_print_zeroes_for_missing_history(temp_cache, ohlcv
     section = RiskReport({}, provider, temp_cache, target_date=day)._build_risk_light()
     assert section.warnings and "数据不足" in section.summary
     assert not section.metrics
+
+
+def test_report_realized_pnl_uses_target_day_and_not_the_wall_clock(temp_cache, mock_provider):
+    for when, profit in [
+        ("2024-01-30", 400), ("2024-01-31", 12),
+        ("2024-03-01T23:59:59", 7), ("2024-03-02", 900),
+    ]:
+        temp_cache.save_trade_pnl("TEST", "SELL", 1, 100, 100 + profit, when, when)
+    report = RiskReport({}, mock_provider, temp_cache, target_date=date(2024, 3, 1))
+    section = report._build_pnl()
+    assert section.metrics["Realized 笔数"] == 2
+    assert "$+19" in section.summary

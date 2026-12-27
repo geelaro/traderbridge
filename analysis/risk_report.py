@@ -449,7 +449,10 @@ class RiskReport:
                 p.setdefault("shares", 1)
         except Exception:
             positions = []
-        summ = pnl_summary(self.cache, positions, period="30d")
+        summ = pnl_summary(
+            self.cache, positions, period="30d",
+            now=datetime.combine(self.target_date, datetime.min.time()),
+        )
         rl = summ["realized"]
         un = summ["unrealized"]
         return Section(
