@@ -619,6 +619,29 @@ class StateStore(_CacheBase):
 
     # -- alert history ------------------------------------------------------
 
+    def transition_alert(
+        self, key: str, value: str, *, event: Optional[tuple[str, dict]] = None,
+    ) -> bool:
+        """Commit a state change and its optional history row before dispatch.
+
+        The read avoids taking a writer lock on unchanged ticks. Only the
+        conditional write decides which competing connection owns the event.
+        """
+        if self.load_risk_state(key) == value:
+            return False
+        with self.write_transaction():
+            changed = self.conn.execute(
+                "INSERT INTO risk_state (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value "
+                "WHERE risk_state.value != excluded.value",
+                (key, value),
+            ).rowcount
+            if not changed:
+                return False
+            if event is not None:
+                self.record_alert(*event)
+        return True
+
     def record_alert(self, alert_type: str, payload: dict,
                      ts: Optional[str] = None) -> None:
         """Append one alert event to the history log.

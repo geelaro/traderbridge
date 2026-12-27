@@ -9,8 +9,8 @@ Three alert types
    Fires on transition into RED.  Recovery to YELLOW/GREEN re-arms the next
    RED.  Persistent RED ticks do NOT re-fire.
 
-2. VIX spike (Stage 2 — not yet implemented)
-3. Position approaching stop (Stage 3 — not yet implemented)
+2. VIX spike with a lower recovery threshold.
+3. Position approaching stop with per-symbol recovery.
 
 Design
 ------
@@ -77,7 +77,7 @@ class AlertConfig:
 
 
 class RiskAlerter:
-    """Stateful alerter; only fires on transitions."""
+    """Count committed alert events. Notification delivery is best effort."""
 
     def __init__(
         self,
@@ -96,22 +96,25 @@ class RiskAlerter:
     def check_risk_light(self, state: "RiskState") -> bool:
         """Fire if risk-light level transitioned into RED.
 
-        Returns True iff an alert was sent.  Always persists the new level
-        so subsequent calls see the transition correctly.
+        Returns True only for a newly recorded RED alert.
         """
         if not (self.config.enabled and self.config.risk_light_enabled):
             return False
 
-        prev = self.store.load_risk_state(_KEY_RISK_LIGHT)
         current = state.level.value
-        # Persist current level for the *next* tick to compare against.
-        self.store.save_risk_state(_KEY_RISK_LIGHT, current)
-
-        if current == "red" and prev != "red":
-            self._notify_risk_light(state)
-            _incr_alert("risk_light")
-            return True
-        return False
+        if current != "red":
+            self._transition(_KEY_RISK_LIGHT, current)
+            return False
+        payload = {
+            "level": current,
+            "reasons": list(state.reasons),
+            "indicators": dict(state.indicators or {}),
+        }
+        if not self._transition(_KEY_RISK_LIGHT, current, ("risk_light", payload)):
+            return False
+        self._notify_risk_light(state)
+        _incr_alert("risk_light")
+        return True
 
     # ------------------------------------------------------------------
     # VIX spike
@@ -122,22 +125,25 @@ class RiskAlerter:
 
         Uses hysteresis: once alerted, only re-arms when VIX falls below
         ``vix_clear_threshold`` to avoid flicker around the boundary.
-        Returns True iff a new alert was sent this call.
+        Returns True iff a new alert was recorded this call.
         """
         if not (self.config.enabled and self.config.vix_spike_enabled):
             return False
         if vix_value is None or vix_value <= 0:
             return False
 
-        was_alerted = self.store.load_risk_state(_KEY_VIX_ALERTED) == "1"
-
-        if not was_alerted and vix_value >= self.config.vix_alert_threshold:
-            self.store.save_risk_state(_KEY_VIX_ALERTED, "1")
+        if vix_value >= self.config.vix_alert_threshold:
+            payload = {
+                "value": float(vix_value),
+                "threshold": float(self.config.vix_alert_threshold),
+            }
+            if not self._transition(_KEY_VIX_ALERTED, "1", ("vix_spike", payload)):
+                return False
             self._notify_vix(vix_value)
             _incr_alert("vix_spike")
             return True
-        if was_alerted and vix_value < self.config.vix_clear_threshold:
-            self.store.save_risk_state(_KEY_VIX_ALERTED, "0")
+        if vix_value < self.config.vix_clear_threshold:
+            self._transition(_KEY_VIX_ALERTED, "0")
         return False
 
     # ------------------------------------------------------------------
@@ -173,15 +179,22 @@ class RiskAlerter:
 
             distance_pct = (current - stop) / current * 100
             key = _KEY_POS_ALERTED_FMT.format(symbol=symbol)
-            was_alerted = self.store.load_risk_state(key) == "1"
-
-            if not was_alerted and distance_pct < self.config.position_distance_alert_pct:
-                self.store.save_risk_state(key, "1")
+            if distance_pct < self.config.position_distance_alert_pct:
+                payload = {
+                    "symbol": symbol,
+                    "current_price": current,
+                    "stop_price": stop,
+                    "distance_pct": float(distance_pct),
+                    "strategy": pos.get("strategy"),
+                    "shares": pos.get("shares"),
+                }
+                if not self._transition(key, "1", ("position_stop", payload)):
+                    continue
                 self._notify_position(pos, distance_pct)
                 _incr_alert("position_stop")
                 fired += 1
-            elif was_alerted and distance_pct > self.config.position_distance_clear_pct:
-                self.store.save_risk_state(key, "0")
+            elif distance_pct > self.config.position_distance_clear_pct:
+                self._transition(key, "0")
         return fired
 
     # ------------------------------------------------------------------
@@ -214,25 +227,17 @@ class RiskAlerter:
     # Notification renderers
     # ------------------------------------------------------------------
 
-    def _record_history(self, alert_type: str, payload: dict) -> None:
-        """Best-effort write to alert_history; never crashes the alerter."""
+    def _transition(
+        self, key: str, value: str, event: Optional[tuple[str, dict]] = None,
+    ) -> bool:
+        """On storage failure leave the transition eligible for the next tick."""
         try:
-            self.store.record_alert(alert_type, payload)
+            return self.store.transition_alert(key, value, event=event)
         except Exception:
-            logger.exception("RiskAlerter: failed to record %s history", alert_type)
+            logger.exception("RiskAlerter: failed to persist transition for %s", key)
+            return False
 
     def _notify_risk_light(self, state: "RiskState"):
-        """Record + push a RED risk-light alert.
-
-        History is recorded BEFORE notifier dispatch so it survives notifier
-        failures (offline, webhook down, etc.) — the audit trail must be
-        independent of message delivery.
-        """
-        self._record_history("risk_light", {
-            "level": state.level.value,
-            "reasons": list(state.reasons),
-            "indicators": dict(state.indicators or {}),
-        })
         if not self.notifier.available:
             logger.warning("RiskAlerter: notifier unavailable, RED alert dropped")
             return
@@ -242,11 +247,6 @@ class RiskAlerter:
             logger.exception("RiskAlerter: failed to send RED alert")
 
     def _notify_vix(self, value: float):
-        """Record + push a VIX spike alert."""
-        self._record_history("vix_spike", {
-            "value": float(value),
-            "threshold": float(self.config.vix_alert_threshold),
-        })
         if not self.notifier.available:
             logger.warning("RiskAlerter: notifier unavailable, VIX alert dropped")
             return
@@ -256,15 +256,6 @@ class RiskAlerter:
             logger.exception("RiskAlerter: failed to send VIX alert")
 
     def _notify_position(self, position: dict, distance_pct: float):
-        """Record + push a position-approaching-stop alert."""
-        self._record_history("position_stop", {
-            "symbol": position.get("symbol"),
-            "current_price": position.get("current_price"),
-            "stop_price": position.get("stop_price"),
-            "distance_pct": float(distance_pct),
-            "strategy": position.get("strategy"),
-            "shares": position.get("shares"),
-        })
         if not self.notifier.available:
             logger.warning(
                 "RiskAlerter: notifier unavailable, position alert dropped for %s",

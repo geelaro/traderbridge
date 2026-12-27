@@ -414,3 +414,83 @@ class TestRiskLightRobustness:
         # Exception swallowed and logged, no propagation
         fired = alerter.check_risk_light(_make_state(RiskLevel.RED))
         assert fired is True
+
+
+class TestDurableTransitions:
+    def test_competing_connections_restart_and_recovery(self, temp_cache, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        from data.cache import CacheManager
+
+        other = CacheManager(db_path=temp_cache.db_path)
+        stores = [temp_cache, other]
+        notifiers = [_make_notifier(), _make_notifier()]
+        red = _make_state(RiskLevel.RED)
+        near = [_pos("AAPL", 100, 98)]
+        barrier = Barrier(2, timeout=5)
+
+        def synchronize(read):
+            def load(key):
+                previous = read(key)
+                # Both connections observe the same old value before either writes.
+                barrier.wait()
+                return previous
+            return load
+
+        def run(index):
+            return RiskAlerter(notifiers[index], stores[index]).tick(red, 35, near)
+
+        try:
+            with monkeypatch.context() as patch:
+                for store in stores:
+                    store.init_schema()
+                    patch.setattr(store, "load_risk_state", synchronize(store.load_risk_state))
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(run, range(2)))
+            for key in ("risk_light", "vix", "positions"):
+                assert sum(result[key] for result in results) == 1
+            for method in ("risk_alert_card", "vix_alert_card", "position_alert_card"):
+                assert sum(getattr(nf, method).call_count for nf in notifiers) == 1
+        finally:
+            other.close()
+            temp_cache.close()
+
+        restarted = RiskAlerter(_make_notifier(), temp_cache)
+        quiet = {"risk_light": False, "vix": False, "positions": 0}
+        assert restarted.tick(red, 35, near) == quiet
+        assert restarted.tick(red, 27, [_pos("AAPL", 100, 94)]) == quiet
+        assert restarted.tick(red, 35, near) == quiet
+        assert restarted.tick(_make_state(RiskLevel.GREEN), 26, [_pos("AAPL", 100, 90)]) == quiet
+        assert len(temp_cache.load_alert_history()) == 3
+        assert restarted.tick(red, 35, near) == {"risk_light": True, "vix": True, "positions": 1}
+        assert len(temp_cache.load_alert_history()) == 6
+
+    def test_history_failure_rolls_back_and_allows_other_alerts(self, temp_cache):
+        temp_cache.init_schema()
+        temp_cache.conn.execute("""
+            CREATE TRIGGER reject_vix BEFORE INSERT ON alert_history
+            WHEN NEW.alert_type = 'vix_spike'
+            BEGIN SELECT RAISE(ABORT, 'history unavailable'); END
+        """)
+        notifier = _make_notifier()
+        alerter = RiskAlerter(notifier, temp_cache)
+        assert alerter.tick(vix_value=35, positions=[_pos("AAPL", 100, 98)]) == {
+            "risk_light": False, "vix": False, "positions": 1,
+        }
+        assert temp_cache.load_risk_state(_KEY_VIX_ALERTED) is None
+        notifier.vix_alert_card.assert_not_called()
+        temp_cache.conn.execute("DROP TRIGGER reject_vix")
+        assert alerter.check_vix(35)
+        assert not alerter.check_vix(35)
+        notifier.vix_alert_card.assert_called_once()
+        assert len(temp_cache.load_alert_history(alert_type="vix_spike")) == 1
+
+    def test_uncommitted_batch_cannot_dispatch(self, temp_cache):
+        notifier = _make_notifier()
+        alerter = RiskAlerter(notifier, temp_cache)
+        with temp_cache.write_transaction():
+            assert not alerter.check_vix(35)
+            notifier.vix_alert_card.assert_not_called()
+        assert temp_cache.load_alert_history() == []
+        assert alerter.check_vix(35)
