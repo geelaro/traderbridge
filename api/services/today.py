@@ -184,7 +184,7 @@ def build_market_state(config: dict, target_date: date, provider, *, include_rea
         }, indicators.get("as_of")),
         "vix": _number(indicators.get("vix")),
         "vix_source": indicators.get("vix_source"),
-        "vix_eod_as_of": _last_date(frames["^VIX"]),
+        "vix_eod_as_of": indicators.get("vix_eod_as_of"),
         "benchmarks": benchmarks,
         "trend": _trend(frames["SPY"], frames["QQQ"]),
         "errors": errors,

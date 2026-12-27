@@ -192,3 +192,51 @@ class TestOutputFormats:
         for e in card["elements"]:
             if e.get("tag") == "div":
                 assert e["text"]["content"].strip()
+
+
+def test_report_and_daemon_use_the_same_historical_cutoff(temp_cache, ohlcv):
+    from live_trader import LiveTrader
+
+    day = ohlcv.index[-4].date()
+    frames = {symbol: ohlcv.assign(Close=100.) for symbol in ("SPY", "QQQ", "AAPL")}
+    frames["^VIX"] = ohlcv.assign(Close=18.)
+    for df in frames.values():
+        df.loc[df.index > pd.Timestamp(day), "Close"] = 60.
+    # The provider deliberately ignores both requested bounds.
+    provider = MagicMock()
+    provider.get_daily.side_effect = lambda symbol, **kwargs: frames[symbol]
+    report = RiskReport({}, provider, temp_cache, target_date=day)
+    trader = MagicMock(provider=provider)
+    with patch("data.realtime.get_realtime_vix", return_value=55.) as live:
+        section = report._build_risk_light()
+        state, vix = LiveTrader._compute_risk_state(trader, day.isoformat())
+    live.assert_not_called()
+    assert section.metrics["VIX"] == f"18.00 ({day} 收盘)"
+    assert section.metrics["SPY"] == "$100.00"
+    assert state.indicators["qqq_close"] == 100
+    assert state.indicators["as_of"] == day.isoformat()
+    assert state.indicators["vix_source"] == "eod"
+    assert vix == 18.
+    panel = report._fetch_panel(["AAPL"], ohlcv.index[-6], day)
+    assert list(panel.index) == list(ohlcv.index[-6:-3])
+
+
+def test_today_risk_report_realtime_then_daily_fallback(temp_cache, ohlcv):
+    dates = pd.bdate_range(end=date.today(), periods=len(ohlcv))
+    spy = ohlcv.set_axis(dates).assign(Close=100.)
+    vix = spy.iloc[:-1].assign(Close=19.)
+    provider = MagicMock()
+    provider.get_daily.side_effect = lambda symbol, **kwargs: vix if symbol == "^VIX" else spy
+    report = RiskReport({}, provider, temp_cache)
+    with patch("data.realtime.get_realtime_vix", side_effect=[33., TimeoutError()]):
+        assert report._build_risk_light().metrics["VIX"] == "33.00 (实时)"
+        assert report._build_risk_light().metrics["VIX"] == f"19.00 ({dates[-2].date()} 收盘)"
+
+
+def test_risk_report_does_not_print_zeroes_for_missing_history(temp_cache, ohlcv):
+    day = ohlcv.index[30].date()
+    provider = MagicMock()
+    provider.get_daily.return_value = ohlcv
+    section = RiskReport({}, provider, temp_cache, target_date=day)._build_risk_light()
+    assert section.warnings and "数据不足" in section.summary
+    assert not section.metrics

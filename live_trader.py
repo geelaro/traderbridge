@@ -53,8 +53,8 @@ from live.risk_controller import RiskController
 from live.order_manager import OrderManager, TERMINAL
 from live.risk_alerts import AlertConfig, RiskAlerter
 from live.position_stops import compute_hypothetical_positions
-from analysis.risk_monitor import compute_risk_state, RiskState
-from data.realtime import get_realtime_vix
+from analysis.risk_monitor import compute_risk_state
+from data.risk_inputs import load_risk_inputs
 
 logger = get_logger("live")
 
@@ -447,30 +447,10 @@ class LiveTrader:
             return {"risk_light": False, "vix": False, "positions": 0}
 
     def _compute_risk_state(self, target_date: Optional[str]) -> tuple:
-        """Fetch SPY + VIX and return ``(RiskState, vix_value)``.
-
-        Uses 1-year lookback — risk_monitor needs ≥220 bars for MA200 + ADX.
-        VIX value is read from the same RiskState indicators dict so we make
-        one round-trip per tick.  An attempt is made to overlay Yahoo's
-        realtime VIX (~15-minute delayed) so intraday spikes can fire the
-        alert; on failure it falls back silently to the cached EOD value.
-        """
-        end = pd.Timestamp(target_date) if target_date else pd.Timestamp.today()
-        start = (end - pd.DateOffset(years=2)).strftime("%Y-%m-%d")
-        end_str = end.strftime("%Y-%m-%d")
-        spy_df = self.provider.get_daily("SPY", start=start, end=end_str)
-        vix_df = self.provider.get_daily("^VIX", start=start, end=end_str)
-        try:
-            qqq_df = self.provider.get_daily("QQQ", start=start, end=end_str)
-        except Exception as exc:
-            logger.warning("QQQ 市场状态数据不可用: %s", exc)
-            qqq_df = pd.DataFrame()
-        live_vix = get_realtime_vix()  # None on failure → falls back to EOD
-        state = compute_risk_state(
-            spy_df, vix_df, realtime_vix=live_vix, qqq_df=qqq_df,
-        )
-        vix_value = state.indicators.get("vix") if state else None
-        return state, vix_value
+        """Read the same date-bounded SPY, QQQ and VIX inputs as the report."""
+        day = pd.Timestamp(target_date).date() if target_date else date.today()
+        state = compute_risk_state(**load_risk_inputs(self.provider, day))
+        return state, state.indicators.get("vix")
 
     # ------------------------------------------------------------------
     # Daemon

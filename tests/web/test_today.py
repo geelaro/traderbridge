@@ -263,3 +263,15 @@ def test_decision_summary_degrades_independent_sections(monkeypatch):
     assert result["errors"] == [
         "market missing", "scan missing", "信号门禁分析不可用", "风险快照不可用",
     ]
+
+
+def test_market_state_dates_the_vix_close_actually_used():
+    provider = _Provider()
+    provider.frames["SPY"] = provider.frames["SPY"].loc[:"2024-02-21"]
+    provider.frames["^VIX"].loc["2024-02-22":, "Close"] = 49.
+    with _client(provider) as client:
+        response = client.get("/api/v1/market-state?date=2024-02-23")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["vix_eod_as_of"] == "2024-02-21"
+    assert body["vix"] == round(provider.frames["^VIX"].loc["2024-02-21", "Close"], 2)

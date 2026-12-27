@@ -495,14 +495,20 @@ def compute_risk_state(
     if vix_df is None or vix_df.empty or "Close" not in vix_df:
         return RiskState.unavailable(["VIX 数据缺失, 默认黄"])
 
+    # VIX can trade on a later date than the last available SPY bar.
+    # Keep the selected close and its actual trading date together.
+    index = vix_df.index.get_indexer([spy_df.index[-1]], method="ffill")[0]
+    eod_date = vix_df.index[index].date().isoformat() if index >= 0 else None
     if is_valid_quote(realtime_vix):
         vix_now, vix_source = float(realtime_vix), "realtime"
     else:
-        vix_aligned = vix_df["Close"].reindex(spy_df.index, method="ffill")
-        latest = vix_aligned.iloc[-1]
+        latest = vix_df["Close"].iloc[index] if index >= 0 else None
         if not is_valid_quote(latest):
             return RiskState.unavailable(["VIX 收盘价异常, 默认黄"])
         vix_now, vix_source = float(latest), "eod"
+    vix_indicators = {
+        "vix": round(vix_now, 2), "vix_source": vix_source, "vix_eod_as_of": eod_date,
+    }
 
     details = {"SPY": _compute_market_detail(spy_df, "SPY", vix_now, p)}
     if qqq_df is not None and not qqq_df.empty:
@@ -514,7 +520,7 @@ def compute_risk_state(
     if not spy_detail.get("available"):
         return RiskState.unavailable(
             reasons=spy_detail.get("reasons", ["SPY 数据不可用, 默认黄"]),
-            indicators={"vix": round(vix_now, 2), "vix_source": vix_source},
+            indicators=vix_indicators,
         )
 
     available = [detail for detail in details.values() if detail.get("available")]
@@ -539,7 +545,7 @@ def compute_risk_state(
         for label, detail in details.items() if detail.get("available")
     }
 
-    indicators = {"vix": round(vix_now, 2), "vix_source": vix_source, "top_risk_level": top_level}
+    indicators = {**vix_indicators, "top_risk_level": top_level}
     for label, detail in details.items():
         prefix = label.lower()
         di = detail.get("indicators", {})

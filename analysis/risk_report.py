@@ -36,6 +36,8 @@ from typing import Any, Optional
 
 import pandas as pd
 
+from data.risk_inputs import daily_window, load_risk_inputs
+
 logger = logging.getLogger(__name__)
 
 
@@ -182,27 +184,11 @@ class RiskReport:
     def _build_risk_light(self) -> Optional[Section]:
         from analysis.risk_monitor import compute_risk_state
 
-        spy_df, vix_df = self._spy_vix_data(years=2)
-        if spy_df.empty or vix_df.empty:
-            return Section(title="🚦 风险灯", warnings=["SPY/VIX 数据缺失"])
-
-        # Try realtime override (silent on failure)
-        try:
-            from data.realtime import get_realtime_vix
-            live = get_realtime_vix()
-        except Exception:
-            live = None
-
-        try:
-            qqq_df = self.provider.get_daily(
-                "QQQ",
-                start=(pd.Timestamp(self.target_date) - pd.DateOffset(years=2)).strftime("%Y-%m-%d"),
-                end=pd.Timestamp(self.target_date).strftime("%Y-%m-%d"),
-            )
-        except Exception:
-            qqq_df = pd.DataFrame()
-        state = compute_risk_state(spy_df, vix_df, realtime_vix=live, qqq_df=qqq_df)
+        state = compute_risk_state(**load_risk_inputs(self.provider, self.target_date))
+        if state.is_fallback:
+            return Section(title="🚦 风险灯", summary="数据不足，默认黄灯", warnings=state.reasons)
         ind = state.indicators or {}
+        source = "实时" if ind["vix_source"] == "realtime" else f'{ind["vix_eod_as_of"]} 收盘'
         label = {"green": "🟢 GREEN", "yellow": "🟡 YELLOW",
                  "red": "🔴 RED"}.get(state.level.value, state.level.value)
         top_label = {
@@ -219,7 +205,7 @@ class RiskReport:
             )
         return Section(
             title="🚦 风险灯",
-            summary=f"当前 **{label}** | " + " ; ".join(reasons),
+            summary=f"{ind['as_of']} **{label}** | " + " ; ".join(reasons),
             metrics={
                 "SPY": f"${ind.get('spy_close', 0):.2f}",
                 "vs MA200": f"{ind.get('spy_vs_ma200_pct', 0):+.2f}%",
@@ -237,8 +223,7 @@ class RiskReport:
                     if ind.get("qqq_sentiment_score") is not None else "数据不可用"
                 ),
                 "SPY ADX": f"{ind.get('spy_adx', 0):.1f}",
-                "VIX": f"{ind.get('vix', 0):.2f} "
-                       f"({'实时' if ind.get('vix_source') == 'realtime' else '昨收'})",
+                "VIX": f"{ind['vix']:.2f} ({source})",
             },
         )
 
@@ -522,21 +507,6 @@ class RiskReport:
     # Data helpers
     # ------------------------------------------------------------------
 
-    def _spy_vix_data(self, years: int = 2) -> tuple[pd.DataFrame, pd.DataFrame]:
-        end = pd.Timestamp(self.target_date)
-        start = (end - pd.DateOffset(years=years)).strftime("%Y-%m-%d")
-        end_str = end.strftime("%Y-%m-%d")
-        try:
-            spy = self.provider.get_daily("SPY", start=start, end=end_str)
-        except Exception:
-            spy = pd.DataFrame()
-        try:
-            vix = self.provider.get_daily("^VIX", start=start, end=end_str)
-        except Exception:
-            vix = pd.DataFrame()
-        return (spy if spy is not None else pd.DataFrame(),
-                vix if vix is not None else pd.DataFrame())
-
     def _portfolio_panel(self, lookback_years: int = 2) -> tuple[Optional[pd.DataFrame], dict]:
         """Build (prices_df, equal_weights_dict) for hypothetical positions or watchlist.
 
@@ -592,11 +562,8 @@ class RiskReport:
                    else str(end))
         series = {}
         for sym in symbols:
-            try:
-                df = self.provider.get_daily(sym, start=start_str, end=end_str)
-            except Exception:
-                continue
-            if df is None or df.empty or "Close" not in df.columns:
+            df = daily_window(self.provider, sym, start_str, end_str)
+            if df.empty or "Close" not in df.columns:
                 continue
             series[sym] = df["Close"]
         if not series:
