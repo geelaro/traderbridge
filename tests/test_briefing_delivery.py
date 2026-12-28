@@ -726,3 +726,41 @@ def test_manual_release_of_reviewed_edition(local_feishu, tmp_path, monkeypatch,
         assert "private" not in captured.out + captured.err
     assert len(posts) == 2
     assert store.audit_delivery_day(db, plan["destination"], DAY)["issues"] == []
+
+
+@pytest.mark.parametrize("change", ["retry", "app", "concurrent"])
+def test_release_rechecks_preview_before_reserving(local_feishu, tmp_path, monkeypatch, capsys, change):
+    import json
+    from scripts import briefing_send as send
+
+    monkeypatch.setattr(send, "ROOT", tmp_path)
+    monkeypatch.setenv("FEISHU_CHAT_ID", "oc_sample")
+    monkeypatch.setenv("FEISHU_APP_ID", "app")
+    monkeypatch.setenv("FEISHU_APP_SECRET", "private-secret")
+    db = tmp_path / "archive.db"
+    save(db)
+    args = [str(db), "--day", DAY, "--version", "1", "--slot", "08:00"]
+    assert send.main(args) == 0
+    plan = json.loads(capsys.readouterr().out)
+    cmd = args + ["--send", "--confirm", plan["confirm"]]
+
+    def competing_attempt():
+        attempt = store.reserve_delivery(db, DAY, "08:00", 1, plan["destination"])["attempt"]
+        store.resolve_delivery(db, attempt, "not_delivered", "negative")
+        return "token"
+
+    if change == "concurrent":
+        monkeypatch.setattr(send, "app_token", lambda *_: competing_attempt())
+        assert send.main(cmd) == 1
+        assert json.loads(capsys.readouterr().out)["reason"] == "preview_changed"
+    else:
+        if change == "retry":
+            competing_attempt()
+        else:
+            monkeypatch.setenv("FEISHU_APP_ID", "other")
+        with pytest.raises(SystemExit):
+            send.main(cmd)
+    assert send.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["confirm"] != plan["confirm"]
+    rows = store.delivery_status(db, plan["destination"], day=DAY, history=True)
+    assert len(rows[0]["attempts"]) == (0 if change == "app" else 1)

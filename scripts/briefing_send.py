@@ -36,7 +36,8 @@ def deliver(args):
     if not text or len(json.dumps({"text": text}, ensure_ascii=False).encode()) > 19000:
         raise ConfigError("简报为空或超出单条文本容量，请先修订原文")
     confirmation = hashlib.sha256(json.dumps(
-        [str(path), destination, day, args.slot, args.version, text], ensure_ascii=False,
+        [str(path), destination, day, args.slot, args.version, text, channel, app, plan["context"]],
+        ensure_ascii=False, sort_keys=True,
     ).encode()).hexdigest()[:24]
     if not args.send:
         return dict(plan, confirm=confirmation), 0
@@ -44,7 +45,8 @@ def deliver(args):
         raise ConfigError("确认码不匹配，请重新预检目标和版本")
 
     token = app_token(app, secret) if channel == "app" else None
-    claim = briefings.prepare_delivery(*key, reserve=True, expected_digest=plan["digest"])
+    claim = briefings.prepare_delivery(*key, reserve=True, expected_digest=plan["digest"],
+                                       expected_context=plan["context"])
     if not claim["reserved"]:
         return dict(claim, destination=destination), 1
     attempt = claim["attempt"]

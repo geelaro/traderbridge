@@ -351,7 +351,8 @@ def reserve_delivery(path, day, slot, version, destination):
         return _reserve(db, day, slot, version, destination)
 
 
-def prepare_delivery(path, day, slot, version, destination, *, reserve=False, expected_digest=None):
+def prepare_delivery(path, day, slot, version, destination, *, reserve=False,
+                     expected_digest=None, expected_context=None):
     """Check one daily handoff. Only explicit reservation changes the local DB."""
     _check_destination(destination)
     if not path.is_file():
@@ -380,7 +381,14 @@ def prepare_delivery(path, day, slot, version, destination, *, reserve=False, ex
                 a["result"] == "delivered" for a in morning["attempts"]
             ) != 1:
                 reason = "morning_unconfirmed"
-        result = dict(day=day, slot=slot, version=version, digest=digest,
+        context = dict(previous=item["latest_attempt"])
+        if slot == "14:00":
+            context.update(morning=rows.get("08:00", {}).get("latest_attempt"),
+                           baseline_version=baseline[0] if baseline else None,
+                           baseline_digest=baseline[1] if baseline else None)
+        if reason is None and expected_context is not None and context != expected_context:
+            reason = "preview_changed"
+        result = dict(day=day, slot=slot, version=version, digest=digest, context=context,
                       ready=reason is None, reason=reason, reserved=False)
         if reserve and reason is None:
             result.update(_reserve(db, day, slot, version, destination))
