@@ -32,6 +32,14 @@ const groups: {name: string; links: Link[]}[] = [
   { name: "系统", links: [{path: "/settings", title: "设置", icon: Settings}] },
 ];
 
+const shortcuts = [
+  {path: "/", title: "今日", icon: House},
+  {path: "/wealth", title: "总览", icon: PieChart},
+  {path: "/holdings", title: "持仓", icon: Wallet},
+  {path: "/research", title: "研究", icon: BookOpen},
+  {path: "/performance", title: "绩效", icon: ChartNoAxesCombined},
+];
+
 const preference = "traderbridge.nav.compact";
 
 export default function WorkspaceHeader({path, section, suffix, children}: {
@@ -114,5 +122,12 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
         {children}
       </div>
     </header>
+    <nav className="mobile-nav" aria-label="快捷导航">
+      {shortcuts.map(item => <a key={item.path} href={item.path + suffix}
+        aria-current={active.path === item.path ? "page" :
+          group.links[0].path === item.path && (item.path === "/holdings" || item.path === "/research") ? "location" : undefined}>
+        <item.icon size={19} aria-hidden="true"/>{item.title}
+      </a>)}
+    </nav>
   </>;
 }

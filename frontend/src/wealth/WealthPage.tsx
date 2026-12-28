@@ -122,8 +122,9 @@ export default function WealthPage() {
     } catch(e) {report(e instanceof Error?e.message:"操作失败")}
     finally {setBusy(false)}
   }
+  const date = new URLSearchParams(location.search).get("date");
   return <div className="app-shell">
-    <WorkspaceHeader path="/wealth" section="/wealth" suffix="">
+    <WorkspaceHeader path="/wealth" section="/wealth" suffix={date ? "?date=" + encodeURIComponent(date) : ""}>
       {(view==="home" || view==="strategy") && !version && <div className="header-controls">
         <button type="button" className="wealth-refresh" disabled={busy || live.loading || prior.loading}
           onClick={()=>reload(n=>n+1)}>刷新估值</button>
