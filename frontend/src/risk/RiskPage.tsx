@@ -1,3 +1,5 @@
+import { ShieldAlert, ShieldCheck } from "lucide-react";
+import "./alerts.css";
 import RiskReport from "./RiskReport";
 import WhatIf from "./WhatIf";
 import RiskAnalytics from "./RiskAnalytics";
@@ -41,15 +43,15 @@ function Alerts({refreshKey,onRetry}:Pick<ViewProps,"refreshKey"|"onRetry">) {
   const params = new URLSearchParams({days,limit:"1000"});
   if (kind) params.set("alert_type",kind);
   const {data,loading,error} = useApiResource<History>("/api/v1/history/alerts?"+params,refreshKey);
-  const max = Math.max(1,...Object.values(data?.by_day ?? {}));
+  const StatusIcon = status.data?.active ? ShieldAlert : ShieldCheck;
   return <>
 
     <SectionHeader title="紧急停止" subtitle="Kill Switch" />
     {status.loading ? <LoadingBlock rows={1}/> : !status.data ? <ErrorBlock message={status.error ?? "状态未知"} onRetry={onRetry}/> :
       <>
-        <div className={"summary-band " + (status.data.active ? "summary-red":"summary-green")}>
+        <div className={"summary-band stop-status " + (status.data.active ? "summary-red":"summary-green")}>
           <div className="summary-main"><strong className={status.data.active ? "tone-text-red":"tone-text-green"}>
-            {status.data.active ? "已触发":"未触发"}</strong>
+            <StatusIcon size={21} aria-hidden/>{status.data.active ? "已触发":"未触发"}</strong>
             {status.data.triggered_at && <div className="summary-context">触发时间 {status.data.triggered_at.replace("T"," ")}</div>}
             {status.data.reason && <div className="summary-context">{status.data.reason}</div>}
           </div>
@@ -68,17 +70,44 @@ function Alerts({refreshKey,onRetry}:Pick<ViewProps,"refreshKey"|"onRetry">) {
         </div>
       </SectionHeader>
       {loading ? <LoadingBlock/> : !data ? <ErrorBlock message={error ?? "告警不可用"} onRetry={onRetry}/> :
-        <>
-          {data.total > 0 && <>
-            <Metrics items={Object.fromEntries(Object.entries(data.by_type).map(([k,v])=>[labels[k] ?? k,v]))} />
-            <div className="attribution-list">{Object.entries(data.by_day).reverse().map(([date,n])=>
-              <div key={date} className="attribution-row"><strong>{date}</strong>
-                <span className="attribution-track"><span className="negative" style={{width:n/max*100+"%"}} /></span>
-                <span>{n} 条</span></div>)}</div>
-            <div className="research-result-heading"><strong>告警明细</strong><span>最近 {data.items.length} 条</span></div>
-          </>}
-          <Timeline rows={data.items} />
-        </>}
+        <AlertHistory key={params.toString()} data={data}/>}
     </section>
+  </>;
+}
+
+function AlertHistory({data}:{data:History}) {
+  const [day,select] = useState("");
+  const dates = Object.entries(data.by_day).sort(([a],[b])=>b.localeCompare(a));
+  const max = Math.max(1,...dates.map(([,n])=>n));
+  const current = day && data.by_day[day] ? day : "";
+  const rows = current ? data.items.filter(row=>row.ts.slice(0,10)===current) : data.items;
+  if (!data.total) return <Timeline rows={[]}/>;
+  return <>
+    <Metrics items={Object.fromEntries(Object.entries(data.by_type).map(([k,v])=>[labels[k] ?? k,v]))}/>
+    <div className="alert-explorer">
+      <section>
+        <div className="alert-heading">
+          <h3>按日查看</h3>
+          <button className="text-command" aria-pressed={!current} onClick={()=>select("")}>全部日期</button>
+        </div>
+        <div className="alert-days">
+          {dates.map(([date,n])=><button key={date} aria-pressed={date===current}
+            onClick={()=>select(date===current?"":date)}>
+            <time dateTime={date}>{date}</time>
+            <span className="alert-meter" aria-hidden><span style={{width:n/max*100+"%"}}/></span>
+            <span>{n} 条</span>
+          </button>)}
+        </div>
+      </section>
+      <section>
+        <div className="alert-heading">
+          <h3>告警明细</h3>
+          <span>{current ? current+" · "+rows.length+" 条" : "最近 "+rows.length+" 条"}</span>
+        </div>
+        {rows.length < (current ? data.by_day[current] : data.total) &&
+          <p role="status">仅加载最近 {data.items.length} 条告警，当前明细不完整。</p>}
+        {rows.length>0 && <Timeline key={current} rows={rows}/>}
+      </section>
+    </div>
   </>;
 }

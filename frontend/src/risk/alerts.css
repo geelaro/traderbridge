@@ -1,0 +1,28 @@
+.stop-status .summary-main strong { display:flex; gap:9px; align-items:center; }
+.alert-explorer { display:grid; grid-template-columns:minmax(290px, 1fr) minmax(0,2fr); gap:28px; }
+.alert-explorer section { min-width:0; }
+.alert-heading, .alert-days button {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  min-height:44px;
+  font-size:13px;
+  color:var(--muted);
+}
+.alert-heading h3 { font-size:16px; margin:0; color:var(--ink); }
+.alert-days { max-height:365px; overflow:auto; border-top:1px solid var(--line); }
+.alert-days button { padding:0 10px; width:100%; background:white; border:0; border-bottom:1px solid var(--line); }
+.alert-days time { color:var(--ink); font-weight:550; }
+.alert-days button:hover { background:var(--wash); }
+.alert-days button[aria-pressed=true] { background:var(--tint); color:#07594f; }
+.alert-days button:focus-visible { outline-offset:-3px; }
+.alert-meter { flex:1; background:#eef2f4; border-radius:4px; }
+.alert-meter span { display:block; background:var(--accent); height:6px; border-radius:inherit; }
+.alert-days button > span:last-child { min-width:44px; text-align:right; }
+.alert-explorer [role=status] { color:#865417; font-size:13px; }
+.alert-explorer pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media(max-width:940px) {
+  .alert-explorer { grid-template-columns:minmax(0,1fr); gap:16px; }
+  .alert-days { max-height:200px; }
+}
