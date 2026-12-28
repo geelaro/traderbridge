@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type PointerEvent } from "react";
 import { useApiResource } from "../api";
 import "./returns.css";
 
@@ -13,7 +13,7 @@ type Report = {
     dividends:string;costs:string;turnover:Rate;sales:number;wins:number;losses:number;
     avg_win:string|null;avg_loss:string|null;expectancy:string|null}|null;
 };
-const pct = (rate:Rate)=>rate==null?"—":(rate*100).toLocaleString("zh-CN",{maximumFractionDigits:2})+"%";
+const pct = (rate:Rate)=>rate==null?"—":(rate*100).toLocaleString("zh-CN",{maximumFractionDigits:2}).replace(/^-0$/,"0")+"%";
 const cash = (amount:string|null)=>amount==null?"—":Number(amount).toLocaleString("zh-CN",{maximumFractionDigits:6});
 
 export function useReturns() {
@@ -31,23 +31,53 @@ export function useReturns() {
 }
 
 function Trend({points,symbol}:{points:Point[];symbol:string}) {
+  const [day,setDay]=useState<string|null>(null);
+  if (!points.length) return null;
+  const index=points.findIndex(p=>p.day===day);
+  const current=index<0 ? points.length-1 : index;
+  const point=points[current];
   const values=points.flatMap(p=>[p.twr,p.benchmark]).filter((n):n is number=>n!==null);
   const high=Math.max(0,...values), low=Math.min(0,...values);
   const start=Date.parse(points[0].day), end=Date.parse(points[points.length-1].day);
-  const x=(p:Point)=>100*(Date.parse(p.day)-start)/(end-start);
+  const x=(p:Point)=>start===end?50:100*(Date.parse(p.day)-start)/(end-start);
   const y=(n:number)=>high===low?50:100*(high-n)/(high-low);
+  function inspect(event:PointerEvent<HTMLDivElement>) {
+    const rect=event.currentTarget.getBoundingClientRect();
+    const target=100*(event.clientX-rect.left)/rect.width;
+    const nearest=points.reduce((best,p)=>Math.abs(x(p)-target)<Math.abs(x(best)-target)?p:best);
+    setDay(nearest.day);
+  }
   function line(key:"twr"|"benchmark") {
     return points.map((p,i)=>p[key]==null?"":(points[i-1]?.[key]==null?"M":"L")+x(p)+" "+y(p[key])).join(" ");
   }
   return <>
-    <div className="return-legend"><span>投资账户</span>{points.some((p,i)=>i>0 && p.benchmark!=null && points[i-1].benchmark!=null) && <span>{symbol} 收盘价</span>}</div>
-    <div className="return-plot" role="img" aria-label="累计时间加权收益与基准价格收益。各日数据见估值明细。">
+    <div className="return-legend">
+      <time>{point.day}</time>
+      <span>投资账户 <strong>{pct(point.twr)}</strong></span>
+      <span>{symbol} 收盘价收益 <strong>{pct(point.benchmark)}</strong></span>
+    </div>
+    <div className="return-plot" role="slider" tabIndex={0} aria-label="按估值日查看累计收益"
+      aria-valuemin={1} aria-valuemax={points.length} aria-valuenow={current+1}
+      aria-valuetext={point.day+" 投资账户 "+pct(point.twr)+" "+symbol+" "+pct(point.benchmark)}
+      onPointerDown={inspect} onPointerMove={inspect}
+      onKeyDown={event=>{
+        const targets:Record<string,number>={
+          ArrowLeft:current-1,ArrowDown:current-1,ArrowRight:current+1,ArrowUp:current+1,
+          Home:0,End:points.length-1,
+        };
+        if (targets[event.key]===undefined) return;
+        event.preventDefault();
+        setDay(points[Math.max(0,Math.min(points.length-1,targets[event.key]))].day);
+      }}>
       {(high===low?[0]:[high,low]).map(n=><small key={n} style={{top:y(n)+"%"}}>{pct(n)}</small>)}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <path d={"M0 "+y(0)+" H100"} stroke="#a5b4ba"/>
+        <path d={"M"+x(point)+" 0 V100"} stroke="var(--muted)" strokeDasharray="3 3"/>
         <path d={line("twr")} stroke="var(--accent)" strokeWidth="2.5"/>
         <path d={line("benchmark")} stroke="var(--qqq)" strokeWidth="2" strokeDasharray="6 5"/>
       </svg>
+      {(["twr","benchmark"] as const).map(key=>point[key]!=null &&
+        <i key={key} style={{left:x(point)+"%",top:y(point[key])+"%",background:key==="twr"?"var(--accent)":"var(--qqq)"}}/>)}
     </div>
     <div className="w-row"><small>{points[0].day}</small><small>{points[points.length-1].day}</small></div>
   </>;

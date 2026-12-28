@@ -12,3 +12,12 @@
 .return-figures dt {color:var(--muted);font-size:13px}
 .return-figures dd {margin:3px 0 0;font-size:17px;font-weight:600}
 .return-day {padding:12px 0;border-top:1px solid var(--line)}
+.return-legend {font-variant-numeric:tabular-nums}
+.return-legend span {display:flex;align-items:center}
+.pios .return-legend strong {display:inline;margin:0 0 0 8px;font-size:15px;color:var(--ink)}
+.return-plot {cursor:crosshair;touch-action:pan-y;user-select:none}
+.return-plot i {position:absolute;width:10px;height:10px;border-radius:50%;border:2px solid var(--surface);transform:translate(-50%,-50%)}
+@media (max-width:600px) {
+  .return-legend {display:grid;gap:6px}
+  .pios .return-legend strong {margin-left:auto}
+}
