@@ -1,5 +1,6 @@
-import { Activity, ArrowDownRight, ArrowUpRight, ShieldAlert } from "lucide-react";
+import { Activity, ArrowDownRight, ChartNoAxesCombined, Radar, ShieldCheck, ShieldMinus, ArrowUpRight, ShieldAlert } from "lucide-react";
 import { percent, regimeText, riskTone } from "../format";
+import "./summary.css";
 import type { DecisionSummary } from "../types";
 import { ErrorBlock, LoadingBlock, RiskBadge } from "../components/Shared";
 import ConfirmAction from "../components/ConfirmAction";
@@ -24,7 +25,7 @@ export default function SummaryBand({ data, loading, error, onRetry }: {
   return (
     <section className={`summary-band summary-${verdictTone(data)}`} aria-label="今日决策摘要">
       <div className="summary-main">
-        <div className="summary-overline"><Activity size={15} aria-hidden="true" /> 今日决策摘要</div>
+        <div className="summary-overline"><Activity size={15} aria-hidden="true" /> 决策摘要 <time dateTime={data.target_date}>{data.target_date}</time></div>
         <div className="summary-verdict">{data.verdict_text}</div>
         <div className="summary-context">
           <RiskBadge level={data.risk_level} />
@@ -33,16 +34,16 @@ export default function SummaryBand({ data, loading, error, onRetry }: {
         </div>
       </div>
       <div className="summary-stats">
-        <div className="summary-stat"><span>今日信号</span><strong>{data.signals_total}</strong></div>
-        <div className="summary-stat"><span>门禁限制</span><strong>{data.rejected_count}</strong></div>
+        <div className="summary-stat"><a href="#today-signals"><Radar size={14}/>今日信号<ArrowUpRight size={13}/></a><strong>{data.signals_total}</strong></div>
+        <div className="summary-stat"><span><ShieldMinus size={14}/>门禁限制</span><strong>{data.rejected_count}</strong></div>
         <div className="summary-stat">
-          <span>VaR 较前次</span>
+          <span><ChartNoAxesCombined size={14}/>VaR 较前次</span>
           <strong className={delta == null || deltaIsZero ? "" : delta > 0 ? "tone-text-red" : "tone-text-green"}>
             {delta == null ? "—" : <>{!deltaIsZero && (delta > 0 ? <ArrowUpRight size={15} /> : <ArrowDownRight size={15} />)}{percent(Math.abs(delta), 2)}</>}
           </strong>
           {data.risk_delta?.comparison_date && <small>对比 {String(data.risk_delta.comparison_date)}</small>}
         </div>
-        <div className="summary-stat"><span>组合 VaR</span><strong>{percent(data.risk_snapshot?.var_pct, 2)}</strong>
+        <div className="summary-stat"><a href={`/risk/analytics?date=${data.target_date}`}><ShieldCheck size={14}/>组合 VaR<ArrowUpRight size={13}/></a><strong>{percent(data.risk_snapshot?.var_pct, 2)}</strong>
           {data.snapshot_token && <ConfirmAction key={data.snapshot_token} token={data.snapshot_token} day={data.target_date}/>}
         </div>
       </div>

@@ -73,7 +73,7 @@ export function SignalsSection({ data, loading, error, onRetry }: {
   }), [data, filter, query]);
 
   return (
-    <section className={data?.items.length === 0 ? "workspace-section quiet-signals" : "workspace-section"} aria-label="今日信号">
+    <section className={data?.items.length === 0 ? "workspace-section quiet-signals" : "workspace-section"} id="today-signals" tabIndex={-1} aria-label="今日信号">
       <SectionHeader title="今日信号" subtitle={data ? `${data.observed_symbols} / ${data.requested_symbols} 个标的已扫描` : undefined}>
         {data && (data.items.length ? <span className="section-count">{data.items.length}</span> :
           <span className="signal-status">{data.observed_symbols === 0 ? "暂无扫描结果" :
