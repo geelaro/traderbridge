@@ -764,3 +764,44 @@ def test_release_rechecks_preview_before_reserving(local_feishu, tmp_path, monke
     assert json.loads(capsys.readouterr().out)["confirm"] != plan["confirm"]
     rows = store.delivery_status(db, plan["destination"], day=DAY, history=True)
     assert len(rows[0]["attempts"]) == (0 if change == "app" else 1)
+
+
+@pytest.mark.parametrize("channel,code,message_id", [
+    ("app", False, "id"), ("webhook", False, None), ("webhook", 0.0, None),
+    ("app", 0, True), ("app", 0, " "), ("app", 0, "id\n"), ("app", 0, ["id"]),
+])
+def test_malformed_feishu_receipt_stays_unknown(local_feishu, tmp_path, monkeypatch, capsys,
+                                                 channel, code, message_id):
+    import json
+    from types import SimpleNamespace
+    from scripts import briefing_send as send
+
+    monkeypatch.setattr(send, "ROOT", tmp_path)
+    monkeypatch.setenv("FEISHU_CHAT_ID", "oc_sample")
+    monkeypatch.setenv("FEISHU_APP_ID", "app")
+    monkeypatch.setenv("FEISHU_APP_SECRET", "private-secret")
+    monkeypatch.setenv("FEISHU_WEBHOOK", "https://open.feishu.cn/open-apis/bot/v2/hook/private")
+    db = tmp_path / "archive.db"
+    save(db)
+    args = [str(db), "--channel", channel, "--day", DAY, "--version", "1", "--slot", "08:00"]
+    assert send.main(args) == 0
+    cmd = args + ["--send", "--confirm", json.loads(capsys.readouterr().out)["confirm"]]
+    posts = []
+
+    def post(url, **kwargs):
+        if "/auth/" in url:
+            return SimpleNamespace(status_code=200, json=lambda: dict(code=0, tenant_access_token="private"))
+        posts.append(url)
+        return SimpleNamespace(status_code=200, json=lambda: dict(
+            code=code, data=dict(chat_id="oc_sample", message_id=message_id)))
+
+    monkeypatch.setattr(send.requests, "post", post)
+    with pytest.raises(SystemExit):
+        send.main(cmd)
+    assert send.main(cmd) == 1
+    captured = capsys.readouterr()
+    assert "private" not in captured.err + captured.out
+    blocked = json.loads(captured.out)
+    assert blocked["reason"] == "unknown"
+    assert blocked["context"]["previous"]["attempt"] == 1
+    assert len(posts) == 1

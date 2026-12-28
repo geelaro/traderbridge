@@ -13,10 +13,14 @@ BASE = "https://open.feishu.cn/open-apis"
 
 def _post(route, **kwargs):
     response = requests.post(BASE + route, timeout=10, allow_redirects=False, **kwargs)
+    return _confirmed_response(response)
+
+
+def _confirmed_response(response):
     if response.status_code != 200:
         raise ValueError("飞书请求未确认")
     body = response.json()
-    if not isinstance(body, dict) or body.get("code") != 0:
+    if not isinstance(body, dict) or type(body.get("code")) is not int or body["code"] != 0:
         raise ValueError("飞书未返回成功状态")
     return body
 
@@ -55,10 +59,14 @@ def target_alias(target):
     return "test-" + hashlib.sha256(target.encode()).hexdigest()[:24]
 
 
+def _valid_identifier(value):
+    return isinstance(value, str) and value.isascii() and value.isprintable() and bool(value) and " " not in value
+
+
 def app_token(app, secret):
     token = _post("/auth/v3/tenant_access_token/internal",
                   json={"app_id": app, "app_secret": secret}).get("tenant_access_token")
-    if not isinstance(token, str) or not token:
+    if not _valid_identifier(token):
         raise ValueError("未取得应用授权")
     return token
 
@@ -66,11 +74,7 @@ def app_token(app, secret):
 def send_hook(target_id, content):
     response = requests.post(target_id, timeout=10, allow_redirects=False,
                              json={"msg_type": "text", "content": {"text": content}})
-    if response.status_code != 200:
-        raise ValueError("机器人请求未确认")
-    body = response.json()
-    if not isinstance(body, dict) or body.get("code") != 0:
-        raise ValueError("机器人未确认接收")
+    _confirmed_response(response)
 
 
 def send_app(target_id, token, content, request_key):
@@ -81,6 +85,7 @@ def send_app(target_id, token, content, request_key):
               "content": json.dumps({"text": content}, ensure_ascii=False),
               "uuid": str(uuid.uuid5(uuid.NAMESPACE_URL, request_key))},
     ).get("data")
-    if not isinstance(message, dict) or message.get("chat_id") != target_id or not message.get("message_id"):
+    if (not isinstance(message, dict) or message.get("chat_id") != target_id
+            or not _valid_identifier(message.get("message_id"))):
         raise ValueError("缺少匹配窗口的消息回执")
     return message["message_id"]
