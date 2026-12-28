@@ -4,11 +4,15 @@ __pycache__/
 .git/
 .gitignore
 .pytest_cache/
+.mypy_cache/
+.venv/
 .env
-*.db
-*.pios.db.owner
-*.db-shm
-*.db-wal
+**/*.db
+**/*.db-journal
+**/*.db-shm
+**/*.db-wal
+**/*.pios.db.owner
+**/*.tbvault
 logs/
 charts/
 reports/
@@ -16,12 +20,14 @@ ppt/
 output/
 htmlcov/
 .coverage
+coverage.xml
 .idea/
 .vscode/
 
 # Local development tools and generated frontend files
 .agents/
+.claude/
 frontend/node_modules/
-native/daily_grid/target/
+frontend/dist/
 .today-cache/
-native/target/
+native/**/target/

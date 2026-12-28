@@ -29,8 +29,7 @@ output/
 *.pios.db.owner
 *.db-shm
 *.db-wal
-*.pios.db-journal
-*.wealth-auto.db-journal
+*.db-journal
 *.tbvault
 
 # IDE
