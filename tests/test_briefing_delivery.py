@@ -567,3 +567,51 @@ def test_prepare_cli_defaults_to_preview(tmp_path, capsys):
         assert json.loads(out)["reserved"] is reserved
         if not flags:
             assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("outcome", ["ok", "timeout", "wrong_chat", "missing_id"])
+def test_synthetic_app_pair_has_no_retry_or_real_content(tmp_path, monkeypatch, capsys, outcome):
+    import json
+    from types import SimpleNamespace
+    from scripts import briefing_smoke as smoke
+
+    path = tmp_path / "pair.smoke.db"
+    chat = "oc_fixture"
+    args = ["--send", "--db", str(path), "--chat-id", chat]
+    sent = []
+
+    def post(url, **kwargs):
+        assert not kwargs["allow_redirects"]
+        if "/auth/" in url:
+            return SimpleNamespace(status_code=200, json=lambda: dict(code=0, tenant_access_token="test-token"))
+        body = kwargs["json"]
+        sent.append(body)
+        assert body["receive_id"] == chat
+        if outcome == "timeout":
+            raise smoke.requests.Timeout("private")
+        data = dict(chat_id="wrong" if outcome == "wrong_chat" else chat,
+                    message_id=None if outcome == "missing_id" else f"test-message-{len(sent)}")
+        return SimpleNamespace(status_code=200, json=lambda: dict(code=0, data=data))
+
+    monkeypatch.setattr(smoke.requests, "post", post)
+    monkeypatch.setenv("FEISHU_CHAT_ID", chat)
+    monkeypatch.setenv("FEISHU_APP_ID", "test-app")
+    monkeypatch.setenv("FEISHU_APP_SECRET", "private")
+    assert smoke.main([]) == 0
+    with pytest.raises(SystemExit):
+        smoke.main(args[:-1] + ["oc_wrong"])
+    assert not sent and not path.exists()
+    for _ in range(2):
+        if outcome == "ok":
+            assert smoke.main(args) == 0
+        else:
+            with pytest.raises(SystemExit):
+                smoke.main(args)
+    assert len(sent) == (2 if outcome == "ok" else 1)
+    assert len({body["uuid"] for body in sent}) == len(sent)
+    assert [json.loads(body["content"])["text"] for body in sent] == [
+        content for _, content in smoke.MESSAGES[:len(sent)]
+    ]
+    captured = capsys.readouterr()
+    for secret in ("private", "test-token", chat):
+        assert secret not in captured.err + captured.out
