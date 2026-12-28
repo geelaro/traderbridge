@@ -1,3 +1,4 @@
+import WorkspaceHeader from "../components/WorkspaceHeader";
 import ResearchFocus from "./ResearchFocus";
 import { ReturnsPanel, useReturns } from "./Returns";
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +18,7 @@ type Result = {
 type Snapshot = {close_day?:string;settings_day?:string;result:Result;accounts:Account[];plan:Plan|null;version:number;saved_at:string};
 const fmt = (v:Amount)=>v==null?"—":Number(v).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
 const pct = (v:Amount|number)=>v==null?"—":(Number(v)*100).toFixed(1)+"%";
-const colors = ["#7ac9c5","#759fe9","#d5ae77","#ad99d9"];
+const colors = ["#08796e","#506fc1","#b56b28","#8661b0"];
 
 function Metric({label,value,hint}:{label:string;value:string;hint:string}) {
   return <section><h2>{label}</h2><strong>{value}</strong><small>{hint}</small></section>;
@@ -32,12 +33,10 @@ function Dashboard({r}:{r:Result}) {
     return {name:k==="security"?"证券":k==="cash"?"现金":kinds[k],share,color:colors[i],stop:colors[i]+" "+start+"% "+end+"%"};
   });
   return <>
-    <div className="w-grid">
+    <div className="wealth-metrics">
       <Metric label={"净资产 · "+(r.base??"待设币种")} value={fmt(r.net)} hint={r.net==null?"估值待补全":"总资产 "+fmt(r.gross)+" − 负债 "+fmt(r.debt)}/>
       <Metric label="投资账户 · 时间加权收益" value={returns.data?.metrics?.twr==null?"—":(returns.data.metrics.twr*100).toFixed(2)+"%"} hint={returns.range}/>
       <Metric label="风险敞口" value={Number(r.gross)>0?pct(Number(r.allocation.security??0)/Number(r.gross)):"—"} hint="证券市值 / 总资产"/>
-    </div>
-    <div className="w-grid">
       <Metric label="证券市值" value={r.gross==null?"—":fmt(r.allocation.security??"0")} hint="按各账户持仓数量合并"/>
       <Metric label="现金余额" value={r.gross==null?"—":fmt(r.allocation.cash??"0")} hint="账户正余额及已登记的账外现金"/>
       <Metric label="可投资资产" value={fmt(r.investable)} hint="已扣除负债及生活预留"/>
@@ -100,8 +99,6 @@ export default function WealthPage() {
   const [preview,review]=useState<{result:Result;token:string}|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,report]=useState("");
-  const [menu,toggle]=useState(false);
-  const trigger=useRef<HTMLButtonElement>(null);
   const title=useRef<HTMLHeadingElement>(null);
   const live=useApiResource<Book & Snapshot>("/api/v1/accounts/wealth?automatic=true",refresh);
   const prior=useApiResource<Snapshot>(version?"/api/v1/accounts/wealth?version="+version:null,refresh);
@@ -110,7 +107,7 @@ export default function WealthPage() {
   const r=view==="preview"?preview?.result:data?.result;
   useEffect(()=>{title.current?.focus(); window.scrollTo(0,0)},[view,version]);
   function navigate(strategy:boolean) {
-    show(strategy?"strategy":"home"); history(0); toggle(false); report("");
+    show(strategy?"strategy":"home"); history(0); report("");
   }
   async function save(plan?:Plan) {
     setBusy(true); report("");
@@ -125,18 +122,22 @@ export default function WealthPage() {
     } catch(e) {report(e instanceof Error?e.message:"操作失败")}
     finally {setBusy(false)}
   }
-  return <div className="pios" onKeyDown={e=>{if(e.key==="Escape"&&menu){toggle(false);trigger.current?.focus()}}}>
-    <header><button ref={trigger} aria-expanded={menu} aria-label="导航" onClick={()=>toggle(!menu)}>☰</button>PERSONAL INVESTMENT OS</header>
-    <aside className={menu?"w-open":""}><b>PIOS</b><small>个人投资操作系统</small>
-      <nav aria-label="投资总览导航">
+  return <div className="app-shell">
+    <WorkspaceHeader path="/wealth" section="/wealth" suffix="">
+      {(view==="home" || view==="strategy") && !version && <div className="header-controls">
+        <button type="button" className="wealth-refresh" disabled={busy || live.loading || prior.loading}
+          onClick={()=>reload(n=>n+1)}>刷新估值</button>
+      </div>}
+    </WorkspaceHeader>
+    <div className="pios">
+    <main>
+      <nav aria-label="投资总览导航" className="wealth-nav">
         <button disabled={busy} aria-current={view==="home"?"page":undefined} onClick={()=>navigate(false)}>全局仪表盘</button>
         <button disabled={busy} aria-current={view!=="home"?"page":undefined} onClick={()=>navigate(true)}>财富战略</button>
         <a href="/research/catalog">投资研究</a><a href="/research/opportunities">投资决策</a>
         <a href="/research/execution">交易执行</a><a href="/research/reviews">认知复盘</a>
-        <a href="/research/knowledge">个人知识库</a><a href="/settings">系统设置</a>
-      </nav><a href="/">返回工作台 ↗</a>
-    </aside>
-    <main>
+        <a href="/research/knowledge">个人知识库</a>
+      </nav>
       <div className="w-row"><div><h1 ref={title} tabIndex={-1}>{{home:"投资总览",budget:"组合风险预算",exposure:"ETF 穿透",strategy:"财富战略",edit:"管理资产与目标",preview:"核对估值与目标"}[view]}</h1>
         {r && view!=="budget" && view!=="exposure" && view!=="edit" && <small>{version||view==="preview"?"手工估值 · "+r.day+" · "+r.base:"已登记资产 · 自动估值 · "+r.base}{view==="preview"?" · 尚未保存":version?" · 历史快照 V"+version:book?.version?" · 沿用方案 V"+book.version+"（"+book.settings_day+"）":""}</small>}</div>
         {view==="home" && <button className="w-primary" onClick={()=>navigate(true)}>财富战略 →</button>}
@@ -158,7 +159,6 @@ export default function WealthPage() {
             <div className="w-actions">
               <a href="/holdings">真实持仓 ↗</a><a href="/holdings?view=funds">资金与负债 ↗</a>
               <small>最新流水 {book.last_day||"暂无"} · 最近美股收盘 {book.close_day}</small>
-              <button disabled={live.loading} onClick={()=>reload(n=>n+1)}>刷新估值</button>
             </div>
             <small>按账户和币种抵扣负债，负现金列为融资借贷。{book.version?"账外项目沿用已保存金额。":"账户默认可投资，尚未核对账外资产。"}风险预算需单独确认方案。</small>
           </>}
@@ -172,5 +172,6 @@ export default function WealthPage() {
         </>)}
       {error && <p role="alert">{error}</p>}
     </main>
+    </div>
   </div>;
 }

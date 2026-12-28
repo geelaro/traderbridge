@@ -44,9 +44,9 @@ function Trend({points,symbol}:{points:Point[];symbol:string}) {
     <div className="return-plot" role="img" aria-label="累计时间加权收益与基准价格收益。各日数据见估值明细。">
       {(high===low?[0]:[high,low]).map(n=><small key={n} style={{top:y(n)+"%"}}>{pct(n)}</small>)}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        <path d={"M0 "+y(0)+" H100"} stroke="#587285"/>
-        <path d={line("twr")} stroke="#8bdfd8" strokeWidth="2.5"/>
-        <path d={line("benchmark")} stroke="#edc081" strokeWidth="2" strokeDasharray="6 5"/>
+        <path d={"M0 "+y(0)+" H100"} stroke="#a5b4ba"/>
+        <path d={line("twr")} stroke="var(--accent)" strokeWidth="2.5"/>
+        <path d={line("benchmark")} stroke="var(--qqq)" strokeWidth="2" strokeDasharray="6 5"/>
       </svg>
     </div>
     <div className="w-row"><small>{points[0].day}</small><small>{points[points.length-1].day}</small></div>
