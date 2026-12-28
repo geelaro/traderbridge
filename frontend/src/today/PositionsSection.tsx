@@ -1,33 +1,9 @@
+import { SymbolDrawer } from "../components/SymbolDrawer";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Search, ShieldAlert } from "lucide-react";
-import { isIndicatorOnly, money, percent, positionActionText, shortDate, signedTone } from "../format";
+import { isIndicatorOnly, money, percent, shortDate, signedTone } from "../format";
 import type { PositionItem, PositionsResponse } from "../types";
-import { Drawer, EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, SentimentTag, ToneValue } from "../components/Shared";
-
-function PositionDetail({ item, onClose }: { item: PositionItem; onClose: () => void }) {
-  return (
-    <Drawer centered title={item.symbol} subtitle={`${item.strategy} · ${item.status}`} onClose={onClose}>
-      <div className="drawer-lead"><span>{item.direction === "LONG" ? "多头" : item.direction === "SHORT" ? "空头" : "空仓"}</span><span>行情截至 {shortDate(item.price_as_of)}</span>{isIndicatorOnly(item.symbol) && <span className="indicator-tag">大盘指标</span>}</div>
-      {item.near_stop && <div className="inline-warning danger"><ShieldAlert size={16} aria-hidden="true" />临近参考止损位</div>}
-      <div className="detail-metrics">
-        <div><span>当前价</span><strong>{money(item.current_price, item.symbol)}</strong></div>
-        <div><span>入场价</span><strong>{money(item.entry_price, item.symbol)}</strong></div>
-        <div><span>浮动收益</span><strong><ToneValue tone={signedTone(item.pnl_pct)}>{percent(item.pnl_pct, 2, true)}</ToneValue></strong></div>
-        <div><span>距离止损</span><strong>{percent(item.distance_pct, 2)}</strong></div>
-      </div>
-      <div className="detail-section">
-        <h3>仓位状态</h3>
-        <div className="indicator-list">
-          <div><span>参考止损</span><strong>{money(item.stop_price, item.symbol)}</strong></div>
-          <div><span>入场日期</span><strong>{shortDate(item.entry_date)}</strong></div>
-          <div><span>持仓天数</span><strong>{item.days_held ?? "—"}</strong></div>
-          <div><span>策略动作</span><strong>{positionActionText(item.action)}</strong></div>
-        </div>
-      </div>
-      <div className="detail-section"><h3>个股情绪</h3><div className="detail-inline"><SentimentTag sentiment={item.sentiment} /><span>截至 {shortDate(item.sentiment?.as_of)}</span></div></div>
-    </Drawer>
-  );
-}
+import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, SentimentTag, ToneValue } from "../components/Shared";
 
 export default function PositionsSection({ data, loading, error, onRetry }: {
   data: PositionsResponse | null;
@@ -78,7 +54,7 @@ export default function PositionsSection({ data, loading, error, onRetry }: {
           <ErrorsNotice errors={data.errors} />
         </>
       )}
-      {selected && <PositionDetail item={selected} onClose={close} />}
+      {selected && <SymbolDrawer symbol={selected.symbol} date={data?.target_date} item={selected} onClose={close} />}
     </section>
   );
 }

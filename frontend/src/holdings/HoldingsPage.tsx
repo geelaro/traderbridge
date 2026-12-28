@@ -1,3 +1,4 @@
+import { SymbolButton } from "../components/SymbolDrawer";
 import { useState } from "react";
 import "./positions.css";
 import { Plus } from "lucide-react";
@@ -53,6 +54,7 @@ function CurrencyGroup({positions, totals, names, signals, loading, edit, accoun
   const currency=positions[0].currency;
   const amount=(n?:string|null)=>exactMoney(n,currency);
   const profit=(n?:string|null)=>cumulative(n,currency);
+  const reviewUrl=(symbol:string)=>"/research/cards?"+new URLSearchParams({symbol,...(account?{account}:{})});
   const missing=positions.filter(p=>!p.quote).length;
   return <section className="workspace-section currency-positions">
     <SectionHeader title={currency === "CNY" ? "人民币 · CNY" : currency === "USD" ? "美元 · USD" : "币种待核对"} subtitle={positions.length + " 项持仓"} />
@@ -60,7 +62,17 @@ function CurrencyGroup({positions, totals, names, signals, loading, edit, accoun
     {!!missing && <p className="ledger-note">{missing} 项缺少有效收盘价，暂不汇总市值、浮动盈亏和累计盈亏。</p>}
     <Records headers={["标的 / 数量", "摊薄成本", "收盘价", "市值 / 币种内占比", "累计盈亏", "策略持仓", "操作"]}
       rows={positions.map(p => [
-        <><strong>{p.symbol}</strong> · {decimal(Number(p.quantity))}<small>{names.get(p.symbol)}</small><small>建仓 {p.opened}</small></>,
+        <><SymbolButton symbol={p.symbol} name={names.get(p.symbol)} item={signals.get(p.symbol)}>
+          <h3>真实持仓 · {currency}</h3>
+          <p>建仓 {p.opened} · 数量 {decimal(Number(p.quantity))}</p>
+          <div className="detail-metrics">
+            <div><span>摊薄成本</span><strong>{amount(p.adjusted)}</strong></div>
+            <div><span>市值</span><strong>{amount(p.value)}</strong></div>
+            <div><span>浮动盈亏</span><strong>{profit(p.floating)}</strong></div>
+            <div><span>累计盈亏（已扣费）</span><strong>{profit(p.cumulative)}</strong></div>
+          </div>
+          <a href={reviewUrl(p.symbol)}>查看持仓复盘</a>
+        </SymbolButton> · {decimal(Number(p.quantity))}<small>{names.get(p.symbol)}</small><small>建仓 {p.opened}</small></>,
         <><strong>{amount(p.adjusted)}</strong><small>均价 {amount(p.average)}</small>
           <small>保本 {amount(p.breakeven)}</small></>,
         <>{p.quote ? decimal(p.quote.close,2) : "—"}<small>{p.quote?.day}</small></>,
@@ -70,7 +82,7 @@ function CurrencyGroup({positions, totals, names, signals, loading, edit, accoun
           <small>已实现毛盈亏 {profit(p.realized)}</small><small>交易费用 {amount(p.fees)}</small></>,
         loading ? "计算中…" : reference(signals.get(p.symbol)),
         <div className="holding-actions">{edit?.(p.symbol)}
-          <a href={"/research/cards?"+(account?"account="+account+"&":"")+"symbol="+encodeURIComponent(p.symbol)} aria-label={"复盘 "+p.symbol}>复盘</a>
+          <a href={reviewUrl(p.symbol)} aria-label={"复盘 "+p.symbol}>复盘</a>
         </div>,
       ])}/>
   </section>;

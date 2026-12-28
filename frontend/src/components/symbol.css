@@ -1,0 +1,39 @@
+button.symbol-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 0;
+  color: var(--ink);
+  font-weight: 650;
+  border: none;
+  background: transparent;
+}
+.symbol-link svg, button.symbol-link:hover { color: var(--accent); }
+body:has(.symbol-drawer[open]) { overflow: hidden; }
+.symbol-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(460px,100vw);
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.symbol-drawer::backdrop { background: rgb(14 26 35 / 30%); }
+.symbol-drawer > div { min-height: 100%; }
+.symbol-drawer h3 { font-size: 16px; margin: 0 0 12px; }
+.symbol-drawer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  min-height: 44px;
+}
+.symbol-drawer p { color: var(--muted); }
+.symbol-drawer a + h3 { border-top: 1px solid var(--line); padding-top: 20px; margin-top: 10px; }
+.symbol-drawer .detail-metrics > div > span { font-size: 13px; }

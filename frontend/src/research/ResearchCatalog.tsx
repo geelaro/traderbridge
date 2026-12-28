@@ -1,3 +1,4 @@
+import { SymbolButton } from "../components/SymbolDrawer";
 import { useState } from "react";
 import { ChevronDown, ExternalLink, Search } from "lucide-react";
 import { useApiResource } from "../api";
@@ -13,11 +14,11 @@ type Item = {
 };
 type Catalog = {as_of:string; rows:Item[]};
 
-function Entry({item}:{item:Item}) {
+function Entry({item,date}:{item:Item;date:string}) {
   const verified = item.status==="verified";
   return <details className="catalog-entry">
     <summary>
-      <b>{item.symbol}</b>
+      <SymbolButton symbol={item.symbol} name={item.name ?? undefined} lookup date={date}/>
       <span className="catalog-name">{item.name ?? "基金身份待确认"}</span>
       <span>{groups[item.group]}</span>
       <span className={"catalog-state "+item.status}>{item.kind==="etf"?"ETF · "+statuses[item.status]:"股票"}</span>
@@ -42,7 +43,7 @@ function Entry({item}:{item:Item}) {
 export default function ResearchCatalog({targetDate,refreshKey,onRetry}:{
   targetDate:string;refreshKey:number;onRetry:()=>void;
 }) {
-  const [query,search]=useState("");
+  const [query,search]=useState(()=>new URLSearchParams(location.search).get("symbol") ?? "");
   const [filter,select]=useState("all");
   const {data,error,loading}=useApiResource<Catalog>("/api/v1/research/catalog?date="+encodeURIComponent(targetDate),refreshKey);
   if(error) return <ErrorBlock message={error} onRetry={onRetry}/>;
@@ -70,7 +71,7 @@ export default function ResearchCatalog({targetDate,refreshKey,onRetry}:{
       <span role="status">显示 {visible.length} 项</span>
     </div>
     <div className="catalog-head" aria-hidden><span>代码</span><span>研究对象</span><span>分组</span><span>类型与核验</span><span>观察列表</span></div>
-    {visible.map(item=><Entry key={item.asset_id} item={item}/>)}
+    {visible.map(item=><Entry key={item.asset_id} item={item} date={targetDate}/>)}
     {!visible.length && <div className="catalog-none">没有符合条件的研究对象
       <button type="button" onClick={()=>{search("");select("all")}}>清除筛选</button></div>}
     <p>展开行可查看资产标识和核验来源。DRAM、NAND、HDD 作为产业周期跟踪，不计入以上标的。</p>

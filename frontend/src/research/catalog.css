@@ -17,7 +17,7 @@
 .catalog-entry summary::-webkit-details-marker {display:none}
 .catalog-entry summary:hover,.catalog-entry[open] {background:#f5faf9}
 .catalog-entry summary b,.catalog-name {color:var(--ink)}
-.catalog-entry[open] summary svg {transform:rotate(180deg)}
+.catalog-entry[open] summary > svg {transform:rotate(180deg)}
 .catalog-state.verified,.catalog-info a {color:var(--accent)}
 .catalog-state:is(.conflict,.expired,.pending) {color:var(--risk-yellow)}
 .catalog-info {display:flex; gap:14px 32px; flex-wrap:wrap; padding:4px 14px 18px; align-items:center}
@@ -31,7 +31,7 @@
   .catalog-tools {border-bottom:1px solid var(--line); padding-bottom:14px; margin:0}
   .catalog-entry summary {grid-template-columns:auto 1fr auto 16px; font-size:13px; gap:6px 12px; padding:14px 0}
   .catalog-entry summary b {font-size:16px}
-  .catalog-entry summary svg {grid-column:4; grid-row:1}
+  .catalog-entry summary > svg {grid-column:4; grid-row:1}
   .catalog-name {grid-row:2; grid-column:1/-1; font-size:14px}
   .catalog-state {grid-row:1; grid-column:2/4}
   .catalog-info {padding:8px 8px 16px}
