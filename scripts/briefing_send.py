@@ -13,12 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from analysis.briefing_delta import content_digest
 from data import briefings
+from scripts.briefing_target import archive_alias
 from scripts.feishu_channel import ConfigError, app_token, configured_target, send_app, send_hook
 
 
 def deliver(args):
     channel, target, app, secret = configured_target(ROOT, args.channel, args.chat_id)
-    destination = "feishu-" + hashlib.sha256(target.encode()).hexdigest()[:24]
+    destination = archive_alias(target)
     path = args.db.resolve()
     if path.name.endswith(".smoke.db"):
         raise ConfigError("双报测试库不能用于正式发送")

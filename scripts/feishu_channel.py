@@ -29,7 +29,7 @@ class ConfigError(ValueError):
     pass
 
 
-def configured_target(root, channel=None, chat=None):
+def configured_target(root, channel=None, chat=None, *, address_only=False):
     local = dotenv_values(root / ".env", encoding="utf-8-sig")
 
     def setting(key):
@@ -49,6 +49,8 @@ def configured_target(root, channel=None, chat=None):
         return channel, hook, None, None
     if not re.fullmatch(r"oc_[A-Za-z0-9_-]+", configured):
         raise ConfigError("请检查 FEISHU_CHAT_ID")
+    if address_only:
+        return channel, configured, None, None
     for key in ("FEISHU_APP_ID", "FEISHU_APP_SECRET"):
         if not setting(key):
             raise ConfigError(f"缺少 {key}")

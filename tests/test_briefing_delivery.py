@@ -805,3 +805,37 @@ def test_malformed_feishu_receipt_stays_unknown(local_feishu, tmp_path, monkeypa
     assert blocked["reason"] == "unknown"
     assert blocked["context"]["previous"]["attempt"] == 1
     assert len(posts) == 1
+
+
+@pytest.mark.parametrize("channel", ["app", "webhook"])
+def test_local_channel_receipt_is_bound_to_configured_target(local_feishu, tmp_path, monkeypatch, capsys, channel):
+    import io
+    import json
+    from scripts import briefing_receipt, briefing_status, briefing_target
+
+    monkeypatch.setattr(briefing_target, "ROOT", tmp_path)
+    key, target = (("FEISHU_CHAT_ID", "oc_private") if channel == "app" else
+                   ("FEISHU_WEBHOOK", "https://open.feishu.cn/open-apis/bot/v2/hook/private"))
+    monkeypatch.setenv(key, target)
+    db = tmp_path / "archive.db"
+    save(db)
+    alias = briefing_target.archive_alias(target)
+    attempt = store.reserve_delivery(db, DAY, "08:00", 1, alias)["attempt"]
+    args = [str(db), "--channel", channel, "--day", DAY]
+    assert briefing_status.main(args) == 1
+    assert json.loads(capsys.readouterr().out)["unknown"] == 1
+    with pytest.raises(SystemExit):
+        briefing_status.main(args + ["--destination", alias])
+    cmd = args + ["--slot", "08:00", "--version", "1", "--attempt", str(attempt), "--result", "delivered"]
+    monkeypatch.setenv(key, target + "2")
+    monkeypatch.setattr(briefing_receipt.sys, "stdin", io.StringIO("private-id\n"))
+    with pytest.raises(SystemExit):
+        briefing_receipt.main(cmd)
+    monkeypatch.setenv(key, target)
+    assert briefing_status.main(args) == 1
+    monkeypatch.setattr(briefing_receipt.sys, "stdin", io.StringIO("private-id\n"))
+    assert briefing_receipt.main(cmd) == 0
+    assert briefing_status.main(args) == 0
+    captured = capsys.readouterr()
+    assert "private" not in captured.err + captured.out
+    assert store.delivery_status(db, alias, day=DAY)[0]["status"] == "delivered"

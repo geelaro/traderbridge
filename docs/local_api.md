@@ -481,6 +481,13 @@ pipenv run feishu-briefing research.db --day 2026-01-05 --slot 08:00 --version 1
 
 应用已核实送达时退出码为 0。Webhook 接受请求但未经核实，或被历史预约拦截时退出码为 1。未确认完成时退出码为 2，请使用下节步骤核实。仅当同一目标已确认收到最新晨报，且午报引用该晨报时，才可对 `14:00` 重复预检和发送步骤。更正版本不能绕过已送达或未明的尝试。该功能不会安排定时发送。
 
+查询和人工登记正式投递记录时，可将 `--destination` 及其值替换为 `--channel app` 或 `--channel webhook`。两种写法互斥。以下命令仅查询本地库，不联网。应用渠道只需配置 `FEISHU_CHAT_ID`。切换群或更换 Webhook 后，请用原来的 `--destination` 查询旧记录。同一群的不同渠道不会自动合并去重。
+
+```bash
+pipenv run python scripts/briefing_status.py research.db --channel app --day 2026-01-05 --history
+pipenv run python scripts/briefing_status.py research.db --channel webhook --audit-day 2026-01-05
+```
+
 #### 人工登记简报回执
 
 仅在本地库中已有预约，且已独立核实投递结果时使用。没有收到回执、请求超时或进程中断时，保持 `unknown`。不要据此登记 `not_delivered`。
