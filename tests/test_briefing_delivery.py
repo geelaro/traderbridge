@@ -603,7 +603,8 @@ def test_synthetic_app_pair_has_no_retry_or_real_content(tmp_path, monkeypatch, 
     assert not sent and not path.exists()
     for _ in range(2):
         if outcome == "ok":
-            assert smoke.main(args) == 0
+            assert smoke.main(["--send", "--db", str(path), "--channel", "app"]) == 0
+            assert smoke.main(["--status", "--db", str(path), "--channel", "app"]) == 0
         else:
             with pytest.raises(SystemExit):
                 smoke.main(args)
@@ -615,3 +616,60 @@ def test_synthetic_app_pair_has_no_retry_or_real_content(tmp_path, monkeypatch, 
     captured = capsys.readouterr()
     for secret in ("private", "test-token", chat):
         assert secret not in captured.err + captured.out
+
+
+@pytest.fixture
+def local_feishu(tmp_path, monkeypatch):
+    from scripts import briefing_smoke as smoke
+    monkeypatch.setattr(smoke, "ROOT", tmp_path)
+    for name in ("FEISHU_APP_ID", "FEISHU_APP_SECRET", "FEISHU_CHAT_ID", "FEISHU_WEBHOOK"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(smoke.requests, "post", lambda *a, **kw: pytest.fail("Unexpected request"))
+    return smoke
+
+
+def test_local_config_is_offline_and_redacted(local_feishu, tmp_path, monkeypatch, capsys):
+    smoke = local_feishu
+    env = tmp_path / ".env"
+    env.write_text("FEISHU_APP_ID=cli_sample\nFEISHU_APP_SECRET=private\nFEISHU_CHAT_ID=oc_file\n",
+                   encoding="utf-8-sig")
+    monkeypatch.setenv("FEISHU_CHAT_ID", "oc_shell")
+    assert smoke.main(["--check"]) == 0
+    assert smoke.target_alias("oc_shell") in capsys.readouterr().out
+    assert smoke.main(["--status"]) == 1
+    monkeypatch.setenv("FEISHU_WEBHOOK", "https://open.feishu.cn/open-apis/bot/v2/hook/private")
+    with pytest.raises(SystemExit):
+        smoke.main(["--send"])
+    assert smoke.main(["--check", "--channel", "app"]) == 0
+    assert not (tmp_path / "feishu.smoke.db").exists()
+    captured = capsys.readouterr()
+    assert all(secret not in captured.out + captured.err for secret in ("private", "oc_shell", "oc_file"))
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_local_webhook_pair_keeps_unknown_receipts(local_feishu, tmp_path, monkeypatch, capsys, fails):
+    from types import SimpleNamespace
+    smoke = local_feishu
+    hook = "https://open.feishu.cn/open-apis/bot/v2/hook/private-hook"
+    (tmp_path / ".env").write_text(f"FEISHU_WEBHOOK={hook}\n")
+    calls = []
+
+    def post(url, **kwargs):
+        assert url == hook and not kwargs["allow_redirects"]
+        calls.append(kwargs["json"]["content"]["text"])
+        if fails:
+            raise smoke.requests.Timeout(hook)
+        return SimpleNamespace(status_code=200, json=lambda: {"code": 0})
+
+    monkeypatch.setattr(smoke.requests, "post", post)
+    if fails:
+        with pytest.raises(SystemExit):
+            smoke.main(["--send"])
+    else:
+        assert smoke.main(["--send"]) == 0
+    with pytest.raises(SystemExit):
+        smoke.main(["--send"])
+    assert smoke.main(["--status"]) == 1
+    assert calls == [s for _, s in smoke.MESSAGES[:1 if fails else 2]]
+    captured = capsys.readouterr()
+    assert "unknown" in captured.out and "private-hook" not in captured.out + captured.err

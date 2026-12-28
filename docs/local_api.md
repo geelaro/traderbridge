@@ -455,13 +455,18 @@ pipenv run python scripts/briefing_prepare.py research.db --day 2026-01-05 --slo
 
 #### 飞书同一窗口双报测试
 
-`pipenv run python scripts/briefing_smoke.py` 仅预览两条固定的测试文案，不读取真实投资内容，不联网。仅在目标窗口已获明确授权时执行下一条命令。需要在运行环境配置飞书应用的 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 和 `FEISHU_CHAT_ID`，命令中的测试群 ID 必须与配置一致。Webhook 不返回可核对的窗口和消息编号，此流程不会切换到 Webhook。
+在项目根目录使用本机已有的环境变量或 `.env`，同名环境变量优先。应用渠道使用 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 和 `FEISHU_CHAT_ID`，机器人渠道使用 `FEISHU_WEBHOOK`。两个渠道并存时加 `--channel app` 或 `--channel webhook`，不会自动切换。应用可附加 `--chat-id` 核对配置。无需把密钥提交到仓库。
 
 ```bash
-pipenv run python scripts/briefing_smoke.py --db test.smoke.db --chat-id oc_指定测试群 --send
+pipenv run feishu-test --check
+pipenv run feishu-test
+pipenv run feishu-test --send
+pipenv run feishu-test --status
 ```
 
-请为测试群保留独立的同一份测试库。以新加坡当日为准，模拟两个时段并立即按顺序发送，无定时任务。同日重复执行跳过已送达时段。仅将飞书服务端返回的匹配窗口及唯一消息编号登记为送达依据，不代表用户已读。超时、回执缺失或窗口不符会停止，保留未明状态。按标准错误输出的代号、业务日和上述状态查询工具核对，禁止换库重发。未核实前不要手动认定未送达。
+前两条分别离线检查配置并预览固定测试文案。确认目标为测试群后再执行第三条，按新加坡当日依次立即发送两条带测试标记的消息。不读投资数据，不新建定时任务。最后一条只读核对当日记录。默认使用项目根目录的 `feishu.smoke.db`，可用 `--db` 指定独立的 `.smoke.db` 文件，请勿换库重发。
+
+应用仅在飞书返回匹配的群 ID 和唯一消息编号时登记送达，不代表已读。Webhook 返回成功只证明机器人接受请求，两次请求被接受时命令退出码为 0，回执仍为 `unknown`，状态检查退出码为 1。按群内消息和下节操作人工核实。超时、渠道拒绝、目标不符均停止，保留未明尝试，阻止重复发送。
 
 #### 人工登记简报回执
 
