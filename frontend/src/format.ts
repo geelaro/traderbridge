@@ -11,9 +11,13 @@ export function shortDate(value: string | null | undefined): string {
   return value ? value.slice(0, 10).replaceAll("-", ".") : "—";
 }
 
+export function currencyCode(symbol: string) {
+  return /^(?:(?:sh|sz)?\d{6}|CNY)$/i.test(symbol) ? "CNY" : "USD";
+}
+
 export function money(value: number | null | undefined, symbol = ""): string {
   if (value == null || !Number.isFinite(value)) return "—";
-  const currency = /^(?:(?:sh|sz)?\d{6}|CNY)$/i.test(symbol) ? "¥" : "$";
+  const currency = currencyCode(symbol) === "CNY" ? "¥" : "$";
   return `${currency}${value.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
 }
 

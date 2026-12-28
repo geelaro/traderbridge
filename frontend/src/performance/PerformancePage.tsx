@@ -1,8 +1,9 @@
+import "./breakdown.css";
 import Operations from "./Operations";
 import Decisions from "./Decisions";
 import { useState } from "react";
 import { useApiResource } from "../api";
-import { money, percent, shortDate, signedTone } from "../format";
+import { currencyCode, money, percent, shortDate, signedTone } from "../format";
 import ViewNav from "../components/ViewNav";
 import { ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
 import { Metrics, Records } from "../components/Records";
@@ -36,18 +37,41 @@ export function Trades({ trades }: { trades: Trade[] }) {
   </section>;
 }
 
+function Breakdown({title,currency,values}: {
+  title:string; currency:string; values:[string,number][];
+}) {
+  const max = Math.max(0,...values.map(([,value])=>Math.abs(value)));
+  return <section className="pnl-breakdown">
+    <h3>{title}<small>{currency}</small></h3>
+    <Records headers={[title==="月度盈亏"?"月份":"标的","亏损 / 盈利","已实现盈亏"]}
+      rows={values.map(([label,value])=>{
+        const width = max ? Math.abs(value)/max*50 : 0;
+        return [label, <div className="pnl-track" aria-hidden="true">
+          <span className={"tone-text-"+signedTone(value)}
+            style={{width:width+"%",left:(value<0?50-width:50)+"%"}}/>
+        </div>, gain(value,currency)];
+      })}/>
+  </section>;
+}
+
 function Results({ data }: { data: Pnl }) {
   const { realized: r, unrealized: u } = data;
   const symbols = Object.keys(r.by_symbol);
-  const mixed = new Set(symbols.map(s => /^\d{6}$/.test(s))).size > 1;
+  const mixed = new Set(symbols.map(currencyCode)).size > 1;
   const amount = (v: number) => mixed ? "未折算" : gain(v, symbols[0] ?? "");
   return <>
     {r.n_trades > 0 ? <>
       <Metrics items={{已实现盈亏: amount(r.total), 平仓笔数: r.n_trades, "盈利 / 亏损": r.n_wins + " / " + r.n_losses,
         胜率: percent(r.win_rate_pct), 平均盈利: r.n_wins ? amount(r.avg_win) : "—", 平均亏损: r.n_losses ? amount(r.avg_loss) : "—"}} />
+      {mixed && <p className="ledger-note">不同币种分别展示，未折算合计或月度盈亏。</p>}
       <div className="portfolio-attribution-grid">
-        <Records headers={["标的","已实现盈亏"]} rows={symbols.map(s => [s, gain(r.by_symbol[s],s)])} />
-        {!mixed && <Records headers={["月份","已实现盈亏"]} rows={Object.entries(r.by_month).reverse().map(([m,v]) => [m,amount(v)])} />}
+        {["USD","CNY"].map(currency=>{
+          const values = Object.entries(r.by_symbol).filter(([symbol])=>currencyCode(symbol)===currency)
+            .sort((a,b)=>b[1]-a[1]);
+          return values.length ? <Breakdown key={currency} title="标的盈亏" currency={currency} values={values}/> : null;
+        })}
+        {!mixed && <Breakdown title="月度盈亏" currency={currencyCode(symbols[0] ?? "")}
+          values={Object.entries(r.by_month).sort(([a],[b])=>b.localeCompare(a))}/>}
       </div>
       <Trades trades={r.trades} />
     </> : <div className="signal-empty"><div className="empty-state">该区间暂无平仓成交</div></div>}
