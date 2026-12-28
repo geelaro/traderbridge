@@ -348,23 +348,61 @@ def reserve_delivery(path, day, slot, version, destination):
                              (day, slot)).fetchone()[0]
         if current is None or current != version:
             raise ValueError("只能核对当前已保存的简报版本")
-        db.execute("""CREATE TABLE IF NOT EXISTS briefing_attempts (
-            id INTEGER PRIMARY KEY, day TEXT NOT NULL, slot TEXT NOT NULL, version INTEGER NOT NULL,
-            destination TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            result TEXT CHECK(result IN ('delivered','not_delivered')),
-            evidence TEXT, resolved_at TEXT,
-            FOREIGN KEY(day,slot,version) REFERENCES research_briefings(day,slot,version))""")
-        db.execute("""CREATE INDEX IF NOT EXISTS briefing_target
-                   ON briefing_attempts(day,slot,destination,id)""")
-        # A correction cannot bypass an unknown receipt for the same time slot.
-        recent = _checked_latest(db, day, slot, destination)
-        if _delivery_state(recent, version) in ("unknown", "delivered"):
-            return dict(attempt=recent["id"], version=recent["version"],
-                        status=recent["result"] or "unknown", reserved=False)
-        key = db.execute("""INSERT INTO briefing_attempts(day,slot,version,destination)
-            VALUES (?,?,?,?)""", (day, slot, version, destination)).lastrowid
-        _checked_latest(db, day, slot, destination)
-        return dict(attempt=key, version=version, status="unknown", reserved=True)
+        return _reserve(db, day, slot, version, destination)
+
+
+def prepare_delivery(path, day, slot, version, destination, *, reserve=False):
+    """Check one daily handoff. Only explicit reservation changes the local DB."""
+    _check_destination(destination)
+    if not path.is_file():
+        raise ValueError("找不到简报库")
+    with _transaction(path, write=reserve) as db:
+        rows = {} if db is None else {
+            row["slot"]: row for row in _delivery_rows(db, destination, day, True)
+        }
+        item = rows.get(slot)
+        if not item or item["current_version"] != version:
+            raise ValueError("请重新确认当日最新版本")
+        editions = _verified_editions(db, [(day, key) for key in rows], {})
+        _, digest, baseline = editions[day, slot]
+        reason = None
+        if item["status"] == "unknown":
+            reason = "unknown"
+        elif any(a["result"] == "delivered" for a in item["attempts"]):
+            reason = "already_delivered"
+        elif slot == "14:00":
+            morning = rows.get("08:00")
+            if not morning or baseline != editions.get((day, "08:00")):
+                reason = "baseline_mismatch"
+            elif morning["status"] != "delivered" or sum(
+                a["result"] == "delivered" for a in morning["attempts"]
+            ) != 1:
+                reason = "morning_unconfirmed"
+        result = dict(day=day, slot=slot, version=version, digest=digest,
+                      ready=reason is None, reason=reason, reserved=False)
+        if reserve and reason is None:
+            result.update(_reserve(db, day, slot, version, destination))
+        return result
+
+
+def _reserve(db, day, slot, version, destination):
+    db.execute("""CREATE TABLE IF NOT EXISTS briefing_attempts (
+        id INTEGER PRIMARY KEY, day TEXT NOT NULL, slot TEXT NOT NULL, version INTEGER NOT NULL,
+        destination TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        result TEXT CHECK(result IN ('delivered','not_delivered')),
+        evidence TEXT, resolved_at TEXT,
+        FOREIGN KEY(day,slot,version) REFERENCES research_briefings(day,slot,version))""")
+    db.execute("""CREATE INDEX IF NOT EXISTS briefing_target
+               ON briefing_attempts(day,slot,destination,id)""")
+    # A correction cannot bypass an unknown receipt for the same time slot.
+    recent = _checked_latest(db, day, slot, destination)
+    if _delivery_state(recent, version) in ("unknown", "delivered"):
+        return dict(attempt=recent["id"], version=recent["version"],
+                    status=recent["result"] or "unknown", reserved=False)
+    key = db.execute("""INSERT INTO briefing_attempts(day,slot,version,destination)
+        VALUES (?,?,?,?)""", (day, slot, version, destination)).lastrowid
+    _checked_latest(db, day, slot, destination)
+    return dict(attempt=key, version=version, status="unknown", reserved=True)
 
 
 @dataclass(frozen=True)

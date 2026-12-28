@@ -503,3 +503,67 @@ def test_restore_checks_attempted_version_even_after_correction_and_skips_unrela
                    ("private older edition", content_digest("private older edition"), DAY))
     issue = query("--compare-restored", copy.name, expected=1)["issues"][0]
     assert issue["changed"] == 1 and not issue["edition_changed"]
+
+
+def test_prepare_pair_is_atomic_and_target_bound(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "reports.db"
+    save(path)
+    save(path, slot="14:00")
+
+    def prepare(slot, destination="fixture"):
+        return store.prepare_delivery(path, DAY, slot, 1, destination, reserve=True)
+
+    before = path.read_bytes()
+    assert store.prepare_delivery(path, DAY, "08:00", 1, "fixture")["ready"]
+    assert before == path.read_bytes()
+    assert prepare("14:00")["reason"] == "morning_unconfirmed"
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(prepare, ["08:00"] * 4))
+    assert sum(r["reserved"] for r in results) == 1
+    assert prepare("08:00")["reason"] == "unknown"
+    assert prepare("14:00")["reason"] == "morning_unconfirmed"
+    first = next(r for r in results if r["reserved"])
+    store.resolve_delivery(path, first["attempt"], "not_delivered", "negative")
+    retry = prepare("08:00")
+    store.resolve_delivery(path, retry["attempt"], "delivered", "morning")
+    assert prepare("14:00", "other")["reason"] == "morning_unconfirmed"
+    noon = prepare("14:00")
+    assert noon["reserved"]
+    store.resolve_delivery(path, noon["attempt"], "delivered", "noon")
+    assert store.audit_delivery_day(path, "fixture", DAY)["issues"] == []
+    save(path, slot="14:00", edition="v2")
+    assert store.prepare_delivery(path, DAY, "14:00", 2, "fixture", reserve=True)["reason"] == "already_delivered"
+
+
+def test_prepare_correction_and_corrupt_baseline(tmp_path):
+    path = tmp_path / "reports.db"
+    save(path)
+    save(path, slot="14:00")
+    save(path, edition="v2")
+    with pytest.raises(ValueError):
+        store.prepare_delivery(path, DAY, "08:00", 1, "fixture", reserve=True)
+    assert store.prepare_delivery(path, DAY, "14:00", 1, "fixture")["reason"] == "baseline_mismatch"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE research_briefings SET content='changed' WHERE slot='08:00' AND version=1")
+    with pytest.raises(ValueError, match="摘要"):
+        store.prepare_delivery(path, DAY, "14:00", 1, "fixture", reserve=True)
+    assert store.delivery_status(path, "fixture") == []
+
+
+def test_prepare_cli_defaults_to_preview(tmp_path, capsys):
+    import json
+    from scripts.briefing_prepare import main
+
+    path = tmp_path / "reports.db"
+    save(path)
+    args = [str(path), "--destination", "private-target", "--day", DAY, "--slot", "08:00", "--version", "1"]
+    before = path.read_bytes()
+    for flags, code, reserved in [([], 0, False), (["--reserve"], 0, True), (["--reserve"], 1, False)]:
+        assert main(args + flags) == code
+        out = capsys.readouterr().out
+        assert "private" not in out
+        assert json.loads(out)["reserved"] is reserved
+        if not flags:
+            assert path.read_bytes() == before
