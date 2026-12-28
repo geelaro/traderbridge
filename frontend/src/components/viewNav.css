@@ -6,7 +6,7 @@
   padding: 9px 12px;
   border-radius: 7px;
   color: var(--ink);
-  background: white;
+  background: var(--surface);
   font-size: 14px;
   text-decoration: none;
 }
@@ -32,11 +32,11 @@
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: white;
+  background: var(--surface);
   box-shadow: 0 8px 28px #14263014;
   z-index: 12;
 }
 .research-options strong { display: block; padding: 6px 12px 10px; font-size: 12px; color: var(--muted); }
 .research-picker button:hover, .research-options a:hover { background: var(--wash); }
-.research-options a[aria-current] { color: #07594f; background: var(--tint); font-weight: 600; }
+.research-options a[aria-current] { color: var(--link); background: var(--tint); font-weight: 600; }
 @media (max-width: 940px) { .research-picker { display: none; } }

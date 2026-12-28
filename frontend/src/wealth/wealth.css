@@ -8,7 +8,7 @@
 .wealth-refresh {
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: white;
+  background: var(--surface);
   color: var(--accent);
   padding: 8px 14px;
   font-size: 14px;
@@ -47,7 +47,7 @@
 .pios a {color:var(--accent); text-decoration:none}
 .pios a:hover {text-decoration:underline}
 .pios strong {display:block; font-size:clamp(21px,2vw,30px); font-weight:600; margin:8px 0 4px; font-variant-numeric:tabular-nums}
-.pios section {min-width:0; padding:18px 20px; background:#fff; border:1px solid var(--line); border-radius:9px; margin-top:16px}
+.pios section {min-width:0; padding:18px 20px; background:var(--surface); border:1px solid var(--line); border-radius:9px; margin-top:16px}
 .pios :is(.w-grid,.w-pair,.w-charts) {display:grid; gap:16px; grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:16px}
 .pios .w-pair {grid-template-columns:repeat(2,minmax(0,1fr))}
 .pios .w-charts {grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
@@ -56,7 +56,7 @@
 .pios .w-donut>div:first-child {width:112px; aspect-ratio:1; border-radius:50%; mask:radial-gradient(circle,transparent 47%,black 48%)}
 .pios .w-row,.pios .w-actions {display:flex; align-items:center; flex-wrap:wrap; gap:12px; justify-content:space-between}
 .pios .w-actions {margin-top:16px; justify-content:flex-start}
-.pios :is(button,input,select) {background:white; color:var(--ink); border:1px solid #c3d1d6; padding:8px 12px; font:inherit; border-radius:6px; max-width:100%; min-width:0; min-height:42px}
+.pios :is(button,input,select) {background:var(--surface); color:var(--ink); border:1px solid var(--edge); padding:8px 12px; font:inherit; border-radius:6px; max-width:100%; min-width:0; min-height:42px}
 .pios button,.pios summary {cursor:pointer}
 .pios button:hover:not(:disabled) {background:var(--wash); text-decoration:none}
 .pios button:disabled {color:var(--muted); cursor:default}
@@ -70,7 +70,7 @@
 .pios form .w-grid {grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr)); align-items:center; margin:4px 0}
 .pios summary {padding:10px 0}
 .pios details {border-top:1px solid var(--line); margin-top:8px}
-.pios .w-warning,.pios [role=alert] {color:#925700; border:0}
+.pios .w-warning,.pios [role=alert] {color:var(--warning-text); border:0}
 .pios progress {width:100%; height:8px; accent-color:var(--accent)}
 @media(max-width:980px) {
   .pios .w-charts {grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
@@ -88,7 +88,7 @@ html:has(.pios),body:has(.pios) {min-width:0}
 .pios .budget:focus {outline:none}
 .pios .budget-diff {display:inline-block}
 .pios .budget-block {border-left:3px solid #b66a10}
-.pios .budget-block h2,.pios .budget .over {color:#925700}
+.pios .budget-block h2,.pios .budget .over {color:var(--warning-text)}
 .pios .budget-caps {display:flex; flex-wrap:wrap; gap:4px 20px; margin-bottom:14px}
 .pios .budget-line {display:grid; grid-template-columns:1.8fr repeat(5,minmax(0,1fr)); text-align:right; gap:10px; padding:11px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums}
 .pios .budget-line>:first-child {text-align:left; font-weight:500}
@@ -116,7 +116,7 @@ html:has(.pios),body:has(.pios) {min-width:0}
 .pios .stress-table :is(th,td) {padding:10px 4px;border-bottom:1px solid var(--line);white-space:pre-line}
 .pios .stress-table th {font-weight:500;color:var(--muted)}
 .pios .stress-table th:first-child {width:30%;text-align:left}
-.pios .stress-table tbody+tbody {border-top:2px solid #a9b7c2}
+.pios .stress-table tbody+tbody {border-top:2px solid var(--edge)}
 .pios .stress-table td:last-child {color:var(--accent)}
 @media(max-width:520px) {
   .pios .stress-table {font-size:13px}

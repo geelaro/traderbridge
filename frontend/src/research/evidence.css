@@ -10,7 +10,7 @@
 .ev-heading,.ev-column-title {justify-content:space-between}
 .ev-tools,.ev-actions {align-items:flex-end; margin:16px 0}
 .ev-tools small {margin-left:auto; padding-bottom:10px}
-.evidence :is(input:not([type=checkbox]),select,textarea,button:not(.primary-button)) {background:white; color:var(--ink); font:inherit; padding:8px 12px; border:1px solid #b7c9cb; border-radius:6px; min-height:42px; min-width:0; max-width:100%}
+.evidence :is(input:not([type=checkbox]),select,textarea,button:not(.primary-button)) {background:var(--surface); color:var(--ink); font:inherit; padding:8px 12px; border:1px solid var(--edge); border-radius:6px; min-height:42px; min-width:0; max-width:100%}
 .evidence :is(input:not([type=checkbox]),select,textarea) {display:block; margin-top:4px; width:100%}
 .evidence label {display:block; min-width:0; color:var(--muted); max-width:100%}
 .evidence :is(button,summary) {cursor:pointer}
@@ -26,7 +26,7 @@
 .evidence .ev-column-title button {color:var(--accent); display:flex; align-items:center; gap:3px; border:0; padding:6px}
 .ev-empty {margin-top:12px; padding:36px 0; text-align:center; background:var(--wash); color:var(--muted); font-size:13px}
 .evidence button.ev-card {width:100%; text-align:left; margin-top:12px; border-color:var(--line); padding:14px}
-.evidence button.ev-card:hover,.evidence .ev-column-title button:hover {background:#f2faf8}
+.evidence button.ev-card:hover,.evidence .ev-column-title button:hover {background:var(--wash)}
 .ev-card b {color:var(--accent)}
 .ev-card span,.ev-card small {display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden}
 .ev-card span {margin:8px 0; -webkit-line-clamp:5}

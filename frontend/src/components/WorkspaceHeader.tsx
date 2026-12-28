@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BookOpen, BriefcaseBusiness, Building2, ChartNoAxesCombined, ChevronRight,
   ChevronsLeft, ChevronsRight, ClipboardCheck, Compass, FileChartColumn,
-  House, LibraryBig, Menu, Newspaper, PieChart, Settings, ShieldCheck,
+  House, LibraryBig, Menu, Moon, Sun, Newspaper, PieChart, Settings, ShieldCheck,
   Wallet, X, type LucideIcon,
 } from "lucide-react";
 
@@ -37,6 +37,15 @@ const preference = "traderbridge.nav.compact";
 export default function WorkspaceHeader({path, section, suffix, children}: {
   path: string; section: string; suffix: string; children: ReactNode;
 }) {
+  const [dark, setDark] = useState(document.documentElement.dataset.theme === "dark");
+  const ThemeIcon = dark ? Sun : Moon;
+  const themeLabel = dark ? "切换到浅色" : "切换到深色";
+  function toggleTheme() {
+    const next = dark ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    setDark(!dark);
+    try { localStorage.setItem("traderbridge.theme", next); } catch { /* Current tab only. */ }
+  }
   const drawer = useRef<HTMLDialogElement>(null);
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem(preference) === "1"; } catch { return false; }
@@ -78,6 +87,10 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
             className={item.nested ? "sub-link" : undefined}>
             <item.icon size={17} aria-hidden="true"/><span>{item.title}</span>
           </a>)}
+          {name === "系统" && <button type="button" className="theme-toggle" onClick={toggleTheme}
+            aria-label={themeLabel} title={themeLabel}>
+            <ThemeIcon size={17} aria-hidden/><span>{themeLabel}</span>
+          </button>}
         </div>)}
       </nav>
     </>;

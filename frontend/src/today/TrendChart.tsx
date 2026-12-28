@@ -5,7 +5,7 @@ export default function TrendChart({ data }: { data: TrendPoint[] }) {
   return (
     <ResponsiveContainer width="100%" height="100%">
       <LineChart data={data} margin={{ top: 10, right: 8, left: -6, bottom: 0 }}>
-        <CartesianGrid stroke="#dbe4e6" strokeDasharray="3 3" vertical={false} />
+        <CartesianGrid stroke="var(--line)" strokeDasharray="3 3" vertical={false} />
         <ReferenceLine y={0} stroke="#92a8ad" />
         <XAxis dataKey="date" axisLine={false} tickLine={false} minTickGap={34}
           tickFormatter={(value: string) => value.slice(5)} tick={{ fill: "var(--muted)", fontSize: 12, fontWeight: 500 }} />

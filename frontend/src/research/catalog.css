@@ -5,7 +5,7 @@
 .catalog p,.catalog-tools span,.catalog-info small {color:var(--muted); font-size:13px; line-height:1.65}
 .catalog p {margin:8px 0 18px}
 .catalog-tools {margin-bottom:16px}
-.catalog-tools label,.catalog-tools select {border:1px solid #aabfc3; background:white; border-radius:6px; padding:0 12px; min-height:42px; color:var(--muted); font:inherit; min-width:0}
+.catalog-tools label,.catalog-tools select {border:1px solid var(--edge); background:var(--surface); border-radius:6px; padding:0 12px; min-height:42px; color:var(--muted); font:inherit; min-width:0}
 .catalog-tools label {flex-wrap:nowrap; width:min(360px,100%); gap:8px}
 .catalog-tools input {flex:1; min-width:0; border:0; font:inherit; color:var(--ink); outline:none; background:transparent}
 .catalog-tools span {margin-left:auto}
@@ -15,7 +15,7 @@
 .catalog-entry {border-bottom:1px solid var(--line); overflow-wrap:anywhere}
 .catalog-entry summary {cursor:pointer; list-style:none; color:var(--muted)}
 .catalog-entry summary::-webkit-details-marker {display:none}
-.catalog-entry summary:hover,.catalog-entry[open] {background:#f5faf9}
+.catalog-entry summary:hover,.catalog-entry[open] {background:var(--tint)}
 .catalog-entry summary b,.catalog-name {color:var(--ink)}
 .catalog-entry[open] summary > svg {transform:rotate(180deg)}
 .catalog-state.verified,.catalog-info a {color:var(--accent)}

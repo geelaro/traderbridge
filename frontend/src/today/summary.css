@@ -2,7 +2,7 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 20px;
-  background: #fcfdfd;
+  background: var(--wash);
 }
 .today-content .summary-overline time {
   padding-left: 9px;

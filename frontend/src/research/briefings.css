@@ -7,11 +7,11 @@
 .brief-bar {justify-content:space-between}
 .brief-slots,.brief-fields,.briefings dl,.brief-originals {display:grid; gap:16px}
 .brief-slots {grid-template-columns:repeat(2,minmax(0,1fr)); margin:22px 0}
-.briefings button:not(.primary-button),.briefings :is(input,textarea,select) {background:white; color:var(--ink); border:1px solid #b7c9cb; border-radius:6px; padding:8px 12px; min-height:42px; font:inherit; max-width:100%; min-width:0}
+.briefings button:not(.primary-button),.briefings :is(input,textarea,select) {background:var(--surface); color:var(--ink); border:1px solid var(--edge); border-radius:6px; padding:8px 12px; min-height:42px; font:inherit; max-width:100%; min-width:0}
 .briefings .brief-slots button {padding:15px 18px; gap:8px; border:1px solid var(--line)}
 .brief-slots b {font-size:19px; letter-spacing:.02em}
 .brief-slots small {margin-left:auto}
-.briefings button[aria-pressed=true] {background:#eaf8f4; color:#07594f; border-color:var(--accent)}
+.briefings button[aria-pressed=true] {background:var(--tint); color:var(--link); border-color:var(--accent)}
 .briefings :is(button,summary) {cursor:pointer}
 .briefings button:disabled {cursor:default}
 .briefings :is(button,input,select,textarea,summary):focus-visible {outline:2px solid var(--accent); outline-offset:3px}

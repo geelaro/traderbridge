@@ -12,15 +12,15 @@
 }
 .alert-heading h3 { font-size:16px; margin:0; color:var(--ink); }
 .alert-days { max-height:365px; overflow:auto; border-top:1px solid var(--line); }
-.alert-days button { padding:0 10px; width:100%; background:white; border:0; border-bottom:1px solid var(--line); }
+.alert-days button { padding:0 10px; width:100%; background:var(--surface); border:0; border-bottom:1px solid var(--line); }
 .alert-days time { color:var(--ink); font-weight:550; }
 .alert-days button:hover { background:var(--wash); }
-.alert-days button[aria-pressed=true] { background:var(--tint); color:#07594f; }
+.alert-days button[aria-pressed=true] { background:var(--tint); color:var(--link); }
 .alert-days button:focus-visible { outline-offset:-3px; }
-.alert-meter { flex:1; background:#eef2f4; border-radius:4px; }
+.alert-meter { flex:1; background:var(--line); border-radius:4px; }
 .alert-meter span { display:block; background:var(--accent); height:6px; border-radius:inherit; }
 .alert-days button > span:last-child { min-width:44px; text-align:right; }
-.alert-explorer [role=status] { color:#865417; font-size:13px; }
+.alert-explorer [role=status] { color:var(--warning-text); font-size:13px; }
 .alert-explorer pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 @media(max-width:940px) {
   .alert-explorer { grid-template-columns:minmax(0,1fr); gap:16px; }

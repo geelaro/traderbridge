@@ -1,7 +1,7 @@
 .quick-trigger, .quick-input, .quick-search a {
   display:flex; align-items:center; gap:10px; font-size:14px; color:var(--muted);
 }
-.quick-trigger { margin-left:auto; padding:0 10px; height:36px; border-radius:7px; border:1px solid var(--line); background:white; }
+.quick-trigger { margin-left:auto; padding:0 10px; height:36px; border-radius:7px; border:1px solid var(--line); background:var(--surface); }
 .quick-trigger + .header-controls { margin-left:0; }
 .quick-trigger kbd { font-size:12px; padding:2px 4px; background:var(--wash); border-radius:4px; }
 .quick-search { margin: min(14vh,110px) auto auto; padding:0; border:0; border-radius:14px; width:min(540px,94vw); }
@@ -15,7 +15,7 @@
 .quick-search a { padding:10px 12px; min-height:44px; color:var(--ink); border-radius:7px; text-decoration:none; overflow-wrap:anywhere; }
 .quick-search small { margin-left:auto; white-space:nowrap; color:var(--muted); }
 .quick-search a:hover, .quick-trigger:hover { background:var(--wash); }
-.quick-search a[aria-selected=true] { background:#e3f3ef; color:#07594f; }
+.quick-search a[aria-selected=true] { background:var(--tint); color:var(--link); }
 .quick-search p { padding:0 20px; color:var(--muted); font-size:14px; }
 @media(max-width:1000px) {
   .quick-trigger :is(span,kbd) { display:none; }
