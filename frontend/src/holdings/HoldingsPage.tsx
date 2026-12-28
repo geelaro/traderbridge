@@ -1,4 +1,5 @@
 import { useState } from "react";
+import "./positions.css";
 import { Plus } from "lucide-react";
 import { useApiResource } from "../api";
 import type { ViewProps } from "../components/AnalysisView";
@@ -34,6 +35,17 @@ function reference(item?: PositionItem) {
   </>;
 }
 
+function Allocation({value, total}: {value:string|null; total?:string|null}) {
+  const weight = value && Number(total) > 0 ? Number(value) / Number(total) * 100 : null;
+  if (weight == null || !Number.isFinite(weight)) return <small>—</small>;
+  return <small className="allocation">
+    <span className="allocation-track" aria-hidden="true">
+      <span style={{width: Math.min(100, Math.max(0,weight)) + "%"}}/>
+    </span>
+    {percent(weight)}
+  </small>;
+}
+
 function CurrencyGroup({positions, totals, names, signals, loading, edit, account}: {
   positions: Cycle[]; totals?: Totals; names: Map<string,string>;
   signals: Map<string, PositionItem>; loading:boolean; account?:string; edit?:(symbol:string)=>React.ReactNode;
@@ -42,17 +54,17 @@ function CurrencyGroup({positions, totals, names, signals, loading, edit, accoun
   const amount=(n?:string|null)=>exactMoney(n,currency);
   const profit=(n?:string|null)=>cumulative(n,currency);
   const missing=positions.filter(p=>!p.quote).length;
-  return <section className="workspace-section">
+  return <section className="workspace-section currency-positions">
     <SectionHeader title={currency === "CNY" ? "人民币 · CNY" : currency === "USD" ? "美元 · USD" : "币种待核对"} subtitle={positions.length + " 项持仓"} />
     {totals && <MarkTotals totals={totals} currency={currency}/>}
     {!!missing && <p className="ledger-note">{missing} 项缺少有效收盘价，暂不汇总市值、浮动盈亏和累计盈亏。</p>}
     <Records headers={["标的 / 数量", "摊薄成本", "收盘价", "市值 / 币种内占比", "累计盈亏", "策略持仓", "操作"]}
       rows={positions.map(p => [
-        <>{p.symbol} · {decimal(Number(p.quantity))}<small>{names.get(p.symbol)}</small><small>建仓 {p.opened}</small></>,
+        <><strong>{p.symbol}</strong> · {decimal(Number(p.quantity))}<small>{names.get(p.symbol)}</small><small>建仓 {p.opened}</small></>,
         <><strong>{amount(p.adjusted)}</strong><small>均价 {amount(p.average)}</small>
           <small>保本 {amount(p.breakeven)}</small></>,
         <>{p.quote ? decimal(p.quote.close,2) : "—"}<small>{p.quote?.day}</small></>,
-        <>{amount(p.value)}<small>{Number(totals?.value)>0 && p.value ? percent(Number(p.value)/Number(totals?.value)*100) : "—"}</small></>,
+        <><strong>{amount(p.value)}</strong><Allocation value={p.value} total={totals?.value}/></>,
         <><strong>{profit(p.cumulative)}</strong>
           <small>浮动 {profit(p.floating)} {p.floating && Number(p.basis)>0 ? percent(Number(p.floating)/Number(p.basis)*100,2,true) : ""}</small>
           <small>已实现毛盈亏 {profit(p.realized)}</small><small>交易费用 {amount(p.fees)}</small></>,

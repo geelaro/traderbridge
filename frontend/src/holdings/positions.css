@@ -1,0 +1,23 @@
+.currency-positions .records td { font-size: 14px; line-height: 1.55; }
+.currency-positions .records td small { font-size: 12px; margin-top: 3px; font-weight: 400; }
+.currency-positions .records td:first-child strong { font-size: 16px; letter-spacing: -.02em; }
+.currency-positions .records td .allocation { display: flex; align-items: center; gap: 8px; }
+.allocation-track {
+  display: block;
+  width: 56px;
+  height: 5px;
+  border-radius: 3px;
+  background: #e5edec;
+  overflow: hidden;
+}
+.allocation-track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+@media (min-width: 761px) {
+  .currency-positions .records :is(td, th):nth-child(n+2):nth-child(-n+5) { text-align: right; }
+  .currency-positions .allocation { justify-content: flex-end; }
+  .currency-positions .records td:nth-child(6) { padding-left: 18px; }
+}
+@media (max-width: 760px) {
+  .currency-positions .records tbody tr { padding-block: 12px; }
+  .currency-positions .records td:first-child { line-height: 1.45; }
+  .currency-positions .records .holding-actions { justify-content: flex-end; }
+}
