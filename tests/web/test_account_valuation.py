@@ -240,19 +240,60 @@ def test_reference_close_holiday_and_split(monkeypatch):
     position.update(last_day="2025-12-26", reference_split_days=[])
     assert not service._prices(choices, {"GOOGL": position}, None)
 
-def test_combined_prefers_local_close_cache(tmp_path):
+def test_combined_prefers_local_close_cache(portfolio, tmp_path, monkeypatch):
     import sqlite3
-    from api.services.account_valuation import CachedFirst
+    from types import SimpleNamespace
+    from api.dependencies import get_cache
 
+    c, calls = portfolio
+    add(c, "甲", ["GOOGL,2025-02-03,buy,1,100,0", "600519,2025-02-03,buy,2,5,0"])
+    add(c, "乙", ["GOOGL,2025-02-04,buy,1,110,0"])
     path = tmp_path / "prices.db"
+    c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=path)
+    today = date.today()
+    yesterday = (today - timedelta(days=1)).isoformat()
     with sqlite3.connect(path) as db:
         db.execute("CREATE TABLE ohlcv_daily(symbol TEXT,date TEXT,close REAL,source TEXT)")
-        db.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL','2025-12-24',110,'sample')")
+        db.executemany("INSERT INTO ohlcv_daily VALUES (?,?,?,'sample')", [
+            ("GOOGL", yesterday, 120.1234567), ("GOOGL", today.isoformat(), -1),
+            ("GOOGL", (today + timedelta(days=1)).isoformat(), 999),
+            ("600519", (today - timedelta(days=31)).isoformat(), 15),
+        ])
 
-    class Unavailable:
-        def get_daily(self, *args, **kwargs):
-            raise AssertionError("Unexpected provider request")
+    statements = []
+    connect_db = sqlite3.connect
 
-    frame = CachedFirst(path, Unavailable()).get_daily("GOOGL", "2025-12-01", "2025-12-27")
-    assert frame.index[-1].date().isoformat() == "2025-12-24"
-    assert frame["Close"].iloc[-1] == 110
+    def traced(*args, **kwargs):
+        db = connect_db(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    result = c.get(URL).json()
+    assert result["quotes"] == {"GOOGL": {"day": yesterday, "close": 120.123457}}
+    assert result["missing"] == calls == ["600519"]
+    assert len([s for s in statements if "FROM ohlcv_daily" in s]) == 1
+
+    calls.clear()
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO ohlcv_daily VALUES ('600519',?,5,'sample')", (today.isoformat(),))
+    result = c.get(URL).json()
+    assert not result["missing"] and not calls
+    assert result["quotes"]["600519"]["close"] == 5
+
+
+def test_stale_cached_price_does_not_trigger_provider(portfolio, tmp_path):
+    import sqlite3
+    from types import SimpleNamespace
+    from api.dependencies import get_cache
+
+    c, calls = portfolio
+    add(c, "甲", [f"GOOGL,{date.today()},buy,1,100,0"])
+    path = tmp_path / "prices.db"
+    c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=path)
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE ohlcv_daily(symbol TEXT,date TEXT,close REAL,source TEXT)")
+        old = (date.today() - timedelta(days=15)).isoformat()
+        db.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL',?,110,'sample')", (old,))
+    assert c.get(URL).json()["missing"] == ["GOOGL"]
+    assert not calls
