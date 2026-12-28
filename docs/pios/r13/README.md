@@ -131,3 +131,13 @@ pipenv run python scripts/reconcile.py compare sample.recon.db sample.pios.db --
 若本地建账晚于样例中的快照时间，`snapshot` 会提示分户尚未登记。历史模式遇到账户不存在于指定时点、登记和撤销时间异常或所需时间记录无效时返回 2。可用 `--cursor` 单独检查建账后的批次。
 
 两个历史模式都按 SQLite 保存的 UTC 秒末状态还原。截止秒录入的流水计入，截止秒撤销的流水排除，同一秒内的操作先后无法确定。还原依赖本机时钟和保存的登记、撤销记录，不能证明某一事务在当时已经提交。成交日期范围始终由来源快照及 `--timezone` 决定。即使隔天才导入对账单，也不会把次日成交算入上一日。
+
+### 本地文件读取授权演练
+
+对明确指定的本地 JSON 文件，`check` 和 `resume` 可附加 `--grant /path/to/grant.json`。下面是与合成样本匹配的示例，实际使用前按获准时限填写 Unix 秒。
+
+```json
+{"source":"synthetic","account":"sample-A","currency":"USD","access":"read_only","enabled":true,"expires_at":1800000000}
+```
+
+每次读取、重试和保存前重新检查。删除文件、关闭 enabled、到期、账户或币种不符都会停止后续读取，保留此前成功批次。该开关仅约束带参数的本地演练，不替代券商权限。省略参数仍可手工指定文件。不要在授权文件中填写令牌、密码或真实账号。

@@ -691,3 +691,41 @@ def test_manual_entry_during_outage_and_recovery_in_new_processes(tmp_path, monk
     assert process("status")["duplicates"] == 1
     assert process("compare", book, "--alias", "test-A", "--timezone", "America/New_York")["matched"]
     assert book.read_bytes() == before
+
+
+@pytest.mark.parametrize("action", ["check", "resume"])
+def test_file_grant_rechecked_across_page_read(local, monkeypatch, capsys, action):
+    db, source, batch = local
+    path = db.with_name("grant.json")
+    grant = dict(source="fixture", account="A", currency="USD", access="read_only",
+                 expires_at=131, enabled=True)
+    source.write_text(json.dumps(batch))
+    args = [action, str(db), str(source), "--max-age", "10", "--grant", str(path)]
+    load = cli._load
+    reads = []
+
+    def revoke(file, model):
+        value = load(file, model)
+        if file == source:
+            reads.append(file)
+            path.write_text(json.dumps(dict(grant, enabled=False)))
+        return value
+
+    monkeypatch.setattr(cli, "_load", revoke)
+    for override in (None, {"account": "private-other"}, {"access": "trade"},
+                     {"expires_at": 130}, {"enabled": False}, {"currency": "EUR"}):
+        if override:
+            path.write_text(json.dumps(dict(grant, **override)))
+        with pytest.raises(SystemExit) as error:
+            cli.main(args)
+        assert error.value.code == 2
+        assert "private-other" not in capsys.readouterr().err
+        assert not reads
+    path.write_text(json.dumps(grant))
+    with pytest.raises(SystemExit):
+        cli.main(args)
+    assert reads == [source] and sync.status(db)["cursor"] == ""
+    monkeypatch.setattr(cli, "_load", load)
+    path.write_text(json.dumps(grant))
+    assert cli.main(args) == 0
+    assert sync.status(db)["cursor"] == "p1"

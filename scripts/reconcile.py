@@ -19,6 +19,27 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class ReadGrant(Record):
+    source: str
+    account: str
+    currency: str
+    access: Literal["read_only"]
+    expires_at: int = Field(gt=0, lt=2**63)
+    enabled: bool
+
+
+def _authorized(path, scope):
+    """Re-read local consent at every adapter checkpoint, including retries."""
+    if path is None:
+        return True
+    try:
+        grant = _load(path, ReadGrant)
+    except (OSError, ValueError, RecursionError):
+        return False
+    return (grant.enabled and _now() < grant.expires_at
+            and sync.Scope(grant.source, grant.account, grant.currency) == scope)
+
+
 class Position(Record):
     symbol: str
     quantity: str
@@ -101,15 +122,17 @@ def run(args):
     if args.action in ("check", "resume"):
         if args.max_age < 0:
             raise ValueError("快照有效秒数不能为负")
-        # Read only explicitly named local files. There is no remote adapter.
+        def authorized(key):
+            return key == scope and _authorized(args.grant, key)
+
         if args.action == "resume":
             readers = (lambda file=file: _load(file, Batch).page() for file in args.files)
-            return sync.resume(path, scope, lambda key: key == scope, readers, _now, args.max_age, retries=args.retries)
+            return sync.resume(path, scope, authorized, readers, _now, args.max_age, retries=args.retries)
 
         def read_page(key, previous):
             return _load(args.file, Batch).page()
 
-        outcome = sync.advance(path, scope, lambda key: key == scope, read_page, _now, args.max_age, retries=args.retries)
+        outcome = sync.advance(path, scope, authorized, read_page, _now, args.max_age, retries=args.retries)
         return dict(outcome, matched=not outcome["gaps"])
     return dict(result, scope=asdict(scope))
 
@@ -139,12 +162,15 @@ def main(argv=None):
         if name == "resume":
             cmd.add_argument("files", nargs="+", type=Path, help="按同步顺序提供的本地批次 JSON")
         if name in ("check", "resume"):
+            cmd.add_argument("--grant", type=Path, help="额外核对本地只读授权文件，有效期按 Unix 秒")
             cmd.add_argument("--retries", type=int, choices=range(4), default=0,
                              help="每批读取超时或连接中断后的额外重试次数，默认 0，最多 3 次")
             cmd.add_argument("--max-age", type=int, required=True, help="允许的最大快照年龄（秒）")
     args = parser.parse_args(argv)
     try:
         result = run(args)
+    except PermissionError:
+        parser.error("读取权限不足或只读授权已撤销、过期或与账户不符")
     except FileExistsError:
         parser.error("目标已存在，请选择新的核对文件")
     except ValidationError as exc:
