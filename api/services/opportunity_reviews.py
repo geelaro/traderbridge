@@ -78,8 +78,9 @@ def _week(rows, day):
 
 def board(path, source, day=None):
     now = _now()
-    if not path.exists():
-        raise HTTPException(409, "请先在真实持仓登记分户账户")
+    if not path.exists() and not path.is_symlink():
+        return dict(today=now.date(), cases=[], history=[], unavailable=0,
+                    week=_week([], day or now.date()), ledger_present=False)
     with ledger.transaction(path) as db:
         rows = ledger.opportunity_reviews(db)
         cases, unavailable = _cases(db, source, now, rows)

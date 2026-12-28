@@ -25,7 +25,7 @@ type Note = {realized_scenario?:keyof typeof scenarios|null;judgment:keyof typeo
   evidence:string;cause:keyof typeof causes;lesson:string;proposal:string|null};
 type Snapshot = {case:Case;note:Note;day:string};
 type Row = {id:number;version:number;snapshot:Snapshot};
-type Board = {unavailable:number;today:string;cases:Case[];history:Row[];week:{
+type Board = {ledger_present?:boolean;unavailable:number;today:string;cases:Case[];history:Row[];week:{
   start:string;end:string;ids:number[];traded:number;pending:number;proposals:number;
 }};
 const keyOf = (c:Case)=>JSON.stringify([c.opportunity.item.asset_id,c.opportunity.item.horizon,c.opportunity.version]);
@@ -162,6 +162,9 @@ function Panel({refreshKey=0}:{refreshKey?:number}) {
   const {data,loading,error} = useApiResource<Board>("/api/v1/"+root+(week?"?day="+week:""),count+refreshKey);
   if (loading) return <LoadingBlock rows={1}/>;
   if (!data) return <ErrorBlock message={error ?? "复盘不可用"} onRetry={()=>reload(n=>n+1)}/>;
+  if (data.ledger_present === false) return <p>
+    尚未建立分户账本。<a href="/holdings">前往真实持仓登记账户</a>，再回来记录复盘。
+  </p>;
   const subject = data.cases.find(c=>keyOf(c)===selected) ?? data.cases[0];
   const summary = data.week;
   const ids = new Set(summary.ids);
@@ -219,6 +222,11 @@ export function KnowledgePage({refreshKey,onRetry}:{refreshKey:number;onRetry:()
   const {data,loading,error} = useApiResource<Board>("/api/v1/"+root,refreshKey);
   if (loading) return <LoadingBlock rows={2}/>;
   if (!data) return <ErrorBlock message={error ?? "无法读取复盘记录"} onRetry={onRetry}/>;
+  if (data.ledger_present === false) return <section className="evidence learning">
+    <div className="ev-heading"><h2>个人知识库</h2><a href="/wealth">返回投资总览</a></div>
+    <p>投资日记、投资原则和复盘案例保存在分户账本中。</p>
+    <a className="secondary-button" href="/holdings">前往真实持仓登记账户</a>
+  </section>;
   const seen=new Set<string>();
   const sources=data.history.map(r=>{
     const key=keyOf(r.snapshot.case);

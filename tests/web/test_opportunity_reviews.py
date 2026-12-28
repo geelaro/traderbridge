@@ -126,3 +126,33 @@ def test_research_mismatch_preserves_history_and_blocks_only_affected_edits(read
     board = c.get(URL).json()
     assert board["unavailable"] == 2 and not board["cases"] and len(board["history"]) == 3
     assert c.post(URL + "/preview", json=note(short, previous=2)).status_code == 409
+
+
+def test_review_and_notice_feeds_before_account_registration(book):
+    with connect() as client:
+        response = client.get(URL + "?day=2024-02-29")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["ledger_present"] is False
+        assert data["cases"] == data["history"] == data["week"]["ids"] == []
+        assert data["week"]["start"] == "2024-02-26"
+        assert not book.exists()
+        client.auth = READER
+        assert client.get(URL).status_code == 403
+        assert client.get(BASE + "/sim-plans/notices").status_code == 403
+    assert not book.exists()
+
+
+def test_initial_notice_page_does_not_mask_missing_cursor(book):
+    import pytest
+    pytest.importorskip("pios_core")
+    with connect() as client:
+        path = BASE + "/sim-plans/notices"
+        response = client.get(path)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["ledger_present"] is False and not data["events"]
+        assert data["through"] == data["cursor"] == 0 and not data["has_more"]
+        assert client.get(path + "?after=1").status_code == 422
+        assert client.get(path + "?through=1").status_code == 422
+    assert not book.exists()

@@ -184,8 +184,11 @@ def notices(path, plan_id, after=0, through=None):
 def notice_feed(path, after=0, through=None, limit=100):
     """Report transitions across plans without loading their complete histories."""
     core = _notice_core()
-    if not path.exists():
-        raise HTTPException(404, "分户账本不存在")
+    if not path.exists() and not path.is_symlink():
+        if after or through:
+            raise HTTPException(422, "检查编号不存在或超出查询范围")
+        return dict(simulation_only=True, historical=True, after=0, cursor=0,
+                    through=0, has_more=False, events=[], ledger_present=False)
     try:
         with ledger.transaction(path) as db:
             page = ledger.sim_notice_page(db, after, through, limit)
