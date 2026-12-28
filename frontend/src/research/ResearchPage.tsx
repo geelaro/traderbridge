@@ -1,3 +1,4 @@
+import { researchTitles } from "../components/researchTitles";
 import { lazy, Suspense, useState } from "react";
 import type { FormEvent } from "react";
 import { BarChart3, Play, Search } from "lucide-react";
@@ -152,28 +153,28 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
   const path = window.location.pathname.replace(/\/$/, "");
   const history = path === "/research/signals";
   const views = [
-    ["/research/catalog","研究目录",ResearchCatalog],
-    ["/research/briefings","每日简报",Briefings],
-    ["/research/evidence","研究证据",Evidence],
-    ["/research/coverage","宏观与行业",Coverage],
-    ["/research/company","公司深研",Company],
-    ["/research/opportunities","机会池",Opportunities],
-    ["/research/execution","交易执行",Execution],
-    ["/research/reviews","认知复盘",ReviewPage],
-    ["/research/knowledge","个人知识库",KnowledgePage],
-    ["/research","单标回测",SingleResearch],
-    ["/research/portfolio","组合回测",PortfolioResearch],
-    ["/research/signals","历史信号",SignalHistory],
-    ["/research/forward","信号有效性",ForwardReturns],
-    ["/research/analog","历史相似行情",Analog],
-    ["/research/cards","真实持仓复盘卡",DecisionCards],
-    ["/research/brinson","Brinson 归因",Brinson],
-    ["/research/factors","因子归因",Factors],
-    ["/research/monte-carlo","蒙特卡洛",MonteCarlo],
+    ["/research/catalog",ResearchCatalog],
+    ["/research/briefings",Briefings],
+    ["/research/evidence",Evidence],
+    ["/research/coverage",Coverage],
+    ["/research/company",Company],
+    ["/research/opportunities",Opportunities],
+    ["/research/execution",Execution],
+    ["/research/reviews",ReviewPage],
+    ["/research/knowledge",KnowledgePage],
+    ["/research",SingleResearch],
+    ["/research/portfolio",PortfolioResearch],
+    ["/research/signals",SignalHistory],
+    ["/research/forward",ForwardReturns],
+    ["/research/analog",Analog],
+    ["/research/cards",DecisionCards],
+    ["/research/brinson",Brinson],
+    ["/research/factors",Factors],
+    ["/research/monte-carlo",MonteCarlo],
   ] as const;
-  const [active,,View] = views.find(([href])=>href===path) ?? views.find(([href])=>href==="/research")!;
+  const [active,View] = views.find(([href])=>href===path) ?? views.find(([href])=>href==="/research")!;
   return <main className="main-content research-content">
-    <ViewNav title="研究" tabs={Object.fromEntries(views.map(([href,title])=>[href,title]))} active={active} date={props.targetDate}
+    <ViewNav title="研究" tabs={researchTitles} active={active} date={props.targetDate}
       note={history ? "截至当前" : undefined}/>
     <Suspense fallback={<LoadingBlock rows={5}/>}>
       <View {...props}/>

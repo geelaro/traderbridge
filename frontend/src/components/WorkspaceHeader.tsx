@@ -1,3 +1,4 @@
+import QuickSearch from "./QuickSearch";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BookOpen, BriefcaseBusiness, Building2, ChartNoAxesCombined, ChevronRight,
@@ -96,6 +97,7 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
           <BriefcaseBusiness size={15}/>{group.name}<ChevronRight size={14}/>
         </div>
         <div className="workspace-current"><active.icon size={16}/>{active.title}</div>
+        <QuickSearch links={links} suffix={suffix}/>
         {children}
       </div>
     </header>
