@@ -35,6 +35,7 @@ httpx = "*"
 python_version = "3.10"
 
 [scripts]
+feishu-briefing = "python scripts/briefing_send.py"
 feishu-test = "python scripts/briefing_smoke.py"
 install-core = "python -m pip install --no-deps --force-reinstall ./native/bindings/python"
 check-core = "python scripts/check_core.py"

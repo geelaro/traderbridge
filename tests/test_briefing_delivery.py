@@ -673,3 +673,56 @@ def test_local_webhook_pair_keeps_unknown_receipts(local_feishu, tmp_path, monke
     assert calls == [s for _, s in smoke.MESSAGES[:1 if fails else 2]]
     captured = capsys.readouterr()
     assert "unknown" in captured.out and "private-hook" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("channel", ["app", "webhook"])
+def test_manual_release_of_reviewed_edition(local_feishu, tmp_path, monkeypatch, capsys, channel):
+    import json
+    from types import SimpleNamespace
+    from scripts import briefing_send as send
+
+    monkeypatch.setattr(send, "ROOT", tmp_path)
+    monkeypatch.setenv("FEISHU_CHAT_ID", "oc_sample")
+    monkeypatch.setenv("FEISHU_APP_ID", "app")
+    monkeypatch.setenv("FEISHU_APP_SECRET", "private-secret")
+    monkeypatch.setenv("FEISHU_WEBHOOK", "https://open.feishu.cn/open-apis/bot/v2/hook/private")
+    db = tmp_path / "archive.db"
+    save(db)
+    save(db, slot="14:00")
+    base = [str(db), "--channel", channel, "--day", DAY, "--version", "1", "--slot"]
+    before = db.read_bytes()
+    assert send.main(base + ["14:00"]) == 1
+    capsys.readouterr()
+    assert send.main(base + ["08:00"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert db.read_bytes() == before
+    with pytest.raises(SystemExit):
+        send.main(base + ["08:00", "--send", "--confirm", "wrong"])
+    assert db.read_bytes() == before
+    capsys.readouterr()
+    posts = []
+
+    def post(url, **kwargs):
+        if "/auth/" in url:
+            return SimpleNamespace(status_code=200, json=lambda: dict(code=0, tenant_access_token="secret"))
+        posts.append(kwargs["json"])
+        return SimpleNamespace(status_code=200, json=lambda: dict(
+            code=0, data=dict(chat_id="oc_sample", message_id=f"id-{len(posts)}")))
+
+    monkeypatch.setattr(send.requests, "post", post)
+    for slot in ("08:00", "14:00"):
+        assert send.main(base + [slot]) == 0
+        token = json.loads(capsys.readouterr().out)["confirm"]
+        cmd = base + [slot, "--send", "--confirm", token]
+        assert send.main(cmd) == (1 if channel == "webhook" else 0)
+        result = json.loads(capsys.readouterr().out)
+        assert send.main(cmd) == 1
+        if channel == "webhook":
+            assert result["status"] == "unknown"
+            if slot == "08:00":
+                assert send.main(base + ["14:00"]) == 1
+            store.resolve_delivery(db, result["attempt"], "delivered", "receipt-" + slot)
+        captured = capsys.readouterr()
+        assert "private" not in captured.out + captured.err
+    assert len(posts) == 2
+    assert store.audit_delivery_day(db, plan["destination"], DAY)["issues"] == []

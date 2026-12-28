@@ -228,7 +228,7 @@ pipenv run python scripts/optimize.py --apply        # 写回符合条件且无�
 日报基于纽约证券交易所日历，支持节假日和提前收盘，只读取策略持仓和分析结果，不归档信号，不连接实盘账户。重复使用 `--notify` 会重复发送。
 飞书发送需配置 `FEISHU_WEBHOOK`，或同时设置 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_CHAT_ID`。
 
-运行 `pipenv run feishu-test --check` 在本机离线检查渠道。确认配置指向测试群后，运行 `pipenv run feishu-test --send` 发送两条固定测试消息。详见[飞书同一窗口双报测试](docs/local_api.md#飞书同一窗口双报测试)。
+运行 `pipenv run feishu-test --check` 在本机离线检查渠道。确认配置指向测试群后，运行 `pipenv run feishu-test --send` 发送两条固定测试消息。详见[飞书同一窗口双报测试](docs/local_api.md#飞书同一窗口双报测试)。已归档的正式晨报和午报请使用[手动发送命令](docs/local_api.md#手动发送已归档简报)，默认只预检。
 优化默认在最近一期样本外 Sharpe 较正均值下降超过 30% 时提出更新，阈值可用 `--opt-threshold` 调整。
 
 #### 每日收盘归档

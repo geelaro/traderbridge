@@ -351,7 +351,7 @@ def reserve_delivery(path, day, slot, version, destination):
         return _reserve(db, day, slot, version, destination)
 
 
-def prepare_delivery(path, day, slot, version, destination, *, reserve=False):
+def prepare_delivery(path, day, slot, version, destination, *, reserve=False, expected_digest=None):
     """Check one daily handoff. Only explicit reservation changes the local DB."""
     _check_destination(destination)
     if not path.is_file():
@@ -365,6 +365,8 @@ def prepare_delivery(path, day, slot, version, destination, *, reserve=False):
             raise ValueError("请重新确认当日最新版本")
         editions = _verified_editions(db, [(day, key) for key in rows], {})
         _, digest, baseline = editions[day, slot]
+        if expected_digest is not None and expected_digest != digest:
+            raise ValueError("简报内容已变更，请重新核对")
         reason = None
         if item["status"] == "unknown":
             reason = "unknown"

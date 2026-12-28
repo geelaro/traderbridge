@@ -1,73 +1,28 @@
 """Local Feishu connectivity check. Only fixed synthetic messages may be sent."""
 import argparse
 from datetime import datetime, timedelta, timezone
-import hashlib
 import json
-import os
 from pathlib import Path
-import re
 import sqlite3
 import sys
-import uuid
 
 import requests
-from dotenv import dotenv_values
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from analysis.briefing_delta import content_digest
 from data import briefings
 
-BASE = "https://open.feishu.cn/open-apis"
+from scripts.feishu_channel import (
+    ConfigError, app_token, configured_target, send_app, send_hook, target_alias,
+)
+
 SGT = timezone(timedelta(hours=8))
 MESSAGES = (
     ("08:00", "【PIOS 测试 1/2】晨报演练。模拟数据，验证同一窗口投递，无需交易。"),
     ("14:00", "【PIOS 测试 2/2】午报演练。相对测试晨报无新增事件，无需交易。"),
 )
-
-
-def _post(route, **kwargs):
-    response = requests.post(BASE + route, timeout=10, allow_redirects=False, **kwargs)
-    if response.status_code != 200:
-        raise ValueError("飞书请求未确认")
-    body = response.json()
-    if not isinstance(body, dict) or body.get("code") != 0:
-        raise ValueError("飞书未返回成功状态")
-    return body
-
-
-class ConfigError(ValueError):
-    pass
-
-
-def configured_target(channel=None, chat=None):
-    local = dotenv_values(ROOT / ".env", encoding="utf-8-sig")
-
-    def setting(key):
-        return (os.environ.get(key, local.get(key)) or "").strip()
-
-    hook = setting("FEISHU_WEBHOOK")
-    configured = setting("FEISHU_CHAT_ID")
-    if chat is not None and (chat != configured or channel == "webhook"):
-        raise ConfigError("测试窗口与配置不一致")
-    if channel is None:
-        if chat is None and hook and configured:
-            raise ConfigError("配置了两个渠道，请明确指定 --channel app 或 --channel webhook")
-        channel = "webhook" if hook and chat is None else "app"
-    if channel == "webhook":
-        if not re.fullmatch(r"https://open[.]feishu[.]cn/open-apis/bot/v2/hook/[A-Za-z0-9_-]+", hook):
-            raise ConfigError("请检查 FEISHU_WEBHOOK 的飞书机器人地址")
-        return channel, hook, None, None
-    if not re.fullmatch(r"oc_[A-Za-z0-9_-]+", configured):
-        raise ConfigError("请检查 FEISHU_CHAT_ID")
-    for key in ("FEISHU_APP_ID", "FEISHU_APP_SECRET"):
-        if not setting(key):
-            raise ConfigError(f"缺少 {key}")
-    return channel, configured, setting("FEISHU_APP_ID"), setting("FEISHU_APP_SECRET")
-
-
-def target_alias(target):
-    return "test-" + hashlib.sha256(target.encode()).hexdigest()[:24]
 
 
 def _send_pair(path, channel, target_id, app, secret):
@@ -90,13 +45,7 @@ def _send_pair(path, channel, target_id, app, secret):
             claim = briefings.reserve_delivery(*args)
             if not claim["reserved"]:
                 raise ValueError("测试已有尝试，请人工核实")
-            response = requests.post(target_id, timeout=10, allow_redirects=False,
-                                     json={"msg_type": "text", "content": {"text": content}})
-            if response.status_code != 200:
-                raise ValueError("机器人请求未确认")
-            body = response.json()
-            if not isinstance(body, dict) or body.get("code") != 0:
-                raise ValueError("机器人未确认接收")
+            send_hook(target_id, content)
             continue
         preview = briefings.prepare_delivery(*args)
         if preview["reason"] == "already_delivered":
@@ -104,24 +53,13 @@ def _send_pair(path, channel, target_id, app, secret):
         if not preview["ready"]:
             raise ValueError("存在未核实的回执或基线异常")
         if token is None:
-            token = _post("/auth/v3/tenant_access_token/internal",
-                          json={"app_id": app, "app_secret": secret}).get("tenant_access_token")
-            if not isinstance(token, str) or not token:
-                raise ValueError("未取得应用授权")
+            token = app_token(app, secret)
         claim = briefings.prepare_delivery(*args, reserve=True)
         if not claim["reserved"] or claim["digest"] != item["digest"]:
             raise ValueError("预约冲突或内容变化")
-        message = _post(
-            "/im/v1/messages", headers={"Authorization": "Bearer " + token},
-            params={"receive_id_type": "chat_id"},
-            json={"receive_id": target_id, "msg_type": "text",
-                  "content": json.dumps({"text": content}, ensure_ascii=False),
-                  "uuid": str(uuid.uuid5(uuid.NAMESPACE_URL, f"pios-smoke/{destination}/{day}/{slot}"))},
-        ).get("data")
-        if not isinstance(message, dict) or message.get("chat_id") != target_id or not message.get("message_id"):
-            raise ValueError("缺少匹配窗口的消息回执")
+        evidence = send_app(target_id, token, content, f"pios-smoke/{destination}/{day}/{slot}")
         target = briefings.DeliveryTarget(destination, day, slot, 1)
-        briefings.resolve_delivery(path, claim["attempt"], "delivered", message["message_id"], expected=target)
+        briefings.resolve_delivery(path, claim["attempt"], "delivered", evidence, expected=target)
     result = briefings.audit_delivery_day(path, destination, day)
     if channel == "webhook":
         result["accepted_by_webhook"] = 2
@@ -142,7 +80,7 @@ def main(argv=None):
         print(json.dumps(MESSAGES, ensure_ascii=False))
         return 0
     try:
-        channel, target, app, secret = configured_target(args.channel, args.chat_id)
+        channel, target, app, secret = configured_target(ROOT, args.channel, args.chat_id)
         destination = target_alias(target)
         path = args.db.absolute()
         if path.is_symlink() or not path.name.endswith(".smoke.db"):
