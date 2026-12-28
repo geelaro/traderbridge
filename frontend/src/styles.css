@@ -1183,3 +1183,19 @@ div.research-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 760px) {
   .book-valuation { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
 }
+
+.chart-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 0 8px;
+  font: inherit;
+  color: inherit;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+}
+.chart-legend button span { margin: 0; width: 14px; }
+.chart-legend button:hover { background: var(--wash); }
+.chart-legend button[aria-pressed=true] { border-color: var(--edge); background: var(--wash); color: var(--ink); }

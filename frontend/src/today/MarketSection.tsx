@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Activity, AlertTriangle, TrendingUp } from "lucide-react";
 import { money, number, percent, regimeText, riskText, riskTone, shortDate, signedTone } from "../format";
 import type { Benchmark, MarketState } from "../types";
@@ -79,6 +79,7 @@ export default function MarketSection({ data, loading, error, onRetry }: {
   error: string | null;
   onRetry: () => void;
 }) {
+  const [solo, setSolo] = useState<"spy" | "qqq" | null>(null);
   const latest = data?.trend[data.trend.length - 1];
   return (
     <section className="workspace-section market-section" aria-label="市场状态">
@@ -101,14 +102,21 @@ export default function MarketSection({ data, loading, error, onRetry }: {
             <div className="market-chart-area">
               <div className="chart-heading"><TrendingUp size={16} aria-hidden="true" /><span>相对走势</span><small>近 90 根 K 线 · 起点 0%</small></div>
               {data.trend.length > 1 ? (
-                <div className="chart-frame" role="img" aria-label="SPY 与 QQQ 近 90 根 K 线的相对走势">
-                  <Suspense fallback={<div className="chart-loading" />}><TrendChart data={data.trend} /></Suspense>
+                <div className="chart-frame" role="img" aria-label={(solo?.toUpperCase() ?? "SPY 与 QQQ") + " 近 90 根 K 线的相对走势"}>
+                  <Suspense fallback={<div className="chart-loading" />}><TrendChart solo={solo} data={data.trend} /></Suspense>
                 </div>
               ) : <EmptyState title="走势数据不足" />}
               {latest && data.trend.length > 1 && (
                 <div className="chart-legend">
-                  <span className="legend-spy" />SPY <strong>{percent(latest.spy, 1, true)}</strong>
-                  <span className="legend-qqq" />QQQ <strong>{percent(latest.qqq, 1, true)}</strong>
+                  {(["spy", "qqq"] as const).map(key => (
+                    <button key={key} type="button" aria-pressed={solo === key}
+                      aria-label={"单独查看 " + key.toUpperCase()}
+                      title={solo === key ? "恢复对比" : "单独查看 " + key.toUpperCase()}
+                      onClick={() => setSolo(solo === key ? null : key)}>
+                      <span className={"legend-" + key}/>{key.toUpperCase()}
+                      <strong>{percent(latest[key], 1, true)}</strong>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>

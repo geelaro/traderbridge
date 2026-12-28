@@ -1,7 +1,7 @@
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { TrendPoint } from "../types";
 
-export default function TrendChart({ data }: { data: TrendPoint[] }) {
+export default function TrendChart({ data, solo }: { data: TrendPoint[]; solo: "spy" | "qqq" | null }) {
   return (
     <ResponsiveContainer width="100%" height="100%">
       <LineChart data={data} margin={{ top: 10, right: 8, left: -6, bottom: 0 }}>
@@ -13,8 +13,8 @@ export default function TrendChart({ data }: { data: TrendPoint[] }) {
           tick={{ fill: "var(--muted)", fontSize: 12, fontWeight: 500 }} width={48} />
         <Tooltip labelFormatter={(label) => String(label)}
           formatter={(value, name) => [typeof value === "number" ? `${value.toFixed(2)}%` : "—", String(name).toUpperCase()]} />
-        <Line dataKey="spy" name="SPY" type="linear" stroke="var(--accent)" strokeWidth={2.2} dot={false} activeDot={{ r: 4 }} />
-        <Line dataKey="qqq" name="QQQ" type="linear" stroke="var(--qqq)" strokeWidth={2.2} dot={false} activeDot={{ r: 4 }} />
+        <Line hide={solo === "qqq"} dataKey="spy" name="SPY" type="linear" stroke="var(--accent)" strokeWidth={2.2} dot={false} activeDot={{ r: 4 }} />
+        <Line hide={solo === "spy"} dataKey="qqq" name="QQQ" type="linear" stroke="var(--qqq)" strokeWidth={2.2} dot={false} activeDot={{ r: 4 }} />
       </LineChart>
     </ResponsiveContainer>
   );
