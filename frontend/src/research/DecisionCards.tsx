@@ -1,3 +1,4 @@
+import "./timeline.css";
 import { ReviewDay, type Day } from "../holdings/Intraday";
 import { ReviewLedger } from "../holdings/LedgerRows";
 import { useEffect, useRef, useState } from "react";
@@ -104,14 +105,55 @@ function result(value:string|null) {
   return <ToneValue tone={signedTone(Number(value))}>{Number(value)>0?"+":""}{value}</ToneValue>;
 }
 
-function Snapshot({note}:{note:Note}) {
+function Snapshot({note, inTimeline=false}:{note:Note; inTimeline?:boolean}) {
   return <details className="cycle-note">
-    <summary>{note.symbol} · {note.day} · {note.fields.reason}</summary>
+    <summary>{inTimeline ? "复盘" : note.symbol+" · "+note.day} · {note.fields.reason}</summary>
     <p className="ledger-note">保存于 {note.created_at} UTC · {note.legacy?"旧版快照":"周期 #"+note.cycle_id}
       {" · "}数量 {note.quantity} · 成本 {note.basis} · 已实现 {note.realized}
       {note.fees!=null && " · 费用 "+note.fees}</p>
     <Notes note={note}/>
   </details>;
+}
+
+function CycleTimeline({card, rows, asOf}: {card:Card; rows:Entry[]; asOf:string}) {
+  const [expanded, setExpanded] = useState(false);
+  const end = card.closed_on ?? asOf;
+  const days = new Map<string, {orders: Map<string, number>; notes: Note[]}>();
+  function events(day: string) {
+    if (!days.has(day)) days.set(day, {orders: new Map(), notes: []});
+    return days.get(day)!;
+  }
+  events(card.opened);
+  events(end);
+  for (const row of rows) {
+    const orders = events(row.day).orders;
+    const label = kinds[row.kind as AccountKind] ?? row.kind;
+    orders.set(label, (orders.get(label) ?? 0) + 1);
+  }
+  for (const note of card.reviews) events(note.day).notes.push(note);
+  const dates = [...days.keys()].sort().reverse();
+  const limit = 6;
+  return <section className="workspace-section">
+    <SectionHeader title="持仓时间轴" subtitle={`周期 #${card.cycle_id} · ${rows.length} 笔流水 · ${card.reviews.length} 次复盘`}/>
+    <ol className="cycle-events">
+      {dates.map((day,index) => {
+        const {orders, notes} = events(day);
+        return <li key={day} className={!expanded && index >= limit ? "earlier-event" : undefined}>
+          <time dateTime={day}>{day}</time>
+          <div className="cycle-body">
+            <div className="cycle-marks">
+              {day === card.opened && <strong>建仓</strong>}
+              {[...orders].map(([label,count]) => <span key={label}>{label} {count} 笔</span>)}
+              {day === end && <strong>{card.closed_on ? "已清仓" : "持有中"}</strong>}
+            </div>
+            {notes.map(note => <Snapshot key={String(note.legacy)+note.id} note={note} inTimeline/>)}
+          </div>
+        </li>;
+      })}
+    </ol>
+    {dates.length > limit && <button className="text-command timeline-toggle" aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? "收起时间轴" : `查看更早的 ${dates.length-limit} 个日期`}</button>}
+  </section>;
 }
 
 function Review({book,card,saved}:{book:Book;card:Card;saved:()=>void}) {
@@ -142,9 +184,8 @@ function Review({book,card,saved}:{book:Book;card:Card;saved:()=>void}) {
     <section className="workspace-section">
       <SectionHeader title="投资判断" subtitle={latest?"最近复盘 "+latest.day:"暂无复盘"}/>
       {latest?<Notes note={latest}/>:<p className="ledger-note">记录建仓依据、执行偏差与后续结果。</p>}
-      {card.reviews.length>0 && <h3>复盘记录 · {card.reviews.length} 个版本</h3>}
-      {card.reviews.map(n=><Snapshot key={String(n.legacy)+n.id} note={n}/>)}
     </section>
+    <CycleTimeline card={card} rows={rows} asOf={book.target_date}/>
     <section className="workspace-section">
       <SectionHeader title="真实持仓流水" subtitle={"周期 #"+card.cycle_id+" · "+rows.length+" 笔"}/>
       {!book.account && !book.archive && <ReviewLedger ids={ids} revision={book.revision} saved={saved}/>}
