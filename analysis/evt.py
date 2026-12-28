@@ -38,6 +38,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from analysis.returns import clean_returns
+
 
 # ---------------------------------------------------------------------------
 # GPD fit
@@ -63,7 +65,7 @@ def fit_gpd(
     Returns ``None`` if there are fewer than 20 exceedances (insufficient
     for a stable fit) or if the data is degenerate.
     """
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return None
     losses = -r  # positive losses
@@ -200,7 +202,7 @@ def evt_summary(
     from analysis.var import historical_var, conditional_var
     if confidences is None:
         confidences = (0.95, 0.99, 0.995, 0.999)
-    r = _clean(returns)
+    r = clean_returns(returns)
     fit = fit_gpd(r, threshold_quantile)
     rows = []
     for c in confidences:
@@ -229,16 +231,3 @@ def evt_summary(
         "comparison": rows,
         "warning": warning,
     }
-
-
-# ---------------------------------------------------------------------------
-# Internal
-# ---------------------------------------------------------------------------
-
-
-def _clean(returns: pd.Series) -> pd.Series:
-    if returns is None or not isinstance(returns, pd.Series):
-        return pd.Series(dtype=float)
-    r = pd.to_numeric(returns, errors="coerce")
-    r = r.replace([np.inf, -np.inf], np.nan).dropna()
-    return r

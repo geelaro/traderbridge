@@ -22,8 +22,9 @@ Modules
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
+
+from analysis.returns import clean_returns
 
 
 def underwater_curve(returns: pd.Series) -> pd.Series:
@@ -33,7 +34,7 @@ def underwater_curve(returns: pd.Series) -> pd.Series:
     is at that moment.  0 means at a new peak; −20.0 means 20% below the
     most recent peak.
     """
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return pd.Series(dtype=float)
     equity = (1 + r).cumprod()
@@ -61,7 +62,7 @@ def drawdown_episodes(returns: pd.Series) -> pd.DataFrame:
 
     Sorted by ``depth_pct`` ascending (worst first).
     """
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return _empty_episodes_df()
     equity = (1 + r).cumprod()
@@ -155,14 +156,14 @@ def time_to_recover_stats(returns: pd.Series) -> dict:
     if not in_progress.empty:
         # Most recent ongoing episode
         ongoing = in_progress.sort_values("peak_date").iloc[-1]
-        last_idx = _clean(returns).index[-1]
+        last_idx = clean_returns(returns).index[-1]
         out["current_dd_days"] = _days(ongoing["peak_date"], last_idx)
     return out
 
 
 def drawdown_summary(returns: pd.Series, top_n: int = 5) -> dict:
     """One-stop summary: max + average DD, top-N episodes, recovery stats."""
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return {
             "max_drawdown_pct": 0.0,
@@ -191,14 +192,6 @@ def drawdown_summary(returns: pd.Series, top_n: int = 5) -> dict:
 # ---------------------------------------------------------------------------
 # Internal
 # ---------------------------------------------------------------------------
-
-
-def _clean(returns: pd.Series) -> pd.Series:
-    if returns is None or not isinstance(returns, pd.Series):
-        return pd.Series(dtype=float)
-    r = pd.to_numeric(returns, errors="coerce")
-    r = r.replace([np.inf, -np.inf], np.nan).dropna()
-    return r
 
 
 def _days(start, end) -> int:

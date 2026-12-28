@@ -31,9 +31,10 @@ from __future__ import annotations
 
 from typing import Mapping, Optional
 
-import numpy as np
 import pandas as pd
 from scipy import stats
+
+from analysis.returns import clean_returns
 
 
 def historical_var(returns: pd.Series, confidence: float = 0.95) -> float:
@@ -43,7 +44,7 @@ def historical_var(returns: pd.Series, confidence: float = 0.95) -> float:
     if the requested percentile is positive (no loss at that confidence).
     """
     _validate_confidence(confidence)
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return 0.0
     q = r.quantile(1 - confidence)
@@ -53,7 +54,7 @@ def historical_var(returns: pd.Series, confidence: float = 0.95) -> float:
 def parametric_var(returns: pd.Series, confidence: float = 0.95) -> float:
     """Gaussian VaR: −(μ + z·σ) where z is the (1−c) normal quantile."""
     _validate_confidence(confidence)
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty or r.std() == 0:
         return 0.0
     z = stats.norm.ppf(1 - confidence)
@@ -68,7 +69,7 @@ def conditional_var(returns: pd.Series, confidence: float = 0.95) -> float:
     Returns 0.0 if no returns fall in the tail.
     """
     _validate_confidence(confidence)
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return 0.0
     threshold = r.quantile(1 - confidence)
@@ -123,7 +124,7 @@ def var_summary(
     """
     if confidences is None:
         confidences = (0.95, 0.99)
-    r = _clean(returns)
+    r = clean_returns(returns)
     out: dict = {
         "n_obs": int(len(r)),
         "mean": float(r.mean()) if not r.empty else 0.0,
@@ -142,15 +143,6 @@ def var_summary(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-
-
-def _clean(returns: pd.Series) -> pd.Series:
-    """Drop NaN/inf, ensure float dtype.  Robust to caller passing dirty data."""
-    if returns is None or not isinstance(returns, pd.Series):
-        return pd.Series(dtype=float)
-    r = pd.to_numeric(returns, errors="coerce")
-    r = r.replace([np.inf, -np.inf], np.nan).dropna()
-    return r
 
 
 def _validate_confidence(c: float):

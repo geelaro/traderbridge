@@ -44,6 +44,8 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from analysis.returns import clean_returns
+
 # Default periods-per-year for annualisation.  Override per-call as needed.
 PERIODS_DAILY = 252
 PERIODS_WEEKLY = 52
@@ -69,7 +71,7 @@ def sortino_ratio(
     """
     if target is None:
         target = rf
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return 0.0
     excess = r - target
@@ -90,7 +92,7 @@ def sortino_ratio(
 
 def _max_drawdown_pct(returns: pd.Series) -> float:
     """Return MaxDD as a *positive* number in percent (e.g. 25.0 for -25%)."""
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return 0.0
     equity = (1 + r).cumprod()
@@ -101,7 +103,7 @@ def _max_drawdown_pct(returns: pd.Series) -> float:
 
 def _annualised_return_pct(returns: pd.Series, periods: int) -> float:
     """Geometric CAGR in percent."""
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return 0.0
     n = len(r)
@@ -138,7 +140,7 @@ def mar_ratio(
 
     If ``lookback_years`` is None, identical to :func:`calmar_ratio`.
     """
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return 0.0
     if lookback_years is not None and lookback_years > 0:
@@ -159,7 +161,7 @@ def omega_ratio(returns: pd.Series, threshold: float = 0.0) -> float:
     Captures distribution shape Sharpe ignores (tail skew, fat tails).
     Returns inf if there are no returns below the threshold.
     """
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return 0.0
     gains = (r - threshold).clip(lower=0).sum()
@@ -184,8 +186,8 @@ def information_ratio(
     ``active = returns − benchmark_returns`` aligned on index.  Returns
     0.0 if alignment yields no overlap.
     """
-    r = _clean(returns)
-    b = _clean(benchmark_returns)
+    r = clean_returns(returns)
+    b = clean_returns(benchmark_returns)
     if r.empty or b.empty:
         return 0.0
     aligned = pd.concat({"r": r, "b": b}, axis=1).dropna()
@@ -208,7 +210,7 @@ def pain_index(returns: pd.Series) -> float:
     A portfolio that spends 50% of its days at −10% drawdown has a
     pain index of 5.0 (in percent).  Less spike-prone than MaxDD.
     """
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return 0.0
     equity = (1 + r).cumprod()
@@ -242,7 +244,7 @@ def risk_adjusted_summary(
     Sharpe is included alongside Sortino/Calmar/etc. so callers can
     compare side-by-side without two API surfaces.
     """
-    r = _clean(returns)
+    r = clean_returns(returns)
     out: dict = {
         "n_obs": int(len(r)),
         "annual_return_pct": _annualised_return_pct(r, periods),
@@ -265,16 +267,8 @@ def risk_adjusted_summary(
 
 
 def _sharpe_ratio(returns: pd.Series, rf: float, periods: int) -> float:
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty or r.std(ddof=1) == 0:
         return 0.0
     excess = r - rf
     return float(excess.mean() * np.sqrt(periods) / excess.std(ddof=1))
-
-
-def _clean(returns: pd.Series) -> pd.Series:
-    if returns is None or not isinstance(returns, pd.Series):
-        return pd.Series(dtype=float)
-    r = pd.to_numeric(returns, errors="coerce")
-    r = r.replace([np.inf, -np.inf], np.nan).dropna()
-    return r
