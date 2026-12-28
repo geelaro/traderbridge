@@ -125,7 +125,8 @@
 | 任务 | 从哪里开始 |
 |---|---|
 | 修改页面 | `frontend/src/App.tsx` 管理导航和日期；业务页面按下表分目录，通用组件在 `components/` |
-| 新增或修改接口 | `api/main.py` 注册路由和前端资源，`api/dependencies.py` 提供行情、缓存和配置 |
+| 新增或修改接口 | `api/main.py` 注册路由和前端资源，`api/dependencies.py` 提供行情、配置、缓存和分户访问校验 |
+| 金融计算内核 | [native/](native/README.md) 下的 `crates/` 实现新增计算，`bindings/python/` 提供 `pios_core`；日线网格保留独立进程 |
 | 调整数据处理 | `api/services/` 组合数据，`analysis/` 做纯计算，`data/` 负责行情与 SQLite |
 | 开发策略与回测 | `strategy/` 策略，`engine/` 回测与优化，`utils/` 共享工具 |
 | 日常扫描和交易 | `scripts/daily_scan.py` 扫描；`live_trader.py`、`live/`、`broker/` 独立于网页运行 |
@@ -136,7 +137,13 @@
 |---|---|---|---|
 | 今日 | [today/](frontend/src/today/) | [today.py](api/routes/today.py) | [today.py](api/schemas/today.py) |
 | 真实持仓 | [holdings/](frontend/src/holdings/) | [holdings.py](api/routes/holdings.py) | [holdings.py](api/schemas/holdings.py) |
-| 研究 | [research/](frontend/src/research/) | [research.py](api/routes/research.py) | [research.py](api/schemas/research.py) |
+| 分户与流水 | [holdings/](frontend/src/holdings/) | [accounts.py](api/routes/accounts.py) | [accounts.py](api/schemas/accounts.py) |
+| 财富、资金与预算 | [wealth/](frontend/src/wealth/) | [wealth.py](api/routes/wealth.py) | [wealth.py](api/schemas/wealth.py)、[budget.py](api/schemas/budget.py) |
+| 研究与回测 | [research/](frontend/src/research/) | [research.py](api/routes/research.py) | [research.py](api/schemas/research.py) |
+| 简报、证据与机会 | [research/](frontend/src/research/) | [research_records.py](api/routes/research_records.py) | [briefings.py](api/schemas/briefings.py)、[evidence.py](api/schemas/evidence.py) |
+| 持仓复盘 | [research/](frontend/src/research/) | [decision_cards.py](api/routes/decision_cards.py) | [holdings.py](api/schemas/holdings.py) |
+| 决策、复盘与日志 | [research/](frontend/src/research/) | [decisions.py](api/routes/decisions.py) | [decisions.py](api/schemas/decisions.py)、[journal.py](api/schemas/journal.py) |
+| 模拟计划与成交 | [research/](frontend/src/research/) | [simulation.py](api/routes/simulation.py) | [sim_plans.py](api/schemas/sim_plans.py)、[sim_orders.py](api/schemas/sim_orders.py) |
 | 绩效 | [performance/](frontend/src/performance/) | [performance.py](api/routes/performance.py) | [performance.py](api/schemas/performance.py) |
 | 风控 | [risk/](frontend/src/risk/) | [risk.py](api/routes/risk.py) | [risk.py](api/schemas/risk.py) |
 | 设置 | [settings/](frontend/src/settings/) | [settings.py](api/routes/settings.py) | [settings.py](api/schemas/settings.py) |

@@ -59,7 +59,7 @@ def test_api_does_not_import_ui_or_trading_layers():
 def test_account_routes_require_owner_except_local_setup():
     from fastapi.routing import iter_route_contexts
 
-    from api.routes.accounts import owner_book
+    from api.dependencies import owner_book
     from api.services.local_actions import require_local
 
     for route in iter_route_contexts(app.routes):
@@ -71,3 +71,16 @@ def test_account_routes_require_owner_except_local_setup():
             assert require_local in guards, route.path
         if route.path != "/api/v1/accounts/setup":
             assert owner_book in guards, route.path
+
+
+def test_fixed_account_actions_precede_dynamic_import_routes():
+    from fastapi.routing import iter_route_contexts
+
+    prefix = "/api/v1/accounts/"
+    paths = [route.path for route in iter_route_contexts(app.routes)
+             if (route.path or "").startswith(prefix) and "POST" in route.original_route.methods]
+    for action in ("preview", "confirm", "undo"):
+        generic = paths.index(prefix + "{account}/" + action)
+        for index, path in enumerate(paths):
+            if "{" not in path and path.endswith("/" + action) and path.count("/") == 5:
+                assert index < generic, path
