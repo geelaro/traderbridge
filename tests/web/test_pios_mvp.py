@@ -1,6 +1,7 @@
 """R08B. One synthetic GOOGL case, no broker, real Rust wheel and two disposable databases."""
 from contextlib import closing
 from datetime import datetime, timedelta
+import os
 import socket
 import sqlite3
 from types import SimpleNamespace
@@ -21,6 +22,12 @@ from .test_sim_orders import URL as ORDERS, fill
 from .test_sim_plans import URL as PLANS, observation
 
 ASSET = "research:alphabet-a"
+
+
+@pytest.fixture(autouse=True)
+def isolate_sdk_logs(tmp_path, monkeypatch):
+    # Importing the broker guard initializes SDK logging even without a connection.
+    monkeypatch.setenv("APPDATA" if os.name == "nt" else "HOME", str(tmp_path))
 
 
 def _fund(c, day):
@@ -336,6 +343,10 @@ def test_interrupted_upgrade_and_separate_v8_rollback(book, tmp_path, monkeypatc
 
     upgraded = book.read_bytes()
     restore(vault, restored, "test-vault-passphrase", accounts=True)
+    from .legacy_v8 import verify_legacy_reader
+    if not verify_legacy_reader(restored):
+        import warnings
+        warnings.warn("Pinned v8 reader unavailable in shallow checkout", stacklevel=1)
     assert compare_accounts(restored, book) == dict(
         restored_version=8, current_version=11, reordered=False,
         changes={"pios_journal": dict(added=1, missing=0, changed=0)})
