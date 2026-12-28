@@ -1,0 +1,42 @@
+.research-picker { position: relative; }
+.research-picker button, .research-options a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  color: var(--ink);
+  background: white;
+  font-size: 14px;
+  text-decoration: none;
+}
+.research-picker button { border: 1px solid var(--line); font-weight: 600; }
+.research-picker button span {
+  padding-left: 12px;
+  margin-left: 8px;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.research-options {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(740px, 69vw);
+  max-height: 65dvh;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 8px 28px #14263014;
+  z-index: 12;
+}
+.research-options strong { display: block; padding: 6px 12px 10px; font-size: 12px; color: var(--muted); }
+.research-picker button:hover, .research-options a:hover { background: var(--wash); }
+.research-options a[aria-current] { color: #07594f; background: var(--tint); font-weight: 600; }
+@media (max-width: 940px) { .research-picker { display: none; } }
