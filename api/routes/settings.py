@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, Request
 
 from api.dependencies import get_cache, get_config
@@ -21,6 +23,12 @@ def configuration(config: dict = Depends(get_config)) -> dict:
             "scanner", "orphan", "market_state", "risk", "alerts",
         ) if key in config},
     }
+
+
+@router.get("/config/watchlist/trends")
+def watchlist_trends(config: dict = Depends(get_config), cache=Depends(get_cache)) -> dict[str, list[tuple[str, float]]]:
+    symbols = [item["symbol"] for item in config.get("watchlist", [])]
+    return cache.recent_closes(symbols, date.today())
 
 
 @router.post("/config/watchlist", dependencies=[Depends(actions.require_local)])

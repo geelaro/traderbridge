@@ -309,6 +309,23 @@ class _CacheBase:
 class OhlcvCache(_CacheBase):
     """OHLCV daily cache with incremental-update helpers."""
 
+    def recent_closes(self, symbols: list[str], through: date) -> dict[str, list[tuple[str, float]]]:
+        """Read bounded series using the symbol/date index without a provider fetch."""
+        sql = """
+            SELECT date, close FROM ohlcv_daily
+            WHERE symbol = ? AND date <= ? AND typeof(close) IN ('real','integer')
+              AND close > 0 AND close < ?
+            ORDER BY date DESC LIMIT 30
+        """
+        with self._lock:
+            self.init_schema()
+            return {
+                symbol: [(day, price) for day, price in reversed(
+                    self.conn.execute(sql, (symbol.upper(), through.isoformat(), float("inf"))).fetchall()
+                )]
+                for symbol in dict.fromkeys(symbols)
+            }
+
     # -- load ---------------------------------------------------------------
 
     def load(

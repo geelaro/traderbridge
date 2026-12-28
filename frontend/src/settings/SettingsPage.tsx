@@ -1,3 +1,4 @@
+import Sparkline from "./Sparkline";
 import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { submitLocal, useApiResource } from "../api";
@@ -73,6 +74,7 @@ export default function SettingsPage({refreshKey,onRetry}:{refreshKey:number;onR
   const [query,setQuery] = useState("");
   const [selected,setSelected] = useState("");
   const {data,loading,error} = useApiResource<Config>("/api/v1/config",refreshKey);
+  const trends = useApiResource<Record<string,[string,number][]>>("/api/v1/config/watchlist/trends",refreshKey);
   const rows = data?.watchlist.filter(item=>[item.symbol,item.name,item.active,...(item.monitor ?? [])]
     .join(" ").toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const strategy = data?.strategy_names.includes(selected) ? selected : data?.strategy_names[0] ?? "";
@@ -84,7 +86,9 @@ export default function SettingsPage({refreshKey,onRetry}:{refreshKey:number;onR
       <SectionHeader title="观察列表" subtitle={rows.length+" / "+data.watchlist.length}>
         <label className="search-field"><Search size={15}/><input type="search" aria-label="搜索观察列表" placeholder="标的、名称或策略" value={query} onChange={e=>setQuery(e.target.value)}/></label>
       </SectionHeader>
-      <Records key={query} headers={["标的","名称","主策略","监控策略","操作"]} rows={rows.map(item=>[item.symbol,item.name,item.active,item.monitor?.join(" · ") || "—",
+      {trends.error && <p role="status">本地走势暂不可用，仍可编辑观察列表。</p>}
+      <Records key={query} headers={["标的","名称","收盘走势 · 近 30 根","主策略","监控策略","操作"]} rows={rows.map(item=>[item.symbol,item.name,
+        trends.loading ? "读取中…" : <Sparkline series={trends.data?.[item.symbol]}/>,item.active,item.monitor?.join(" · ") || "—",
         <button className="icon-button" title={"编辑 "+item.symbol} aria-label={"编辑 "+item.symbol}
           disabled={!data.revision || Array.isArray(item.active)} onClick={()=>setEditing(item)}><Pencil size={15}/></button>])} />
       {editing !== undefined && <WatchEditor config={data} entry={editing} close={saved=>{
