@@ -4,7 +4,7 @@
 
 | 入口 | 用途 | 安装与检查 |
 |---|---|---|
-| [pios_core](bindings/python/Cargo.toml) | 由 Python 加载的 PyO3 扩展，支持持仓、资金、估值、组合风险、研究和模拟执行 | 当前构建 0.25.0，`API_VERSION=1`；运行 `pipenv run check-core` |
+| [pios_core](bindings/python/Cargo.toml) | 由 Python 加载的 PyO3 扩展，支持持仓、资金、估值、组合风险、研究和模拟执行 | 当前构建 0.26.0，`API_VERSION=1`；运行 `pipenv run check-core` |
 | [daily_grid](daily_grid/README.md) | 独立的日线 MACD/KDJ 网格训练进程，显式选择 `backend="rust"` | 另行构建 release 二进制；安装 wheel 不会安装这个程序 |
 
 ### 更新手工持仓与复盘内核
@@ -47,7 +47,7 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.25.0
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.26.0
 pipenv run check-core
 pipenv run pytest tests/test_check_core.py tests/test_company_prices.py tests/web/test_account_valuation.py tests/web/test_auto_wealth.py tests/web/test_portfolio_performance.py -q
 ```
@@ -133,3 +133,5 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 0.19.0 增加 `holding_summary(entries, closes)`，每次仅允许同一账本的单个标的。结果包含 `cycles`、历史 `historical`、当前 `current` 及全部 `combined`。先累加未舍入数值，最后舍入至分，因此明细显示值之和可能与合计相差一分。缺少报价不影响已清仓结果。退回 0.18.0 后手工持仓页仍可使用，周期复盘不可用。旧版备份工具不包含新增的复盘快照，回退前务必用新版完成备份及试恢复。
 
 0.25.0 新增 `candidate_risk(capital, values, prices, window, candidate, limit)`。金额和收盘价使用六位小数精度的十进制字符串。窗口取 20 或 60，价格列数为窗口加一。候选索引从零开始，未持有时传 None。上限传百分数文本，例如 "10" 表示 10%，关闭时传 None。返回年化波动率、上限减波动率、候选标的风险贡献占比（均为比例）以及是否超限。比较使用未舍入的波动率。
+
+0.26.0 新增 `vix_market` 与 `vix_simulation`。前者以同日历的可空收盘序列计算跨档、变化率、百分位和 SPY 背景，PyO3 的阶段字节序列在接口层转为整数列表。后者以同币种定标金额比较原仓、优先偿债、保留现金，压力损失减少额向下取至百万分之一。现金比例使用同一净资产分母。两者均无交易或账本副作用。

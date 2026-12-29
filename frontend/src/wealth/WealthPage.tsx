@@ -8,6 +8,7 @@ import { Account, Book, Item, kinds, Plan, PlanEditor, targets } from "./PlanEdi
 import "./wealth.css";
 const ContributionPanel = loadView(() => import("./ContributionPanel"));
 const ExposurePanel = loadView(() => import("./ExposurePanel"));
+const VixPanel = loadView(() => import("./VixPanel"));
 const BudgetPanel = loadView(() => import("./BudgetPanel"));
 
 type Amount = string|null;
@@ -96,7 +97,7 @@ function Strategy({r,plan,accounts}:{r:Result;plan:Plan|null;accounts:Account[]}
 export default function WealthPage() {
   const [refresh,reload]=useState(0);
   const [version,history]=useState(0);
-  const [view,show]=useState<"home"|"strategy"|"edit"|"preview"|"budget"|"exposure"|"contribution">("home");
+  const [view,show]=useState<"home"|"strategy"|"edit"|"preview"|"budget"|"exposure"|"vix"|"contribution">("home");
   const [draft,edit]=useState<Plan|null>(null);
   const [preview,review]=useState<{result:Result;token:string}|null>(null);
   const [busy,setBusy]=useState(false);
@@ -141,12 +142,13 @@ export default function WealthPage() {
         <a href="/research/execution">交易执行</a><a href="/research/reviews">认知复盘</a>
         <a href="/research/knowledge">个人知识库</a>
       </nav>
-      <div className="w-row"><div><h1 ref={title} tabIndex={-1}>{{home:"投资总览",contribution:"风险贡献",budget:"组合风险预算",exposure:"ETF 穿透",strategy:"财富战略",edit:"管理资产与目标",preview:"核对估值与目标"}[view]}</h1>
-        {r && view!=="contribution" && view!=="budget" && view!=="exposure" && view!=="edit" && <small>{version||view==="preview"?"手工估值 · "+r.day+" · "+r.base:"已登记资产 · 自动估值 · "+r.base}{view==="preview"?" · 尚未保存":version?" · 历史快照 V"+version:book?.version?" · 沿用方案 V"+book.version+"（"+book.settings_day+"）":""}</small>}</div>
+      <div className="w-row"><div><h1 ref={title} tabIndex={-1}>{{home:"投资总览",vix:"VIX 与逆周期仓位",contribution:"风险贡献",budget:"组合风险预算",exposure:"ETF 穿透",strategy:"财富战略",edit:"管理资产与目标",preview:"核对估值与目标"}[view]}</h1>
+        {r && view!=="vix" && view!=="contribution" && view!=="budget" && view!=="exposure" && view!=="edit" && <small>{version||view==="preview"?"手工估值 · "+r.day+" · "+r.base:"已登记资产 · 自动估值 · "+r.base}{view==="preview"?" · 尚未保存":version?" · 历史快照 V"+version:book?.version?" · 沿用方案 V"+book.version+"（"+book.settings_day+"）":""}</small>}</div>
         {view==="home" && <button className="w-primary" onClick={()=>navigate(true)}>财富战略 →</button>}
         {view==="strategy" && book && !version && !!book.accounts.length && <button className="w-primary" onClick={()=>{edit(book.plan);show("edit")}}>管理资产与目标</button>}
       </div>
       {view==="strategy" && <div className="w-actions">
+        {!version && <button onClick={()=>show("vix")}>VIX 与逆周期仓位 →</button>}
         {!version && <button onClick={()=>show("contribution")}>风险贡献 →</button>}
         {!version && <button className="budget-link" onClick={()=>show("budget")}>组合风险预算 →</button>}
         {!!book?.version && <button onClick={()=>show("exposure")}>ETF 穿透 →</button>}
@@ -155,7 +157,9 @@ export default function WealthPage() {
         {version>0 && data && <small>保存于 {data.saved_at} UTC</small>}</div>}
       {(live.loading||prior.loading) && <p role="status">正在读取账本…</p>}
       {(live.error||prior.error) && <p role="alert">{live.error||prior.error} <button onClick={()=>reload(n=>n+1)}>重试</button></p>}
-      {view==="contribution"?<ContributionPanel back={()=>navigate(true)} budget={()=>show("budget")}/>:
+      {view==="home" && <VixPanel open={()=>show("vix")}/>}
+      {view==="vix"?<VixPanel back={()=>navigate(true)} budget={()=>show("budget")}/>:
+       view==="contribution"?<ContributionPanel back={()=>navigate(true)} budget={()=>show("budget")}/>:
        view==="exposure" && book?<ExposurePanel version={version||book.version} back={()=>show("strategy")}/>:
        view==="budget"?<BudgetPanel back={()=>navigate(true)}/>:data && book && r && (view==="edit"?
         <PlanEditor book={book} draft={draft} submit={save} cancel={()=>navigate(true)} busy={busy}/>:

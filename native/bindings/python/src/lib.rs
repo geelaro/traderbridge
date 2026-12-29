@@ -3,6 +3,8 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(vix_market, module)?)?;
+    module.add_function(wrap_pyfunction!(vix_simulation, module)?)?;
     module.add_function(wrap_pyfunction!(candidate_risk, module)?)?;
     module.add_function(wrap_pyfunction!(risk_contribution, module)?)?;
     module.add_function(wrap_pyfunction!(broker_portfolio, module)?)?;
@@ -772,4 +774,14 @@ fn currency_assets(
 ) -> PyResult<(Vec<pios_risk::holding_cycles::AccountAssets>, pios_risk::holding_cycles::AccountAssets)> {
     py.detach(move || pios_risk::holding_cycles::currency_assets(books))
         .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn vix_market(vix: Vec<Option<String>>, spy: Vec<Option<String>>) -> PyResult<pios_risk::vix::Market> {
+    pios_risk::vix::market(&vix, &spy).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn vix_simulation(fields: Vec<String>, stress_pct: &str) -> PyResult<Vec<Vec<String>>> {
+    pios_risk::vix::simulate(&fields, stress_pct).map_err(PyValueError::new_err)
 }

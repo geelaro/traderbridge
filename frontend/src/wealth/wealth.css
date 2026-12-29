@@ -171,3 +171,11 @@ html:has(.pios),body:has(.pios) {min-width:0}
 .candidate-risk th:first-child { text-align: left; width: 40%; }
 .candidate-risk th[colspan] { font-size: 12px; background: #8999aa0d; }
 .candidate-risk .over { color: var(--red, #bd4040); }
+
+.vix-scroll { overflow-x: auto; }
+.vix-comparison table { table-layout: auto; }
+.vix-comparison td, .vix-comparison th { white-space: nowrap; overflow-wrap: normal; }
+.vix-comparison th:first-child { width: auto; }
+@media(max-width: 480px) {
+  .vix-comparison table { font-size: 12px; }
+}

@@ -10,6 +10,7 @@ pub mod performance;
 pub mod research;
 pub mod sim_notices;
 pub mod stress;
+pub mod vix;
 use pios_types::{Money, RiskPercent};
 
 pub struct LongPlan {

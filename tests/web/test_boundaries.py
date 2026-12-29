@@ -10,7 +10,7 @@ def test_only_explicit_non_trading_writes():
     account_actions = (
         "", "/setup", "/assign", "/{account}/preview", "/{account}/confirm", "/{account}/undo",
         "/{account}/cycles", "/{account}/intraday", "/funds/preview", "/funds/confirm", "/funds/undo",
-        "/wealth/preview", "/wealth/confirm", "/wealth/exposure", "/wealth/risk-contribution/exposure", "/wealth/stress/preview",
+        "/wealth/vix/simulate", "/wealth/preview", "/wealth/confirm", "/wealth/exposure", "/wealth/risk-contribution/exposure", "/wealth/stress/preview",
         "/wealth/stress/confirm", "/budget/preview", "/budget/confirm", "/decisions/size",
         "/decisions/preview", "/decisions/confirm", "/opportunity-reviews/preview",
         "/opportunity-reviews/confirm", "/sim-orders/preview", "/sim-orders/confirm",

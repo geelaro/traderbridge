@@ -11,7 +11,8 @@ from api.schemas.budget import Change
 from api.schemas.exposure import Exposure, RiskExposure
 from api.schemas.stress import Scenario, Decision as StressDecision
 from api.schemas.wealth import Proposal
-from api.services import risk_contribution
+from api.schemas.vix import Simulation
+from api.services import risk_contribution, vix
 from api.services import budget, exposure, funds, local_actions, portfolio_performance, stress, wealth
 
 router = APIRouter()
@@ -51,6 +52,16 @@ def portfolio_report(benchmark: Literal["SPY", "QQQ", "SMH"] = "SPY", start: dat
 @router.post("/wealth/risk-contribution/exposure", dependencies=local_write)
 def underlying_risk(body: RiskExposure, path=Depends(owner_book), cache=Depends(get_cache)):
     return risk_contribution.report(path, cache.db_path, disclosure=body)
+
+
+@router.get("/wealth/vix")
+def vix_overview(path=Depends(owner_book), cache=Depends(get_cache)):
+    return vix.overview(path, cache.db_path)
+
+
+@router.post("/wealth/vix/simulate", dependencies=local_write)
+def vix_scenario(body: Simulation, path=Depends(owner_book), cache=Depends(get_cache)):
+    return vix.simulate(path, cache.db_path, body)
 
 
 @router.get("/wealth/risk-contribution")
