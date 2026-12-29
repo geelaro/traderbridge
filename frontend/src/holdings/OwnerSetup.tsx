@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { submitLocal } from "../api";
 
-export function OwnerSetup() {
+export default function OwnerSetup() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 

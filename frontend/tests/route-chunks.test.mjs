@@ -53,6 +53,7 @@ test("research loads independent views only when selected", () => {
 test("secondary panels stay out of their parent page bundles", () => {
   checkRoutes("index.html", ["src/today/TodayPage.tsx"]);
   for (const [folder, pages] of [
+    ["holdings", ["FundsPanel", "ImportLab", "OwnerSetup"]],
     ["risk", ["RiskAnalytics", "RiskReport", "WhatIf"]],
     ["performance", ["Decisions", "Operations"]],
     ["wealth", ["BudgetPanel", "ExposurePanel"]],

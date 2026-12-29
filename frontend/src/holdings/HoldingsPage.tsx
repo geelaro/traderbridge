@@ -1,3 +1,4 @@
+import { loadView } from "../components/loadView";
 import { SymbolButton } from "../components/SymbolDrawer";
 import { useState } from "react";
 import "./positions.css";
@@ -9,15 +10,17 @@ import { ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
 import { percent, positionActionText } from "../format";
 import type { PositionItem, PositionsResponse } from "../types";
 import { decimal, type Book } from "./book";
-import { ImportLab } from "./ImportLab";
 import { EntryDialog } from "./EntryDialog";
 import { LedgerRows } from "./LedgerRows";
 import { Intraday } from "./Intraday";
 import type {Account} from "./AccountEditor";
-import { OwnerSetup } from "./OwnerSetup";
 import { AccountPortfolio } from "./AccountPortfolio";
 
 import { MarkTotals, exactMoney, cumulative, type Totals } from "./Valuation";
+
+const ImportLab = loadView(() => import("./ImportLab"));
+const OwnerSetup = loadView(() => import("./OwnerSetup"));
+
 
 type Cycle = Totals & {
   symbol:string;currency:string;quantity:string;opened:string;entry_ids:number[];sales:[number,string][];

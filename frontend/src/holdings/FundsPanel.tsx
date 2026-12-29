@@ -210,7 +210,7 @@ function FundDialog({ accounts, report, initial, close, saved }: {
   </dialog>;
 }
 
-export function FundsPanel({ accounts, refreshKey, onRetry }: {
+export default function FundsPanel({ accounts, refreshKey, onRetry }: {
   accounts: Account[]; refreshKey: number; onRetry: () => void;
 }) {
   const [version, setVersion] = useState(0);
@@ -263,28 +263,28 @@ export function FundsPanel({ accounts, refreshKey, onRetry }: {
     <details className="fund-section">
       <summary>现金与负债明细</summary>
       {!filter && <Records headers={["币种", "账面现金合计", "未偿负债合计", "累计外部净流入"]}
-        empty="暂无已登记余额" rows={data.totals.map(t =>
-          [t.currency, amount(t.cash), amount(t.debt), amount(t.external)])}/>}
-      <Records headers={["账户", "币种", "期初日", "账面现金", "未偿负债", "外部净流入"]} rows={balances.map(b =>
-        [name(b.account_id), b.currency, b.since, amount(b.cash), amount(b.debt), amount(b.external)])}/>
+        empty="暂无已登记余额" rows={data.totals} renderRow={t =>
+          [t.currency, amount(t.cash), amount(t.debt), amount(t.external)]}/>}
+      <Records headers={["账户", "币种", "期初日", "账面现金", "未偿负债", "外部净流入"]} rows={balances} renderRow={b =>
+        [name(b.account_id), b.currency, b.since, amount(b.cash), amount(b.debt), amount(b.external)]}/>
     </details>
     {!!pending.length && <section className="fund-section">
       <SectionHeader title="未计入余额的成交" subtitle="缺期初、币种待核对或早于期初"/>
       <Records headers={["账户", "日期", "币种", "标的", "净额", "来源编号"]}
-        rows={pending.map(r => [name(r.account_id), r.day, r.currency, r.symbol, amount(r.amount), r.external_id])}/>
+        rows={pending} renderRow={r => [name(r.account_id), r.day, r.currency, r.symbol, amount(r.amount), r.external_id]}/>
     </section>}
     <section className="fund-section">
       <SectionHeader title="资金流水" subtitle="对账差额为当日快照减账本"/>
       <Records key={filter} headers={["日期", "账户 / 币种", "类型", "现金变动", "负债变动", "余额 / 负债", "来源编号"]}
-        rows={rows.map(r => [r.day, <>{name(r.account_id)}<small>{r.currency}</small></>,
+        rows={rows} renderRow={r => [r.day, <>{name(r.account_id)}<small>{r.currency}</small></>,
           <>{descriptions[r.kind]}<small>{r.symbol ?? (r.peer ? name(r.peer) : null)}</small>{gap(r)}</>,
           amount(r.amount), amount(r.debt_change), <>{amount(r.cash)}<small>{amount(r.debt)}</small></>,
-          <>{r.external_id}{r.source_line && <small>持仓第 {r.source_line} 行</small>}</>])}/>
+          <>{r.external_id}{r.source_line && <small>持仓第 {r.source_line} 行</small>}</>]}/>
     </section>
     {!!cancelled.length && <details className="fund-section"><summary>已撤销资金记录（{cancelled.length}）</summary>
       <Records headers={["日期", "账户", "类型", "金额", "来源编号", "撤销时间 UTC"]}
-        rows={cancelled.map(r => [r.day, name(r.account_id), descriptions[r.kind], r.amount + " " + r.currency,
-          r.external_id, r.undone_at])}/>
+        rows={cancelled} renderRow={r => [r.day, name(r.account_id), descriptions[r.kind], r.amount + " " + r.currency,
+          r.external_id, r.undone_at]}/>
     </details>}
   </div>;
 }

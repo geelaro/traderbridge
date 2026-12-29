@@ -18,7 +18,7 @@ type Preview = {
 const sample = "external_id,symbol,day,kind,quantity,price,fee\n" +
   "demo-1,GOOGL,2025-02-03,opening,10,50,0\ndemo-2,GOOGL,2025-02-04,sell,2,60,1\n";
 
-export function ImportLab() {
+export default function ImportLab() {
   const [account, setAccount] = useState("A");
   const [busy, setBusy] = useState(false);
   return <section className="workspace-section import-lab">

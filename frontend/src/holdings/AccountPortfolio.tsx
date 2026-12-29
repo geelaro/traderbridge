@@ -1,3 +1,4 @@
+import { loadView } from "../components/loadView";
 import { useState } from "react";
 import { ChevronDown, FileUp, Plus, Search } from "lucide-react";
 import { useApiResource } from "../api";
@@ -7,8 +8,10 @@ import { signedTone } from "../format";
 import { decimal, accountKinds as kinds, type AccountKind as Kind, type Book } from "./book";
 import { AssignHolding } from "./AssignHolding";
 import { CombinedMarks, cumulative, exactMoney, type Valuation } from "./Valuation";
-import { FundsPanel } from "./FundsPanel";
 import { AccountEditor, label, type Account, type Action, type Balance } from "./AccountEditor";
+
+const FundsPanel = loadView(() => import("./FundsPanel"));
+
 
 type Flow = { day: string; kind: Kind; external_id: string; source_line: number; cancelled: number;
   price: string; fee: string; quantity: string; realized: string | null };
@@ -43,13 +46,13 @@ function Flows({ symbol, account, onRetry, cancelledOnly = false }: {
   return <div className="book-flows">
     <h3>{label(account)} · {symbol} 流水</h3>
     <Records headers={["日期", "类型", "数量", "单价", "费用", "已实现毛盈亏", "来源编号", "状态"]}
-      rows={data.entries.map(e => [
+      rows={data.entries} renderRow={e => [
         e.day, kinds[e.kind], e.kind === "split" ? "× " + e.quantity : decimal(Number(e.quantity)),
         e.kind === "split" ? "—" : decimal(Number(e.price), 2),
         e.kind === "opening" && !Number(e.fee) ? "已含" : decimal(Number(e.fee), 2),
         e.realized === null || e.cancelled ? "—" : decimal(Number(e.realized), 2),
         <>{e.external_id}<small>第 {e.source_line} 行</small></>, e.cancelled ? "已撤销" : "有效",
-      ])}/>
+      ]}/>
     {data.pages>1 && <div className="table-pagination">
       <button disabled={data.page===1} onClick={()=>setPage(data.page-1)}>上一页</button>
       {data.page} / {data.pages}
