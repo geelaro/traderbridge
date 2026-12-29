@@ -49,3 +49,8 @@ class Exposure(Input):
     version: int = Field(strict=True, ge=1, le=2**53-1)
     funds: dict[Symbol, Fund] = Field(max_length=200)
     stocks: dict[Symbol, Classification] = Field(max_length=20000)
+
+
+class RiskExposure(Exposure):
+    budget_version: int = Field(strict=True, ge=0, le=2**53-1)
+    drop_pct: str = Field(pattern=r"^[0-9]{1,3}(\.[0-9]{1,4})?$")

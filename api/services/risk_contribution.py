@@ -9,7 +9,7 @@ import sqlite3
 import exchange_calendars as xcals
 from fastapi import HTTPException
 
-from api.services import budget
+from api.services import budget, exposure
 from api.services.portfolio_performance import _amount
 from data import account_ledger as ledger, company_prices
 from utils.market_calendar import latest_close
@@ -34,7 +34,28 @@ def _window(core, capital, values, symbols, days, marks):
     return result
 
 
-def report(path, cache):
+def _underlying(valuation, plan, request, result, amounts):
+    # R09 uses household net worth. Here both holdings and denominator must match R15.
+    lines = [dict(name=s, value=value, kind="security", eligible=True) for s, value in amounts.items()]
+    subset = dict(valuation, lines=lines, net=_amount(valuation["investable"]))
+    if not 0 < Decimal(request.drop_pct) <= 100:
+        raise HTTPException(422, "冲击跌幅须大于 0 且不超过 100%")
+    table = exposure.calculate(dict(result=subset, plan=plan), request, drop_pct=request.drop_pct)
+    table.pop("net")
+    table["drop_pct"] = request.drop_pct
+    result.update(exposure=table, scope="单层穿透 · 按已披露底层市值计算，未披露余额不参与波动率估算")
+    amounts = {r["label"]: r["total"] for r in table["groups"]["symbol"] if r["label"]}
+    held = {r["name"] for r in lines}
+    unknown = [s for s in amounts if (s not in request.stocks or
+               request.stocks[s].currency not in (("USD", None) if s in held else ("USD",)))]
+    if unknown:
+        result["issues"].append("底层标的未核实为美元，暂停统计风险计算 · " + "、".join(unknown[:12]))
+    if len(amounts) > 256 or not amounts:
+        result["issues"].append("统计风险需要 1 至 256 个已知底层标的，仍可查看敞口")
+    return amounts
+
+
+def report(path, cache, *, disclosure=None):
     if not path.exists():
         raise HTTPException(409, "请先登记账户并确认财富估值")
     with ledger.transaction(path) as db:
@@ -42,6 +63,9 @@ def report(path, cache):
         saved = ledger.wealth_version(db)
     if not saved:
         raise HTTPException(409, "请先确认财富估值")
+    if disclosure and (disclosure.version != state["wealth_version"]
+                       or disclosure.budget_version != state["version"]):
+        raise HTTPException(409, "财富估值或风险预算版本已变化，请刷新分析")
     valuation = json.loads(saved["snapshot"])["result"]
     plan = json.loads(saved["plan"])
     account = state["report"]
@@ -64,6 +88,12 @@ def report(path, cache):
     if not 1 <= len(symbols) <= 256 or Decimal(account["investable"]) <= 0:
         issues.append("需要正可投资净资产和 1 至 256 个可投资标的")
         return result
+    amounts = {s: _amount(positions[s]["invested"]) for s in symbols}
+    if disclosure:
+        amounts = _underlying(valuation, plan, disclosure, result, amounts)
+        if issues:
+            return result
+        symbols = sorted(amounts)
     try:
         core = import_module("pios_core")
         if core.API_VERSION != 1 or not callable(getattr(core, "risk_contribution", None)):
@@ -81,11 +111,11 @@ def report(path, cache):
         marks = company_prices.marks_for_symbols(cache, symbols, set(days))
     except sqlite3.Error as exc:
         raise HTTPException(503, "本机行情缓存无法读取") from exc
-    values = [_amount(positions[s]["invested"]) for s in symbols]
+    values = [amounts[s] for s in symbols]
     panel = [[s, d, marks.get((s, d))] for s in symbols for d in days]
     revision = sha256(json.dumps(panel, sort_keys=True).encode()).hexdigest()
     result.update(price_revision=revision, symbols=symbols, values=values, engine=core.__version__, sessions=days,
-                  valuation_marks={s: plan["prices"][s] for s in symbols},
+                  valuation_marks={s: plan["prices"][s] for s in symbols if s in plan["prices"]},
                   sources={s: [marks.get((s, d), {}).get("source") for d in days] for s in symbols})
     result["windows"] = [_window(core, _amount(account["investable"]), values, symbols,
                                  days[-(size+1):], marks) for size in (20, 60)]

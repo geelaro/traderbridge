@@ -49,3 +49,46 @@ def test_confirmed_risk_windows(book, tmp_path):
         add_fund(c, a, "deposit", 20, "new", day=day)
         stale = c.get(url).json()
         assert stale["issues"] and not stale["windows"]
+
+
+def test_risk_underlying_overlap_and_shock(book, tmp_path):
+    from .test_exposure import seed, sample
+
+    pytest.importorskip("pios_core")
+    url = WEALTH + "/risk-contribution/exposure"
+    with connect() as c:
+        c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=tmp_path / "empty.db")
+        seed(c)
+        plan = c.get(WEALTH+"?version=1").json()["plan"]
+        plan["reserve"] = "3000"
+        save(c, WEALTH, dict(revision=c.get(WEALTH).json()["revision"], plan=plan))
+        body = dict(sample(), version=3, budget_version=0, drop_pct="10")
+        assert c.post(url, json=body, auth=READER).status_code == 403
+        assert c.post(url, json=body, headers={"Origin": ""}).status_code == 403
+        assert c.post(url, json=dict(body, version=1)).status_code == 409
+        assert c.post(url, json=dict(body, budget_version=1)).status_code == 409
+        assert c.post(url, json=dict(body, drop_pct="101")).status_code == 422
+        before = book.read_bytes()
+        response = c.post(url, json=body)
+        assert response.is_success, response.text
+        r = response.json()
+        assert r["symbols"] == ["NVDA"] and r["values"] == ["1400.000000"]
+        assert r["exposure"]["unknown"] == "4600.000000"
+        assert r["exposure"]["selected"]["TESTA"]["edition"]["revision"] == 2
+        assert all(not w["metrics"] for w in r["windows"])
+        for row in r["exposure"]["groups"]["factor"]:
+            if row["label"]:
+                assert row["pct"] == "20.0000" and row["loss_pct"] == "2.0000"
+                assert row["loss"] == "140.000000"
+            else:
+                assert "loss" not in row
+        assert book.read_bytes() == before
+        for revision in body["funds"]["TESTA"]["editions"]:
+            revision["components"] = [dict(symbol="NEW", weight_pct="100")]
+        unknown = c.post(url, json=body).json()
+        assert unknown["issues"] and not unknown["windows"]
+        body["stocks"]["NEW"] = dict(currency="USD")
+        assert c.post(url, json=body).json()["symbols"] == ["NEW", "NVDA"]
+        for revision in body["funds"]["TESTA"]["editions"]:
+            revision["components"] *= 2
+        assert c.post(url, json=body).status_code == 422

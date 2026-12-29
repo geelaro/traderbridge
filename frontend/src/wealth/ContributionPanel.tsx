@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useApiResource } from "../api";
+import CommonRisk, {type Exposure} from "./CommonRisk";
 import "./contribution.css";
 
 type Metrics = {
@@ -10,7 +11,8 @@ type Period = {
   window:number; start:string; end:string; samples:number; coverage:number;
   missing:Record<string,string[]>; metrics:Metrics|null; issues:string[];
 };
-type Report = {
+export type Report = {
+  exposure?:Exposure;
   day:string; base:string; wealth_version:number; budget_version:number; scope:string;
   investable:string|null; liquidity:string|null; debt:string|null;
   pending:{id:number;symbol:string;amount:string;base:string}[];
@@ -69,9 +71,9 @@ function Breakdown({data,period,metrics:m}:{data:Report;period:Period;metrics:Me
   }
   return <>
     <div className="wealth-metrics">
-      <section><h2>组合年化波动率</h2><strong>{percent(m.annual_volatility)}</strong><small>按 252 个交易日年化</small></section>
+      <section><h2>{data.exposure?"已知底层年化波动率":"组合年化波动率"}</h2><strong>{percent(m.annual_volatility)}</strong><small>按 252 个交易日年化</small></section>
       <section><h2>风险贡献最高 · {rows.find(r=>r.risk===peak)?.symbol}</h2>
-        <strong>{percent(peak)}</strong><small>占组合方差的比例</small></section>
+        <strong>{percent(peak)}</strong><small>{data.exposure?"占已知底层方差的比例":"占组合方差的比例"}</small></section>
       <section><h2>可投资净资产 · USD</h2><strong>{money(data.investable)}</strong><small>持仓权重的计算基数</small></section>
     </div>
     <section>
@@ -95,7 +97,7 @@ function Breakdown({data,period,metrics:m}:{data:Report;period:Period;metrics:Me
             <span className="rc-numbers"><b aria-label={"风险贡献 "+percent(risk)}>{percent(risk)}</b>
               <small aria-label={"资金权重 "+percent(weight)}>{percent(weight)}</small></span>
           </span></summary>
-          <p>市值 {money(data.values[i])} USD · 估值单价 {mark.value} USD · {mark.day} · {mark.source}</p>
+          <p>市值 {money(data.values[i])} USD{mark && <> · 直接持仓单价 {mark.value} USD · {mark.day} · {mark.source}</>}</p>
           <p>窗口行情来源 · {[...new Set(data.sources[s].slice(-period.window-1))].join("、")}</p>
         </details>;
       })}
@@ -107,7 +109,10 @@ function Breakdown({data,period,metrics:m}:{data:Report;period:Period;metrics:Me
 export default function ContributionPanel({back,budget}:{back:()=>void;budget:()=>void}) {
   const [revision,reload]=useState(0);
   const [size,choose]=useState(20);
-  const {data,loading,error}=useApiResource<Report>("/api/v1/accounts/wealth/risk-contribution",revision);
+  const [analysis,setAnalysis]=useState<{revision:number;report:Report|null}>();
+  const expanded=analysis?.revision===revision?analysis.report:null;
+  const {data:base,loading,error}=useApiResource<Report>("/api/v1/accounts/wealth/risk-contribution",revision);
+  const data=expanded??base;
   const needsSetup=error?.includes("请先") && error.includes("财富估值");
   const period=data?.windows.find(w=>w.window===size);
   return <div className="rc">
@@ -121,10 +126,11 @@ export default function ContributionPanel({back,budget}:{back:()=>void;budget:()
       {needsSetup && <p>如尚未登记账户，请先到<a href="/holdings">真实持仓</a>录入。已有账户可返回财富战略，在「管理资产与目标」中核对并保存。</p>}
       <button onClick={()=>reload(n=>n+1)}>重试</button></section>:data && <>
       <p>估值 {data.day} · 财富版本 V{data.wealth_version}　{data.scope}</p>
+      {base && !!base.windows.length && <CommonRisk key={revision} base={base} table={data.exposure} update={report=>setAnalysis({revision,report})}/>}
       {data.issues.map(t=><p role="alert" key={t}>{t}</p>)}
       {period && <>
         <p aria-live="polite">{period.start} 至 {period.end}　有效收益样本 {period.samples} / {size}　覆盖率 {percent(period.coverage)}</p>
-        {period.metrics?<Breakdown data={data} period={period} metrics={period.metrics}/>:<section>
+        {period.metrics?<Breakdown key={data.exposure?"funds":"direct"} data={data} period={period} metrics={period.metrics}/>:<section>
           <h2>{size} 日风险暂不可用</h2>
           {period.issues.map(t=><p role="alert" key={t}>{t}</p>)}
           {Object.entries(period.missing).map(([s,days])=><details key={s}>

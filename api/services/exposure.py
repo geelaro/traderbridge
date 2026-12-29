@@ -30,7 +30,7 @@ def preview(path, request):
     return calculate(wealth.overview(path, request.version), request)
 
 
-def calculate(saved, request):
+def calculate(saved, request, *, drop_pct=None):
     result = saved["result"]
     day = date.fromisoformat(result["day"])
     securities = {r["name"] for r in result["lines"] if r["kind"] == "security"}
@@ -73,10 +73,13 @@ def calculate(saved, request):
             if line["price"]:
                 line["original"] = core.original_value(_amount(line["quantity"]), _amount(line["price"]))
         report = core.look_through(net=_amount(net) if net and Decimal(net) > 0 else None,
-                                   positions=positions, funds=weights, tags=tags)
+                                   positions=positions, funds=weights, tags=tags,
+                                   **({"drop_pct": drop_pct} if drop_pct is not None else {}))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except (ImportError, AttributeError, RuntimeError, TypeError, OSError) as exc:
+        if drop_pct is not None:
+            raise HTTPException(503, "共同风险分析需要 pios_core 0.24.0 或更新版本") from exc
         raise HTTPException(503, "ETF 穿透需要兼容的 pios_core 0.4.0 或更新版本") from exc
     adjustable = sorted({r["name"] for r in result["lines"]
                          if r["kind"] == "security" and r["eligible"] and r["name"] in stocks})

@@ -26,6 +26,16 @@ def test_cross_fund_exposure():
             assert sum(Decimal(row["total"]) for row in rows) == 6000
 
 
+def test_common_shock_counts_direct_and_two_funds_once():
+    core = pytest.importorskip("pios_core")
+    result = core.look_through(net="10000", positions=[("X", "1000"), ("A", "3000"), ("B", "2000")],
+                               funds={"A": [("X", "10")], "B": [("X", "5")]},
+                               tags={"X": [[], [], [], [], ["growth", "tech"]]}, drop_pct="10")
+    rows = result["groups"]["factor"]
+    assert [(r["label"], r.get("loss"), r.get("loss_pct")) for r in rows] == [
+        (None, None, None), ("growth", "140.000000", "1.4000"), ("tech", "140.000000", "1.4000")]
+
+
 def test_micro_units_and_missing_net():
     core = pytest.importorskip("pios_core")
     def run(amount):

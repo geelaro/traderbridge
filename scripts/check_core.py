@@ -12,7 +12,7 @@ FEATURES = {
     "交易核对": ("reconcile_fills", "compare_positions", "compare_fills"),
     "研究与提醒": ("evidence_notices", "sim_notice_runs", "scenario_calibration",
                   "earnings_gap", "pe_rank", "event_returns", "reward_risk"),
-    "组合风险": ("look_through", "original_value", "stress_balance"),
+    "组合风险": ("risk_contribution", "look_through", "original_value", "stress_balance"),
     "仓位与模拟执行": ("size_long", "allocate_long", "check_long_band", "replay_long_order", "execution_delta"),
 }
 

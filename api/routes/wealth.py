@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from api.dependencies import get_cache, get_config, local_write, owner_book
 from api.schemas.accounts import FundEntry, UndoFund
 from api.schemas.budget import Change
-from api.schemas.exposure import Exposure
+from api.schemas.exposure import Exposure, RiskExposure
 from api.schemas.stress import Scenario, Decision as StressDecision
 from api.schemas.wealth import Proposal
 from api.services import risk_contribution
@@ -46,6 +46,11 @@ def fund_undo(body: UndoFund, path=Depends(owner_book)):
 def portfolio_report(benchmark: Literal["SPY", "QQQ", "SMH"] = "SPY", start: date | None = None,
                      end: date | None = None, path=Depends(owner_book), cache=Depends(get_cache)):
     return portfolio_performance.report(path, cache.db_path, benchmark, start, end)
+
+
+@router.post("/wealth/risk-contribution/exposure", dependencies=local_write)
+def underlying_risk(body: RiskExposure, path=Depends(owner_book), cache=Depends(get_cache)):
+    return risk_contribution.report(path, cache.db_path, disclosure=body)
 
 
 @router.get("/wealth/risk-contribution")

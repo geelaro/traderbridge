@@ -4,7 +4,7 @@
 
 | 入口 | 用途 | 安装与检查 |
 |---|---|---|
-| [pios_core](bindings/python/Cargo.toml) | 由 Python 加载的 PyO3 扩展，支持持仓、资金、估值、组合风险、研究和模拟执行 | 当前构建 0.22.0，`API_VERSION=1`；运行 `pipenv run check-core` |
+| [pios_core](bindings/python/Cargo.toml) | 由 Python 加载的 PyO3 扩展，支持持仓、资金、估值、组合风险、研究和模拟执行 | 当前构建 0.24.0，`API_VERSION=1`；运行 `pipenv run check-core` |
 | [daily_grid](daily_grid/README.md) | 独立的日线 MACD/KDJ 网格训练进程，显式选择 `backend="rust"` | 另行构建 release 二进制；安装 wheel 不会安装这个程序 |
 
 ### 更新手工持仓与复盘内核
@@ -47,7 +47,7 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.22.0
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.24.0
 pipenv run check-core
 pipenv run pytest tests/test_check_core.py tests/test_company_prices.py tests/web/test_account_valuation.py tests/web/test_auto_wealth.py tests/web/test_portfolio_performance.py -q
 ```
@@ -81,6 +81,8 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 回执编号在同一委托内去重，重复内容忽略，冲突、超量和终态后新增事件须人工核对。outside_band 记录区间外成交编号，over_budget 表示已成交部分总支出高于对应股数的计划金额。reserved 和 released 分别表示尚未成交与已取消部分按计划上限计的金额。所有结果仅用于模拟核对，不操作任何账本。
 
 ## ETF 穿透契约
+
+0.24.0 支持为 look_through 指定可选的 drop_pct。单位是百分数，范围 (0, 100]，最多四位小数。每个已知分类返回独立的 loss（向下取整至百万分之一）和 loss_pct（占传入净值的百分比）。未知分类不计算损失。不传该参数时保留原返回结构。R15 将可投资净资产作为分母，并通过 0.23.0 新增的 risk_contribution 计算已披露底层的波动率、风险贡献及相关矩阵。
 
 0.4.0 新增 look_through。输入已保存估值版本的正净值（未知或非正时为空）、按账户列出的证券市值、按基金分组的底层权重和按股票提供的分类。仅对已折算的长仓证券做一层替换，现金、负债及其他资产保留在原净值中。金额使用基准币种，精确到百万分之一，超精度拒绝。权重以百分数表示，最多四位小数。按基金先合并市值再按代码顺序对累计权重向下取整，差额归入待穿透，禁止超配或重复成分。多因子可重叠。分类缺失单列未知。净值占比为百分数，保留四位小数，向下取整。
 

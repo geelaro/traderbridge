@@ -31,3 +31,15 @@
  .rc-tools input {flex:1 1 100%}
  .pios .rc .rc-tools button {padding-inline:9px}
 }
+.rc-upload {display:grid;grid-template-columns:minmax(0,1fr) 150px auto;gap:12px;align-items:end}
+.rc-upload label {min-width:0}
+.rc-upload button {margin-bottom:10px}
+.rc-exposure {display:grid;grid-template-columns:minmax(0,1fr) repeat(2,minmax(140px,20%));align-items:center;text-align:right;gap:18px;padding:14px 0;border-top:1px solid var(--line)}
+.rc-exposure>div:first-child {text-align:left}
+.rc-exposure b {display:block}
+.rc-exposure .rc-track {margin:8px 0}
+@media(max-width:760px){
+  .rc-upload,.rc-exposure {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;text-align:left}
+  .rc-upload label:first-child,.rc-exposure>div:first-child {grid-column:1/-1}
+  .pios .rc-upload button {padding-inline:4px}
+}

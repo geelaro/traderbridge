@@ -211,15 +211,20 @@ use std::collections::BTreeMap;
 type Disclosures = BTreeMap<String, Vec<(String, Option<String>)>>;
 
 #[pyfunction]
-#[pyo3(signature = (*, net, positions, funds, tags))]
+#[pyo3(signature = (*, net, positions, funds, tags, drop_pct=None))]
 fn look_through(
     py: Python<'_>,
     net: Option<&str>,
     positions: Vec<(String, String)>,
     funds: Disclosures,
     tags: Tags,
+    drop_pct: Option<&str>,
 ) -> PyResult<Py<PyDict>> {
     use pios_types::Money as Amount;
+    let shock = drop_pct
+        .map(str::parse::<pios_types::RiskPercent>)
+        .transpose()
+        .map_err(PyValueError::new_err)?;
     let money = |n| {
         Amount::from_units(n)
             .map(|m| m.to_string())
@@ -269,6 +274,12 @@ fn look_through(
         let mut rows = Vec::new();
         for (label, split) in group {
             let row = PyDict::new(py);
+            if let (Some(drop), Some(_)) = (shock, &label) {
+                let amount = Amount::from_units(split.total()).map_err(PyValueError::new_err)?;
+                let loss = drop.budget(amount);
+                row.set_item("loss", loss.to_string())?;
+                row.set_item("loss_pct", percent(loss.units(), base))?;
+            }
             row.set_item("label", label)?;
             row.set_item("direct", money(split.direct)?)?;
             row.set_item("indirect", money(split.indirect)?)?;

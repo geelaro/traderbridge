@@ -1,8 +1,8 @@
+import {dimensions, example} from "./disclosure";
 import StressPanel from "./StressPanel";
 import {useState} from "react";
 import {postLocal} from "../api";
 
-const dimensions = {symbol:"个股",industry:"行业",region:"地区",currency:"币种",ai:"AI 产业链",factor:"共同因子"};
 type Dimension = keyof typeof dimensions;
 type Row = {label:string|null;direct:string;indirect:string;total:string;pct:string|null};
 type Fund = {name:string;exchange:string;identifier:string;source:string;
@@ -13,10 +13,6 @@ type Report = {version:number;adjustable:string[];day:string;base:string;net:str
   unpriced:{symbol:string;currency:string;quantity:string;original:string|null}[]};
 const pretty = (v:string|null)=>v==null?"—":v.replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,"");
 const pct = (v:string|null)=>v==null?"—":pretty(v)+"%";
-const example = {stocks:{NVDA:{industry:"芯片",region:"美国",currency:"USD",ai:"算力",factors:["科技","成长"]}},
-  funds:{TESTA:{name:"测试基金 A",exchange:"TEST",identifier:"TEST-A",source:"测试披露",valid_from:"2025-01-01",
-    editions:[{disclosed:"2025-02-25",available:"2025-02-27",revision:1,components:[{symbol:"NVDA",weight_pct:"8"}]}]}}};
-
 export default function ExposurePanel({version,back}:{version:number;back:()=>void}) {
   const [upload,reset]=useState(0);
   const [source,setSource]=useState<object|null>(null);
