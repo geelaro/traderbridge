@@ -21,21 +21,21 @@ function Results({data:d}:{data:AnalogData}) {
       当日状态:d.threshold_met?"达到阈值":"未达到阈值",宏观标签:d.macro_tag,历史事件:d.historical_event_count}}/>
     <SectionHeader title="相似下跌日" subtitle="优先匹配宏观标签，再按跌幅差排序 · 不含当日"/>
     <Records headers={["日期","标签","当日涨跌",...periods.map(n=>n+" 日后")]} empty="没有符合跌幅阈值的历史事件"
-      rows={d.closest.map(r=>[shortDate(r.date),r.macro_tag,<ReturnValue value={r.drop_pct}/>,
-        ...periods.map(n=><ReturnValue value={r[`fwd_${n}d`]}/>)])}/>
+      rows={d.closest} renderRow={r=>[shortDate(r.date),r.macro_tag,<ReturnValue value={r.drop_pct}/>,
+        ...periods.map(n=><ReturnValue value={r[`fwd_${n}d`]}/>)]}/>
     {!!d.summary_by_tag.length && <section className="workspace-section">
       <SectionHeader title="按宏观标签统计" subtitle="事件数含尚未走完周期的样本">
         <select className="episode-select" aria-label="统计周期" value={period} onChange={e=>setPeriod(Number(e.target.value))}>
           {periods.map(n=><option key={n} value={n}>{n} 日后</option>)}
         </select>
       </SectionHeader>
-      <Records headers={["标签","事件数","平均收益","中位数","上涨占比"]} rows={d.summary_by_tag.map(r=>[
-        r.tag,r.n,<ReturnValue value={r[`${period}d_mean`]}/>,<ReturnValue value={r[`${period}d_median`]}/>,percent(r[`${period}d_winrate`])])}/>
+      <Records headers={["标签","事件数","平均收益","中位数","上涨占比"]} rows={d.summary_by_tag} renderRow={r=>[
+        r.tag,r.n,<ReturnValue value={r[`${period}d_mean`]}/>,<ReturnValue value={r[`${period}d_median`]}/>,percent(r[`${period}d_winrate`])]}/>
     </section>}
     {d.macro_tag!=="OTHER" && <section className="workspace-section">
       <SectionHeader title={"同标签 · "+d.macro_tag}/>
-      <Records headers={["交易日","有效样本","平均收益","中位数","上涨占比"]} rows={d.same_tag_stats.map(r=>[
-        r.horizon,r.n,<ReturnValue value={r.mean_pct}/>,<ReturnValue value={r.median_pct}/>,percent(r.win_rate_pct)])}/>
+      <Records headers={["交易日","有效样本","平均收益","中位数","上涨占比"]} rows={d.same_tag_stats} renderRow={r=>[
+        r.horizon,r.n,<ReturnValue value={r.mean_pct}/>,<ReturnValue value={r.median_pct}/>,percent(r.win_rate_pct)]}/>
     </section>}
   </>;
 }

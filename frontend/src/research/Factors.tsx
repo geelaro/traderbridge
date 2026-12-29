@@ -40,14 +40,14 @@ function Results({data:d}:{data:FactorData}) {
         <div className="research-chart"><Suspense fallback={<div className="chart-loading"/>}><AlphaChart points={d.rolling}/></Suspense></div>
         <details className="research-disclosure"><summary>滚动估计明细</summary>
           <Records headers={["窗口截止日","年化 Alpha","t 统计量","R²"]}
-            rows={d.rolling.slice().reverse().map(p=>[shortDate(p.date),pct(p.alpha_annual),number(p.alpha_tstat,2),number(p.r_squared,3)])}/>
+            rows={d.rolling.slice().reverse()} renderRow={p=>[shortDate(p.date),pct(p.alpha_annual),number(p.alpha_tstat,2),number(p.r_squared,3)]}/>
         </details>
       </> : <EmptyState title="暂无滚动估计" detail={d.rolling_warning ?? undefined}/>}
     </section>
     <section className="workspace-section">
       <SectionHeader title="年度收益贡献" subtitle="逐期加总，非复合收益"/>
       <Records headers={["年份",...columns.map(k=>names[k] ?? k)]}
-        rows={d.annual_contribution.map(row=>[row.year,...columns.map(k=>pct(row.values[k]))])}/>
+        rows={d.annual_contribution} renderRow={row=>[row.year,...columns.map(k=>pct(row.values[k]))]}/>
     </section>
   </>;
 }

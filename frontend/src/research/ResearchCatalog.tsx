@@ -1,5 +1,5 @@
 import { SymbolButton } from "../components/SymbolDrawer";
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ChevronDown, ExternalLink, Search } from "lucide-react";
 import { useApiResource } from "../api";
 import { ErrorBlock, LoadingBlock } from "../components/Shared";
@@ -14,7 +14,7 @@ type Item = {
 };
 type Catalog = {as_of:string; rows:Item[]};
 
-function Entry({item,date}:{item:Item;date:string}) {
+const Entry = memo(function Entry({item,date}:{item:Item;date:string}) {
   const verified = item.status==="verified";
   return <details className="catalog-entry">
     <summary>
@@ -38,7 +38,7 @@ function Entry({item,date}:{item:Item;date:string}) {
         item.status==="expired"?"已超过本地复核期限，请更新发行方资料。":"该日期没有完整核验记录，保留研究简称。"}</p>}
     </div>
   </details>;
-}
+});
 
 export default function ResearchCatalog({targetDate,refreshKey,onRetry}:{
   targetDate:string;refreshKey:number;onRetry:()=>void;
@@ -46,32 +46,45 @@ export default function ResearchCatalog({targetDate,refreshKey,onRetry}:{
   const [query,search]=useState(()=>new URLSearchParams(location.search).get("symbol") ?? "");
   const [filter,select]=useState("all");
   const {data,error,loading}=useApiResource<Catalog>("/api/v1/research/catalog?date="+encodeURIComponent(targetDate),refreshKey);
+  const index=useMemo(()=>{
+    const counts:Record<string,number>={};
+    let funds=0, verified=0;
+    const entries=data?.rows.map(item=>{
+      counts[item.group]=(counts[item.group]??0)+1;
+      if (item.kind==="etf") {
+        funds++;
+        if (item.status==="verified") verified++;
+      }
+      const text=[item.symbol,item.name,item.cusip,item.exchange,item.source,item.asset_id].join(" ").toLowerCase();
+      return {item,text};
+    }) ?? [];
+    return {counts,funds,verified,entries};
+  },[data]);
   if(error) return <ErrorBlock message={error} onRetry={onRetry}/>;
   if(loading || !data || data.as_of!==targetDate) return <LoadingBlock rows={6}/>;
-  const funds=data.rows.filter(r=>r.kind==="etf");
-  const count=(group:string)=>data.rows.filter(r=>r.group===group).length;
-  const visible=data.rows.filter(r=>{
+  const term=query.trim().toLowerCase();
+  const visible=index.entries.filter(({item:r,text})=>{
     const match=filter==="all" || filter===r.group || filter===r.kind ||
       (filter==="missing" && !r.listed) || (filter==="review" && r.kind==="etf" && r.status!=="verified");
-    return match && [r.symbol,r.name,r.cusip,r.exchange,r.source,r.asset_id].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+    return match && text.includes(term);
   });
   return <section className="catalog" aria-label="研究对象目录">
     <div className="catalog-title"><h2>研究对象目录</h2>
-      <span>ETF 已核验 {funds.filter(r=>r.status==="verified").length} / {funds.length}</span></div>
+      <span>ETF 已核验 {index.verified} / {index.funds}</span></div>
     <p>身份截至 {data.as_of}，核验记录按 90 天复核。观察列表显示当前配置，研究目录不会自动添加策略或持仓。</p>
     <div className="catalog-tools">
       <label><Search size={17} aria-hidden/><input type="search" value={query} aria-label="搜索研究对象"
         placeholder="代码、名称、交易所或 CUSIP" onChange={e=>search(e.target.value)}/></label>
       <select aria-label="筛选研究目录" value={filter} onChange={e=>select(e.target.value)}>
         <option value="all">全部对象 · {data.rows.length}</option>
-        {Object.entries(groups).map(([k,v])=><option key={k} value={k}>{v} · {count(k)}</option>)}
+        {Object.entries(groups).map(([k,v])=><option key={k} value={k}>{v} · {index.counts[k]??0}</option>)}
         <option value="etf">全部 ETF</option><option value="review">ETF 待处理</option>
         <option value="missing">观察列表未覆盖</option>
       </select>
       <span role="status">显示 {visible.length} 项</span>
     </div>
     <div className="catalog-head" aria-hidden><span>代码</span><span>研究对象</span><span>分组</span><span>类型与核验</span><span>观察列表</span></div>
-    {visible.map(item=><Entry key={item.asset_id} item={item} date={targetDate}/>)}
+    {visible.map(({item})=><Entry key={item.asset_id} item={item} date={targetDate}/>)}
     {!visible.length && <div className="catalog-none">没有符合条件的研究对象
       <button type="button" onClick={()=>{search("");select("all")}}>清除筛选</button></div>}
     <p>展开行可查看资产标识和核验来源。DRAM、NAND、HDD 作为产业周期跟踪，不计入以上标的。</p>

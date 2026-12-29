@@ -43,10 +43,10 @@ export default function SignalHistory({refreshKey,onRetry}:{refreshKey:number;on
         未归类为开平仓:data.event_count-data.open_count-data.close_count}}/>
       {data.items.length < data.event_count && <p className="inline-warning">仅列出最近 {data.items.length} 条，统计包含全部匹配事件。</p>}
       <Records headers={["标的","动作","K 线日期","价格","ATR","策略","首次扫描","最近确认","确认天数","指标"]}
-        empty="当前条件下无信号记录" rows={data.items.map(row=>[row.symbol,actions[row.action] ?? row.action_label,
+        empty="当前条件下无信号记录" rows={data.items} renderRow={row=>[row.symbol,actions[row.action] ?? row.action_label,
           shortDate(row.bar_date),money(row.price,row.symbol),number(row.atr,2),row.strategy,shortDate(row.first_seen),
           shortDate(row.last_confirmed),row.confirmations,Object.keys(row.indicators).length ?
-            <details><summary>查看</summary><pre>{JSON.stringify(row.indicators,null,2)}</pre></details> : "—"])} />
+            <details><summary>查看</summary><pre>{JSON.stringify(row.indicators,null,2)}</pre></details> : "—"]} />
     </>}
   </>;
 }

@@ -26,8 +26,8 @@ function Results({data:d}:{data:BrinsonData}) {
       超额收益:contribution(t.active_return),配置效应:contribution(t.allocation),选股效应:contribution(t.selection),交互效应:contribution(t.interaction)}}/>
     <SectionHeader title="行业贡献" subtitle="按超额贡献绝对值排序"/>
     <Records headers={["行业","组合权重","基准权重","组合收益","基准收益","配置","选股","交互","超额贡献"]}
-      rows={sectors.map(s=>[s.sector,rate(s.w_p),rate(s.w_b),s.w_p?contribution(s.r_p):"—",s.w_b?contribution(s.r_b):"—",
-        contribution(s.allocation),contribution(s.selection),contribution(s.interaction),contribution(s.total)])}/>
+      rows={sectors} renderRow={s=>[s.sector,rate(s.w_p),rate(s.w_b),s.w_p?contribution(s.r_p):"—",s.w_b?contribution(s.r_b):"—",
+        contribution(s.allocation),contribution(s.selection),contribution(s.interaction),contribution(s.total)]}/>
   </>;
 }
 

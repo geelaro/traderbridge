@@ -19,12 +19,12 @@ function Results({data:d}:{data:Result}) {
     <SectionHeader title={d.symbol+" · "+(d.direction==="long"?"买入信号":"卖出信号")} subtitle={d.strategy+" · "+shortDate(d.start)+" 至 "+shortDate(d.data_as_of)}/>
     {d.direction==="short" && <p className="inline-warning">卖出信号按标的涨跌幅取反统计，不代表实际开空。</p>}
     <Records headers={["交易日","有效样本","正收益占比","平均收益","中位数","25 分位","75 分位","周期夏普"]}
-      rows={d.horizons.map(h=>[h.horizon,h.n,percent(h.win_rate*100),cell(h.mean),cell(h.median),cell(h.p25),cell(h.p75),h.n>1?number(h.sharpe,2):"—"])}
+      rows={d.horizons} renderRow={h=>[h.horizon,h.n,percent(h.win_rate*100),cell(h.mean),cell(h.median),cell(h.p25),cell(h.p75),h.n>1?number(h.sharpe,2):"—"]}
       empty={d.n_signals?"暂无走完所选周期的样本":"区间内无匹配信号"}/>
     {!!d.n_signals && <section className="workspace-section">
       <SectionHeader title="信号后收益" subtitle={d.n_signals+" 次 · 未满周期留空"}/>
       <Records headers={["信号日",...d.requested_horizons.map(h=>h+" 日")]}
-        rows={d.samples.slice().reverse().map(s=>[shortDate(s.date),...d.requested_horizons.map(h=>cell(s.returns[h]))])}/>
+        rows={d.samples.slice().reverse()} renderRow={s=>[shortDate(s.date),...d.requested_horizons.map(h=>cell(s.returns[h]))]}/>
     </section>}
   </>;
 }
