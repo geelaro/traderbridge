@@ -92,3 +92,38 @@ def test_risk_underlying_overlap_and_shock(book, tmp_path):
         for revision in body["funds"]["TESTA"]["editions"]:
             revision["components"] *= 2
         assert c.post(url, json=body).status_code == 422
+
+
+@pytest.mark.parametrize("window", [20, 60])
+def test_r15_golden_closes_and_candidate_limit(window):
+    """Independent R15 fixture: orthogonal, zero-mean shocks with unit annual variance."""
+    from decimal import Decimal
+
+    core = pytest.importorskip("pios_core")
+    if not hasattr(core, "candidate_risk"):
+        pytest.skip("needs pios_core 0.25.0")
+    scale = (Decimal(window - 1) / (252 * window)).sqrt()
+
+    def closes(shocks):
+        price = Decimal("10000")
+        marks = [str(price)]
+        for i in range(window):
+            price *= 1 + scale * Decimal(shocks[i % 4])
+            marks.append(format(price, ".6f"))
+        return marks
+
+    # A = .30 X, B = .36 X + .48 Y. X=(+,-,+,-), Y=(+,+,-,-).
+    prices = [closes([".30", "-.30", ".30", "-.30"]), closes([".84", ".12", "-.12", "-.84"])]
+    inputs = ("1000", ["500", "500"], prices, window)
+    risk = core.risk_contribution(*inputs)
+    assert risk["volatilities"] == pytest.approx([.30, .60], abs=1e-8)
+    assert risk["correlations"][0][1] == pytest.approx(.6, abs=1e-8)
+    assert risk["annual_variance"] == pytest.approx(.1665, abs=1e-8)
+    assert risk["contributions"] == pytest.approx([11/37, 26/37], abs=1e-8)
+    assert sum(risk["contributions"]) == pytest.approx(1)
+    for limit, blocked in [("40.8", True), ("40.81", False)]:
+        vol, left, share, exceeded = core.candidate_risk(*inputs, 1, limit)
+        assert vol == pytest.approx(.1665**.5, abs=1e-8)
+        assert left == pytest.approx(float(limit)/100 - vol)
+        assert share == pytest.approx(26/37, abs=1e-8)
+        assert exceeded is blocked

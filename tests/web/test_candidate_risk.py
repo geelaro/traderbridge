@@ -83,6 +83,13 @@ def test_dynamic_budget(book, tmp_path, monkeypatch):
         save(c, BUDGET, dict(revision=state["revision"], checked=True, rules=rules,
                              release=state["pending"][0]["id"]))
         assert not c.get(BUDGET).json()["pending"]
+        with closing(sqlite3.connect(cache)) as db, db:
+            db.execute("UPDATE ohlcv_daily SET close=100")
+        flat = inspect()
+        assert flat["report"]["comparison"]["windows"][0]["after"] is None
+        assert any("方差" in message for message in flat["report"]["issues"])
+        assert confirm(flat) == 409
+        assert not c.get(BUDGET).json()["pending"]
         rules.pop("volatility_cap")
         save(c, BUDGET, dict(revision=c.get(BUDGET).json()["revision"], rules=rules, checked=True))
         optional = inspect(cap=None)
