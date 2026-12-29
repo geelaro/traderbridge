@@ -1,15 +1,48 @@
 # TraderBridge
 
-> 原名 `mytrader` — 2026-05-31 改名
-
-个人量化**风险管理 + 决策辅助**平台 — 数据管线 → 13 策略库 → 回测 + 实盘桥梁 → **22 个风险/业绩分析模块** → 风险告警 + Kill Switch + 周报。**不替你下单，给你海图。**
+TraderBridge 是运行在本机的个人投资工作台。它把多券商记账、组合估值、研究、模拟执行与复盘放在一起，也提供策略回测、风险分析和报告。**网页不连接券商下单。** 交易守护进程是独立入口，不需要随工作台启动。
 
 [![CI](https://github.com/geelaro/traderbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/geelaro/traderbridge/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/geelaro/traderbridge/branch/master/graph/badge.svg)](https://codecov.io/gh/geelaro/traderbridge)
 
-📐 **[完整架构与设计决策 → `docs/architecture.md`](docs/architecture.md)**
+[快速开始](#快速开始) · [页面导航](#dashboard) · [本机权限与接口](docs/local_api.md) · [项目结构](#项目结构) · [架构](docs/architecture.md) · [验收进度](docs/pios/pios-progress.md#当前进度)
 
-[本地启动与接口](docs/local_api.md) · [项目结构](#项目结构) · [多空信号](docs/directional_signals.md)
+## 快速开始
+
+从仓库根目录执行。按 [CI 配置](.github/workflows/ci.yml)使用 Python 3.10、Pipenv 和 Node.js 24（含 npm）。从源码构建原生扩展还需要 Rust stable 和本机链接器；已有对应平台 wheel 可按[离线安装说明](native/README.md#独立构建及离线安装)操作。
+
+```bash
+pipenv install --dev
+pipenv run install-core
+pipenv run check-core
+npm --prefix frontend ci
+npm --prefix frontend run build
+pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+打开[今日概览](http://127.0.0.1:8000/)或[接口文档](http://127.0.0.1:8000/docs)。请只绑定本机回环地址。首次构建前若已启动 API，构建后需重启才能挂载页面。开发时可另开终端运行 `npm --prefix frontend run dev`，见[开发模式](docs/local_api.md#启动)。
+
+**升级已有工作台**：先备份账本并停止旧 API，再执行上述步骤。当前仓库构建 `pios_core 0.22.0`；只更新 Python 依赖不会更新扩展。检查命令核对接口可用性，不验证账本或计算结果。正常启动默认启用今日预热和[每日收盘归档](#每日收盘归档)。
+
+## Dashboard
+
+| 页面 | 路径 | 主要用途 |
+|---|---|---|
+| 今日概览 | `/` | 市场状态、策略信号、策略持仓、预警和风险快照 |
+| 投资总览 | `/wealth` | 分户资产自动估值、收益与基准、风险预算、ETF 穿透与压力测试 |
+| 真实持仓 | `/holdings` | 手工账本、多券商合并、导入、资金与负债、持仓周期 |
+| 研究 | `/research` | 单标和组合回测、归因、研究目录、简报、证据、机会池、决策和模拟复盘 |
+| 绩效 | `/performance` | 已实现交易盈亏、策略持仓每股浮盈亏、决策复盘与运行记录 |
+| 风控 | `/risk` | 风险量化、What-If、告警历史、暂停状态、综合报告 |
+| 设置 | `/settings` | 编辑观察列表，查看策略参数和运行配置 |
+
+**先选对账本。** 未启用分户时，在「设置」维护观察列表，再到「真实持仓」[录入期初与成交](docs/local_api.md#手工持仓)。费用单列，已含费用的期初均价不要重复记费。清仓当日买回沿用原周期，跨日买回另起周期；已清仓记录到[持仓复盘](docs/local_api.md#真实持仓复盘卡)查看。
+
+**使用多券商账户**：从本机 API 的[真实持仓](http://127.0.0.1:8000/holdings)选择「启用多券商账户」，设置口令后用 `owner` 登录。已配置所有者可直接登录。首次登记账户时[自动建库](docs/local_api.md#持久化分户账本)。旧流水先做[原持仓归户](docs/local_api.md#原持仓归户)，不要重复录入期初。再按账户和币种登记[资金与负债](docs/local_api.md#资金与负债)，余额为零也要明确登记。
+
+**看账户收益用投资总览**。它复用已登记的持仓和资金，不需要重录。缺价时先核对[估值来源](docs/local_api.md#已登记资产自动估值)。[投资账户绩效](docs/local_api.md#投资账户绩效)基于可核对的估值快照；「绩效」页的交易记录和策略回放不能代替账户净值。
+
+研究工作流：[每日简报](docs/local_api.md#每日投资简报) → [研究证据](docs/local_api.md#研究证据) → [机会池](docs/local_api.md#机会池与三情景分析) → [六关决策](docs/local_api.md#六关决策与人工批准) → [模拟计划](docs/local_api.md#手工模拟计划) → [模拟成交](docs/local_api.md#模拟订单与成交) → [机会复盘](docs/local_api.md#机会复盘与周报)。
 
 ## 核心功能
 
@@ -17,8 +50,8 @@
 
 | 模块 | 说明 |
 |------|------|
-| 数据管线 | 6 数据源 + SQLite 增量缓存 + 跨源校验 + 拆股统一(`apply_us_splits`) |
-| 策略库 | 13 策略,BaseStrategy + ChandelierTrailingExit Mixin + Ensemble 投票 |
+| 数据管线 | 多源行情、SQLite 增量缓存、跨源校验、美股拆股统一处理（`apply_us_splits`） |
+| 策略库 | [10 个注册策略](strategy/STRATEGY_GUIDE.md#快速对照表)，另有组合投票工具 `StrategyEnsemble` |
 | MTF 框架 | 多时间框架接口 `calculate_indicators(df, df_weekly)` |
 | 策略门控 | SignalGate:市场状态感知 + 风控暂停 + 敞口检查 |
 | 回测引擎 | 含滑点佣金,有符号持仓(多空),单标 + 组合回测,Walk-forward 优化 |
@@ -64,29 +97,10 @@
 
 | 模块 | 说明 |
 |------|------|
-| 日志 | 结构化 JSON 日志,/health HTTP 端点,ops_log + alert_history 审计 |
-| Dashboard | React + FastAPI，今日、研究、绩效、风控、设置 |
-| CI | GitHub Actions + Codecov + badge,push/PR 自动跑完整测试套件 |
-| Docker | docker-compose.yml 一键部署 traderbridge + futu-opend + HEALTHCHECK |
-
-## Dashboard
-
-| 页面 | 功能 |
-|-----|------|
-| 今日 | 决策摘要、风险快照、市场状态、策略信号、触发预警和策略持仓 |
-| 真实持仓 | 从观察列表手工录入真实持仓，按币种查看成本、市值、盈亏、策略参考与流水 |
-| 研究 | 回测、归因、信号有效性、历史信号、相似行情、真实持仓复盘卡 |
-| 绩效 | 盈亏分析、决策复盘和运行记录 |
-| 风控 | 风险量化、What-If、告警历史、Kill Switch 状态、报告下载与推送 |
-| 设置 | 观察列表编辑、策略参数与运行配置查看 |
-
-多券商账本由 API 自动配置。[真实持仓](http://127.0.0.1:8000/holdings) →「启用多券商账户」，首次设置工作台密码后使用 `owner` 登录。已有所有者配置时直接登录。首次登记券商时[自动建库](docs/local_api.md#持久化分户账本)。
-
-[多券商合并估值](docs/local_api.md#多券商合并估值与流水)需要 pios_core 0.20.0 或兼容版本。启用分户账本后，先按[原持仓归户](docs/local_api.md#原持仓归户)把旧流水登记到券商账户，避免重复录入期初。未启用时，在「设置」将标的加入观察列表，在「真实持仓」录入期初数量与均价，后续按成交顺序记买卖。佣金和费用单列，已含费的期初均价勿重复记费。账本保存在本地 SQLite，备份时请包含该数据库。此页仅记账，不向券商下单，今日策略、绩效、风控与日报仍沿用各自的数据源。详见[持仓接口](docs/local_api.md#手工持仓)。
-
-**手工持仓周期**　[安装 pios_core 0.20.0](native/README.md) 后，手工持仓页仅展示当前周期。清仓当日买回沿用原周期，跨日买回另起周期。历史流水在「研究 → 真实持仓复盘卡 → 管理流水与更正记录」中查看。在「历史周期」查看每次清仓结果，在「标的汇总」对照当前、历史及合计盈亏。详见[专项进度](docs/pios/pios-progress.md#holding-cycles)。
-
-在「真实持仓」或「研究 → 真实持仓复盘卡」按日期查看持有和已清仓标的。每次复盘单独保存判断和持仓快照。空账本不生成示例卡。今日、绩效及风控中的策略持仓来自策略回放，飞书日报不读取真实持仓或复盘笔记。详见[复盘说明](docs/local_api.md#真实持仓复盘卡)。
+| 日志 | JSON 结构化日志、`ops_log` 与 `alert_history` 审计 |
+| Dashboard | React + FastAPI，健康检查 `GET /api/v1/health` |
+| CI | Python 全量测试及覆盖率、Linux/Windows 原生契约、前端构建与路由体积检查 |
+| Docker | [交易守护进程配置](#docker-部署)，不用于启动本地 Dashboard |
 
 ## 策略
 
@@ -101,6 +115,7 @@
 | `atr_breakout` | 波动率突破 | 纯多 | ★★ | MA + N×ATR 突破 + 移动止损 |
 | `weekly_macd` | 周线趋势 | 纯多 | ★ | MACD 金叉死叉 |
 | `macd_kdj` | 日/周 KDJ | 纯多 | ★ | 统一 MACDKDJStrategy，freq="W"/"D" + use_atr_stop |
+| `rsi2_mean_reversion` | ETF 均值回归 | 纯多 | 未评级 | RSI(2) 超卖、连续三天下跌且站上长期均线 |
 
 > 推荐度基于 2026-05 全策略鲁棒性扫描 + 多标的 6 年回测
 >
@@ -124,7 +139,7 @@
 
 | 任务 | 从哪里开始 |
 |---|---|
-| 修改页面 | `frontend/src/App.tsx` 管理导航和日期；业务页面按下表分目录，通用组件在 `components/` |
+| 修改页面 | `frontend/src/main.tsx` 负责导航和投资总览入口，`App.tsx` 管理其他页面和分析日期；共享组件在 `frontend/src/components/` |
 | 新增或修改接口 | `api/main.py` 注册路由和前端资源，`api/dependencies.py` 提供行情、配置、缓存和分户访问校验 |
 | 金融计算内核 | [native/](native/README.md) 下的 `crates/` 实现新增计算，`bindings/python/` 提供 `pios_core`；日线网格保留独立进程 |
 | 调整数据处理 | `api/services/` 组合数据，`analysis/` 做纯计算，`data/` 负责行情与 SQLite |
@@ -150,22 +165,35 @@
 
 本机工作台支持[可选口令和独立演练环境](docs/local_api.md#本机权限与演练环境)。使用合成数据演练时运行 `pipenv run python scripts/sandbox_api.py`。
 
-根目录的 `watchlist.toml` 和 `.env` 是运行配置。`trading_data.db` 与同名 WAL/SHM 文件是本机数据库，不属于构建产物。
-`frontend/dist/`、`charts/`、`reports/`、`logs/` 分别存放前端构建、图表、报告和日志。
+### 本地数据与备份
 
-## 快速开始
+`watchlist.toml` 是运行配置，`.env` 存放本机环境变量。以下是默认文件，实际路径以[账本配置](docs/local_api.md#持久化分户账本)为准：
+
+| 文件 | 内容与恢复范围 |
+|---|---|
+| `trading_data.db` | 行情、策略记录、手工持仓和研究数据。[手工账本备份](docs/local_api.md#手工账本加密备份)不等于整库备份 |
+| `trading_data.db.pios.db` | [多券商分户账本](docs/local_api.md#分户账本加密备份与恢复)，与主库分开备份 |
+| `trading_data.db.pios.db.wealth-auto.db` | [每日估值归档](docs/local_api.md#每日估值归档备份与恢复)，不在分户账本备份内 |
+| `.trading_data.db.pios.db.owner` | 网页首次设置产生的口令校验文件，需单独保管 |
+
+不要将数据库、WAL/SHM 或口令文件当作构建产物清理。`frontend/dist/` 为前端构建目录，`charts/`、`reports/`、`logs/` 分别存放图表、报告和日志。
+
+### 开发验证
 
 ```bash
-# Python 3.10+
-pip install pipenv
-pipenv install --dev
-# 手工持仓及周期复盘需要 Rust stable 和本机编译工具链
-pipenv run install-core
-pipenv run check-core
-pipenv run pytest -q   # 1411 passed / 2 skipped
+pipenv run pytest tests/test_golden.py tests/test_layer_boundaries.py -q
+pipenv run pytest tests/web -q
+pipenv run pytest -q
+cargo test --locked --release --workspace --manifest-path native/Cargo.toml
+npm --prefix frontend run build -- --manifest
+node --test frontend/tests/route-chunks.test.mjs
 ```
 
-**国内必须配置代理**(Yahoo / GitHub 直连不通)。在 `.env` 写:
+通过数与跳过项取决于当前环境。参见[前端检查与浏览器演练](docs/local_api.md#前端按需加载检查)、[原生计算](native/README.md)及[可选日线网格后端](native/daily_grid/README.md)。
+
+### 可选代理
+
+若当前网络需要代理，在根目录 `.env` 中配置实际地址，例如：
 
 ```
 HTTPS_PROXY=http://127.0.0.1:7897
@@ -173,7 +201,7 @@ HTTP_PROXY=http://127.0.0.1:7897
 NO_PROXY=localhost,127.0.0.1
 ```
 
-Pipenv 会自动加载 `.env`,所有 Python 进程都会用上代理。
+Pipenv 与项目入口会加载 `.env`。本机 API 地址应保留在 `NO_PROXY` 中。
 
 ## 核心流程（30 分钟上手）
 
@@ -181,6 +209,8 @@ Pipenv 会自动加载 `.env`,所有 Python 进程都会用上代理。
 
 ```bash
 pipenv run python -c "
+from utils.bootstrap import setup_runtime
+setup_runtime()
 from engine.trader import run_backtest, print_result
 from strategy import WeeklyMACD_KDJ
 r, _ = run_backtest('AAPL', '2020-01-01', strategy_cls=WeeklyMACD_KDJ)
@@ -190,16 +220,7 @@ print_result(r)
 
 ### 2. Dashboard（5 min）
 
-在仓库根目录运行：
-```bash
-npm --prefix frontend ci
-npm --prefix frontend run build
-pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
-```
-
-打开 http://127.0.0.1:8000 。开发时可另开终端运行 `npm --prefix frontend run dev`，访问 http://127.0.0.1:5173 。
-单机使用，不要对外暴露。设置页可编辑观察列表，今日页可保存风险快照，风险报告可下载或确认推送飞书。
-Kill Switch 网页只读；[本机命令和接口说明](docs/local_api.md)。
+按[快速开始](#快速开始)启动后，打开 http://127.0.0.1:8000 。设置页可编辑观察列表，今日页可确认保存风险快照，风控页可下载报告或确认推送飞书。Kill Switch 在网页中只读。
 
 ### 3. 组合回测（5 min）
 
@@ -211,7 +232,7 @@ pipenv run python engine/portfolio.py
 
 ```bash
 # 成本敏感性：策略在不同费率下的表现
-pipenv run python analysis/cost_sensitivity.py -s weekly_macd_kdj --symbol AAPL
+pipenv run python analysis/cost_sensitivity.py --strategy weekly_macd_kdj --symbol AAPL
 
 # 参数鲁棒性：参数是否稳定（核心诊断工具）
 pipenv run python analysis/param_robustness.py -s weekly_macd_kdj --symbol AAPL
@@ -280,13 +301,13 @@ pipenv run python scripts/kill_switch.py preview --reason "本地演练"
 
 `trigger` 和 `reset` 需要原因与交互确认，会修改共享暂停状态。详情见[操作说明](docs/local_api.md)。
 
-**完全手动触发**,无任何自动阈值绑定。基于实证:CBOE VIX 36 年史中 VIX > 50
-共 5 次,之后 SPY 250 日平均涨 **+44.6%**(是抄底信号而非清仓信号)。
-任何基于 VIX/回撤的自动平仓都会反向伤害。
+VIX 和回撤只用于风险分析，不自动触发 Kill Switch。
 
-## 推荐参数模板
+## 策略参数示例
 
-### 主力：spy_ma_breakout（长线）
+以下收益和评级为历史样本，不是当前版本的复测结果。独立运行 Python 片段时，先调用 `utils.bootstrap.setup_runtime()`，再导入业务模块。
+
+### 长线：spy_ma_breakout
 
 策略计算时才加载 SPY 行情。若对应日期缺少 SPY 收盘价或均线样本不足，当日禁止新开仓，持仓仍按原止盈止损规则检查。今日页的“部分数据不可用”会列出受影响的标的。
 
@@ -313,6 +334,7 @@ result, df = run_backtest(
 ### 短线：trend_follower
 
 ```python
+from engine.trader import run_backtest
 from strategy import TrendFollower
 
 result, df = run_backtest(
@@ -341,7 +363,7 @@ result, df = run_backtest(
 
 ## 仓位管理
 
-两种仓位模式，通过 `sizing_mode` 切换。**回测与实盘共用同一仓位计算函数**（`utils/sizing.py`），确保参数优化结果可直接迁移到实盘。
+通过 `sizing_mode` 切换。风险预算模式共用 `utils/sizing.py` 的计算函数，执行时点、行情和风控约束仍需分别验证。
 
 ### fixed_capital（默认）
 
@@ -351,7 +373,7 @@ result, df = run_backtest(
 result, _ = run_backtest("AAPL", "2020-01-01", strategy_cls=WeeklyMACD_KDJ)
 ```
 
-### risk_budget（风险预算，推荐实盘使用）
+### risk_budget（风险预算）
 
 引擎统一按 `风险金额 / 止损距离` 计算仓位。公式与 `RiskController` 共用 `calc_risk_budget_qty()`：
 
@@ -370,10 +392,7 @@ result, _ = run_backtest(
 )
 ```
 
-| 模式 | 收益特征 | 回撤特征 | 适用场景 |
-|------|:---:|:---:|------|
-| fixed_capital | 高（满仓复利） | 高 | 回测研究，了解策略上限 |
-| risk_budget 2% | 中 | 可控（<10%） | 实盘稳健执行 |
+风险预算控制单笔计划风险，不保证最大回撤。以上数字仅为参数示例。
 
 ## 风控
 
@@ -406,17 +425,17 @@ result.summary()
 
 在启动 `live_trader.py` 实盘前，逐项确认：
 
-- [ ] **637 测试全部通过** `pytest tests/ -q`
-- [ ] **黄金样本无漂移** — CI 绿标
+- [ ] 运行 `pipenv run pytest tests/ -q`，确认没有失败并检查跳过原因
+- [ ] 运行 `pipenv run pytest tests/test_golden.py -q`，确认黄金样本无漂移
 - [ ] `param_robustness` 评级 ROBUST 或 STABLE，非 OVERFIT
 - [ ] `cost_sensitivity` 评级 A 或 B（10bp/3bp 佣金下仍盈利）
 - [ ] `risk_budget` 模式 MaxDD < 15%（扛得住）
 - [ ] `scripts/daily_scan.py` 能正常输出今日信号，无数据缺失告警
 - [ ] FutuOpenD 已启动（如用富途）— `ps aux | grep FutuOpenD`
-- [ ] 飞书 Webhook 已配置（如用通知）— `echo $FEISHU_WEBHOOK`
+- [ ] 如需通知，运行 `pipenv run feishu-test --check` 离线核对配置，不输出密钥
 - [ ] MockBroker dry-run 先跑一周，确认无异常
 - [ ] 初始资金 ≤ 可承受全部亏损的金额
-- [ ] **active 策略对 P2-1 不敏感**（见下方 Known Issues）
+- [ ] 核对启用策略的信号时点与未收盘行情影响（见下方 Known Issues）
 
 ## 因子归因（解构组合收益）
 
@@ -445,7 +464,7 @@ from analysis.factor_returns import FactorReturns
 from analysis.factor_attribution import FactorAttribution
 
 bt = PortfolioBacktest(
-    legs=[Leg("AAPL", "weekly_macd_kdj"), Leg("NVDA", "weekly_macd_kdj"), ...],
+    legs=[Leg("AAPL", "weekly_macd_kdj"), Leg("NVDA", "weekly_macd_kdj")],
     initial_capital=100000,
 )
 result = bt.run(start="2018-01-01", end="2024-12-31")
@@ -529,31 +548,7 @@ horizon    n   median    win%   sharpe
 
 ### P2-1：实盘 daemon 用未完成 bar 算信号
 
-**现状**：`live_trader.py --daemon` 每 5 分钟轮询，扫描时用的是"当日未收盘 bar"
-（Close = 当前 last_price，盘后会被真实收盘价覆盖）。
-
-**影响因策略而异**：
-
-| 策略 | 实盘安全等级 | 原因 |
-|---|---|---|
-| `weekly_macd_kdj` | ✓ 安全 | 周线信号本就稀疏（≤1 次/周），日内闪烁概率极低 |
-| `turtle_trading` | ⚠ 中 | 突破点附近徘徊时偶有日内闪烁 |
-| `daily_macd_kdj` | ⚠ 高 | 日内 close 波动直接驱动 K/D，假入场风险大 |
-| `rsi2_mean_reversion` | ⚠ 高 | 依赖"3 连阴"+当日 close 方向，反复触发 |
-| `spy_ma_breakout` | ⚠ 极高 | `Close == N_day_high` 盘中创新高就触发 |
-
-**当前主力 `weekly_macd_kdj` 实盘行为是安全的**，因此 P2-1 暂时未修。
-
-**触发修复的场景**（任一即应先做 P2-1）：
-- 把任何 ⚠ 标记的策略设为 watchlist 的 `active`
-- 启动多因子模型 / Ensemble 实盘下单
-- 接入日内策略
-- 想让回测优化的参数可严格迁移到实盘
-
-**修复方向**（已立项，不在当前 ROADMAP）：
-- 入场延次日开盘提交（次日 MARKET 单，与回测 `next_open` 对齐）
-- 出场保持即时响应（紧急止损 / 跳空保护）
-- 新增 `pending_orders` 表 + post-close / pre-market 双时点
+`live_trader.py --daemon` 默认每 5 分钟轮询，可用 `--interval` 调整。盘中最新价与最终收盘价可能不同，依据当日价格计算的突破、均线或振荡指标可能在收盘前变化。周线策略也不能据此视为已验证。回测、收盘归档与实时执行的信号时点需要分别核对。
 
 ## 运维特性
 
@@ -573,9 +568,7 @@ Windows 下，日志每次写完即关闭文件。轮转遇到共享冲突时，
 
 ### Docker 部署
 
-```bash
-docker compose up -d
-```
+**不要用 Compose 启动工作台。** [Dockerfile](Dockerfile) 默认执行 `live_trader.py --broker futu --daemon`，并启用 `--notify`、`--all-day`，没有 `--dry-run`。[Compose 配置](docker-compose.yml) 还引用 `futu-opend:latest`，映射 8080 和 11111 端口。请先审查镜像、挂载、网络、账户及执行权限。仅使用网页时按[快速开始](#快速开始)运行 Uvicorn。
 
 ### 市场状态配置
 
@@ -589,38 +582,14 @@ proxy_symbol = "SPY"
 
 ## 添加新策略
 
-```python
-from strategy.base import BaseStrategy, StrategyParams
+以 [weekly_macd.py](strategy/weekly_macd.py) 为例：
 
-class MyParams(StrategyParams):
-    ma_period: int = 20
-
-class MyStrategy(BaseStrategy):
-    params: MyParams
-
-    def calculate_indicators(self, df):
-        df["Signal"] = 0
-        df.loc[..., "Signal"] = 1
-        return df
-
-    @property
-    def min_bars(self) -> int:
-        return 20
-```
-
-需要同步修改 3 处：
-1. `strategy/__init__.py` — 添加到 `STRATEGY_MAP`
-2. 策略类定义 `grid` 属性（优化器自动发现）
-3. `watchlist.toml` — 添加 `[strategy.xxx]` 参数段
+1. 在 `strategy/` 新建模块。参数用冻结的 `StrategyParams` 数据类，网格写在参数类的 `grid` 上。策略继承 `BaseStrategy`，用 `@register("名称")` 注册，实现 `min_bars` 和 `calculate_indicators(df, df_weekly=None)`，返回包含整数 `Signal` 的数据。
+2. 在 [strategy/__init__.py](strategy/__init__.py) 导入模块以触发注册。[优化器](engine/optimize.py)从策略实例的参数类读取网格，无需手工维护两份映射。
+3. 在 `watchlist.toml` 添加对应的 `[strategy.名称]`，补充策略和回测回归，核对[多空信号约定](docs/directional_signals.md)。
 
 ## 接入券商
 
 守护进程在提交前记录委托意图，收到编号后按券商编号恢复对账。若日志提示「委托回执未知」，说明本地只有 `intent:` 编号，无法判断券商是否受理。此时会暂停该券商的后续提交，重启也不会重发。请先停守护进程，按 `order_log` 中的时间、标的、方向和数量核对券商委托、成交及持仓。未确认前不要清除 `risk_state` 的 `pending_order:<券商名>` 标记或手工重发。
 
-```python
-from broker.futu import FutuBroker
-trader = LiveTrader(broker=FutuBroker(host="127.0.0.1", port=11111))
-trader.run()
-```
-
-实现 `Broker` 抽象接口即可接入任意券商。
+本机演练可用 `pipenv run python live_trader.py --broker mock --dry-run`。这是独立的命令行入口，仍可能读取行情和记录日志。新增券商适配器需实现 `broker/base.py` 中的 `Broker` 接口，不要从网页路由调用。

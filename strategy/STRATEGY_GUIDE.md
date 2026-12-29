@@ -1,12 +1,14 @@
-# traderbridge 策略指南
+# TraderBridge 策略指南
 
-10 个策略按类型分三组。
+当前 [策略注册表](__init__.py)包含 [10 个策略名称](#快速对照表)。`weekly_macd_kdj` 和 `daily_macd_kdj` 是通用 `macd_kdj` 的预设。组合投票使用 `StrategyEnsemble`，不是额外的注册名称。
+
+下方保留三个历史策略的说明以便对照黄金测试：`enhanced_macd`、`bollinger_mean_reversion`、`bollinger_squeeze` 不在注册表中。参数以代码默认值和实际 `watchlist.toml` 为准。参见[注册步骤](../README.md#添加新策略)和[多空信号](../docs/directional_signals.md)。
 
 ---
 
 ## 一、趋势跟踪类（顺势而为）
 
-### 1. `enhanced_macd` — 增强 MACD
+### 1. `enhanced_macd` — 增强 MACD（仅历史回归）
 
 4 个条件同时满足才买入，避免假突破：
 
@@ -62,7 +64,7 @@
 - **卖出**：周线 MACD 线下穿 Signal 线（死叉）。
 - **特点**：周线级别，信号少但过滤噪音，适合中长期持股。
 
-### 5. `weekly_macd_kdj` — 周线 KDJ + MACD（当前主力）
+### 5. `weekly_macd_kdj` — 周线 KDJ + MACD
 
 | 指标 | 含义 | 信号 |
 |------|------|------|
@@ -82,7 +84,7 @@
 
 ## 三、特殊形态类
 
-### 7. `bollinger_mean_reversion` — 布林带均值回归
+### 7. `bollinger_mean_reversion` — 布林带均值回归（仅历史回归）
 
 | 指标 | 含义 | 条件 |
 |------|------|------|
@@ -94,7 +96,7 @@
 - **卖出**：价格回到中轨上方（回归完成）。**止损**：-2×ATR。
 - **逻辑**：恐慌时买入，等价格弹回均线。
 
-### 8. `bollinger_squeeze` — 布林带收缩突破
+### 8. `bollinger_squeeze` — 布林带收缩突破（仅历史回归）
 
 | 指标 | 含义 | 条件 |
 |------|------|------|
@@ -112,8 +114,8 @@
 | Donchian_upper / Donchian_lower | 20 日最高/最低价 | 收盘突破上轨 |
 | Volume_MA | 20 日均量 | 当日量 > 均量（确认） |
 
-- **买入**：收盘价突破 20 日高点 + 成交量放大。
-- **卖出**：Chandelier 止损 **或** 跌破通道中线。
+- **入场**：收盘价突破上轨做多、跌破下轨做空，默认需放量确认。
+- **退出**：Chandelier 尾随止损，或多头收盘回落至中线及以下、空头收盘回升至中线及以上。
 
 ### 10. `atr_breakout` — ATR 波动率突破
 
@@ -128,19 +130,25 @@
 
 ---
 
+## 其他注册策略
+
+- [spy_ma_breakout](spy_ma_breakout.py)：SPY 趋势过滤配合标的均线与收盘新高，缺少对应 SPY 数据时不开新仓。按 ATR 倍数止盈或均线退出。
+- [rsi2_mean_reversion](rsi2_mean_reversion.py)：默认要求 RSI(2) 低于 5、连续三天下跌且价格高于 MA200。RSI 回升超过 70、价格高于 MA5 或达到持有期限时退出。
+- [macd_kdj](macd_kdj.py)：`freq` 选择日线或周线，`use_atr_stop` 控制是否启用 ATR 尾随止损。默认周线、关闭 ATR 止损；日线预设启用 ATR 止损。
+
 ## 快速对照表
 
 | 策略 | 节奏 | 入场逻辑 | 出场逻辑 |
 |------|------|------|------|
-| enhanced_macd | 中线 | 均线+MACD+RSI+量 四确认 | MACD/均线死叉 + 止损止盈 |
+| spy_ma_breakout | 日线 | SPY 过滤、均线和新高 | ATR 止盈或均线退出 |
 | trend_follower | 长线 | ADX 趋势强度 + 方向 | 移动止损，让利润奔跑 |
 | turtle_trading | 长线 | 双均线 + 通道突破 | 移动止损 |
 | weekly_macd | 周线 | MACD 金叉 | MACD 死叉 |
 | weekly_macd_kdj | 周线 | KDJ 金叉（敏感） | MACD 死叉（稳重） |
 | daily_macd_kdj | 日线 | KDJ 金叉 | MACD 死叉 + ATR 止损 |
-| bollinger_mean_reversion | 短中线 | 下轨 + RSI 超卖 + 拐头 | 回归中轨 / 止损 |
-| bollinger_squeeze | 爆发 | 波动率收缩 + 突破上轨 | 跌破中轨 / 止损 |
-| donchian_breakout | 中线 | 突破 N 日高点 + 放量 | 移动止损 / 跌破中线 |
+| macd_kdj | 日线或周线 | KDJ 金叉 | MACD 死叉，可选 ATR 止损 |
+| rsi2_mean_reversion | 日线 | 超卖、连续下跌和长期趋势过滤 | RSI、短均线或持有期限 |
+| donchian_breakout | 中线 | 上下轨突破，默认放量确认 | 尾随止损或回到通道中线 |
 | atr_breakout | 中线 | 突破 MA + ATR 带 | 移动止损 |
 
 ## 指标速查

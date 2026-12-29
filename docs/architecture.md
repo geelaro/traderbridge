@@ -1,12 +1,10 @@
-# Traderbridge 架构
+# TraderBridge 架构
 
 > [目录索引](../README.md#项目结构) · [启动及接口](local_api.md) · [多空信号](directional_signals.md)
 
 ## 项目定位
 
-**个人量化风险管理 + 决策辅助平台**(原名 mytrader,2026-05-31 改名)。
-不替用户下单,提供"海图":数据 → 策略 → 回测 → 风险量化 → 实盘桥梁 →
-告警 + 报告。
+TraderBridge 在一套代码库内提供三个相互隔离的入口：本机投资工作台、研究与批处理工具、交易守护进程。它们共用行情和分析模块，但使用不同的记账与执行路径。网页中的真实持仓来自用户登记的流水，策略持仓来自回放，模拟成交不会写入交易守护进程的订单表。
 
 ---
 
@@ -15,7 +13,7 @@
 | 入口 | 职责 |
 |---|---|
 | `api.main:app` | 注册 HTTP 接口；如果已有前端构建，提供静态资源和页面深链接 |
-| `frontend/src/main.tsx` | 挂载 React；开发时 Vite 代理 API |
+| `frontend/src/main.tsx` | 挂载 React、切换路由和恢复滚动位置；`/wealth` 单独挂载，其余入口由 `App.tsx` 分发 |
 | `scripts/daily_scan.py` | 扫描、归档、历史查询及动作通知 |
 | `scripts/daily_report.py` | 收盘简报预览及可选飞书发送 |
 | `scripts/optimize.py` | 滚动优化预览及显式更新配置 |
@@ -43,6 +41,7 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 
 - 页面负责交互与展示。跨页面组件在 `frontend/src/components/`，请求、格式和共享类型在 `api.ts`、`format.ts`、`types.ts`。
 - HTTP 层负责参数验证、错误映射和响应模型。新增功能时，优先在同名页面、路由、模型中扩展，在 `tests/web/` 验证契约。
+- `api/main.py` 用 `create_app()` 组装权限中间件、接口和静态资源。`book_path()` 返回路径时才注册 `/api/v1/accounts`；演练模式不挂载该路由组。
 - `api/routes/accounts.py` 组合财富、决策和模拟子路由。固定路径要先于 `/{account}/...` 注册；除首次设置外，分户接口必须依赖 `owner_book`，写操作还需 `local_write`。
 - `api/routes/research.py` 组合回测、研究记录与复盘卡。私人研究记录通过路由依赖统一禁止缓存，公开示例独立提供。
 - 网页不依赖交易执行层或券商实现。手工账本、研究记录和模拟计划与交易状态隔离；报告推送和分析快照需要预览确认，Kill Switch 网页只读。
@@ -52,69 +51,36 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 
 ## 三、数据流(从市场到决策)
 
-```
-                     ┌─────────────────────────────┐
-                     │  外部数据源(6 个)            │
-                     │  sina_us / tencent / cboe / │
-                     │  yahoo (chart + realtime) / │
-                     │  futu OpenD                  │
-                     └──────────┬──────────────────┘
-                                │
-                    ┌───────────▼──────────────┐
-                    │   data/sources.py        │
-                    │   + apply_us_splits()    │
-                    │   + _yahoo_session /     │
-                    │     _realtime_session    │
-                    │     (隔离避免限流)        │
-                    └───────────┬──────────────┘
-                                │
-                ┌───────────────▼─────────────┐
-                │   DataProvider              │
-                │   失败链 sina→tencent→yahoo │
-                │   _check_cross_source_drift │
-                │   持久化 source cooldown   │
-                └───────────────┬─────────────┘
-                                │
-                  ┌─────────────▼────────────┐
-                  │  CacheManager (SQLite)   │
-                  │  ohlcv_daily / signal_   │
-                  │  history / trade_pnl /   │
-                  │  alert_history / ops_log │
-                  └─────────────┬────────────┘
-                                │
-                        ┌───────┴────────┐
-                        │                │
-                ┌───────▼──────┐  ┌──────▼────────┐
-                │  analysis/   │  │  strategy/    │
-                │  (22 分析)  │  │  (13 策略)    │
-                └───────┬──────┘  └──────┬────────┘
-                        │                │
-                        └────────┬───────┘
-                                 │
-                  ┌──────────────▼─────────────┐
-                  │  engine/                    │
-                  │  BacktestEngine / Portfolio │
-                  └──────────────┬─────────────┘
-                                 │
-                  ┌──────────────▼─────────────┐
-                  │  live/                      │
-                  │  Daemon → OrderManager      │
-                  │  ↓ RiskController          │
-                  │  ↓ RiskAlerter → Feishu    │
-                  │  ↓ KillSwitch              │
-                  └──────────────┬─────────────┘
-                                 │
-                          ┌──────▼──────┐
-                          │   broker/    │
-                          │   Mock/Futu  │
-                          └──────────────┘
-```
+### 页面加载与请求
+
+- [导航](../frontend/src/navigation.ts)仅对接入的同源站内链接使用浏览器历史记录。切页保留已加载模块，重新挂载表单、对话框和请求订阅。外部链接、下载、锚点和新标签仍由浏览器处理。
+- [配置作用域](../frontend/src/configuration.tsx)按当前页面的订阅情况请求 `/api/v1/config`，页面与快捷搜索共享结果；切页后不沿用上一页的配置。长列表搜索只渲染可见范围附近的条目。
+- 今日页的决策摘要、市场状态、信号、策略持仓由 `App.tsx` 发起，可与页面模块加载并行。资金面板、导入工具、研究子页等按需载入。入口依赖与体积限制见[路由测试](../frontend/tests/route-chunks.test.mjs)。
+
+### 行情与策略
+
+1. [DataProvider](../data/provider.py) 按市场选择行情源，结合 SQLite 缓存、跨源校验与冷却状态返回行情。历史日线与实时 VIX 使用独立会话。
+2. 策略生成指标和信号，`engine/` 执行回测，`analysis/` 提供风险和绩效计算。日常扫描、日报和参数优化分别由独立脚本触发，不是启动交易守护进程的前置服务。
+3. [今日服务](../api/services/today_load.py)复用计算结果和策略回放。正常实例在启动后异步预热，可用 `TRADERBRIDGE_TODAY_WARMUP=0` 关闭。[TodayStore](../api/services/today_store.py) 在主库旁的 `.today-cache/<主库文件名>/` 保存可重建的检查点，不替代账本、风险快照或每日归档。
+4. `live_trader.py` 独立装配交易适配器。正常委托由 `live/order_manager.py` 提交，紧急路径在 `live/kill_switch.py`。本机手动暂停工具使用模拟券商，不提供网页交易入口。
+
+### 分户、估值与绩效
+
+[主库、分户账本和自动估值归档](../README.md#本地数据与备份)分别保存。分户查询先在账本事务中取出一致的流水，再在事务外取价；账本快照与行情快照不是同一个跨库事务。服务返回修订号用于识别并发变更。
+
+| 业务路径 | 数据与计算边界 |
+|---|---|
+| [合并持仓](../api/services/account_valuation.py) | 每户将有效流水转换一次，识别未清仓周期后复用同一批原生输入。按标的归集拆股日期，跨户共用报价，按币种调用 `broker_portfolio` |
+| [资金资产](../api/services/funds.py) | 从资金和成交回放得到现金与负债，按账户和币种收集未平仓标的，只读本地报价，调用 `currency_assets` 计算分户与合计 |
+| [投资总览](local_api.md#已登记资产自动估值) | 复用已登记持仓和资金，按估值日匹配已保存价格或本地收盘价与直接汇率；每日自动快照由归档任务写入，GET 不写归档 |
+| [投资账户绩效](../api/services/portfolio_performance.py) | 逐日验证快照、投资范围、基准币和流水摘要。同一请求中按账户集合与流水变更区间复用摘要，补录和撤销仍纳入校验 |
+| [策略绩效](../api/services/performance.py) | 已实现区间取自 `trade_pnl`，未实现部分按策略持仓每股计算。前端分开请求，切换区间不重跑策略 |
+
+[本地收盘价读取](../data/company_prices.py)每批最多 500 个不同代码，同一次读取跨批共享只读快照。合并持仓可对本地未命中的标的请求行情源；资金资产与自动估值不走该回退。不同页面的日期、价格精度和缺价规则见[接口说明](local_api.md#多券商合并估值与流水)。
 
 ---
 
-## 四、风险/业绩分析能力 — 与专业平台对标
-
-参考:Aladdin / Barra / Bloomberg POMS。
+## 四、风险与业绩分析模块
 
 ### 风险测量(Ex-ante)
 
@@ -130,7 +96,7 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 | What-If 假设调仓预览 | ✅ | `analysis/what_if.py` |
 | Monte Carlo 模拟 | ✅ | `analysis/monte_carlo.py` |
 | Greeks(期权) | N/A | 个人量化不涉及期权 |
-| ALM / 信用 / FX | N/A | 单一币种 / 现金股票 |
+| 汇率折算 | 分户与财富模块 | 资金资产按原币分列，投资总览按估值方案折算，见[财富总览](local_api.md#财富总览与估值版本) |
 
 ### 风险测量(Ex-post)
 
@@ -158,7 +124,7 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 | Brinson 业绩归因 | ✅ | `analysis/brinson.py` |
 | Rolling α / α 衰减 | ✅ | `analysis/rolling_alpha.py` |
 | Forward Return 信号有效性 | ✅ | `analysis/forward_return.py` |
-| 参数鲁棒性 / 成本敏感性 | ✅ | `analysis/param_robustness.py` `cost_sensitivity.py` |
+| 参数鲁棒性 / 成本敏感性 | ✅ | `analysis/param_robustness.py` `analysis/cost_sensitivity.py` |
 
 ### 告警与决策辅助
 
@@ -176,12 +142,10 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 
 | 项 | 优先级 | 备注 |
 |----|--------|------|
-| Days-to-Liquidate(流动性风险) | 低 | 当前 watchlist 全大盘,DTL 接近 0 |
-| Style Drift Detection | 低 | 需 ≥6 个月实盘数据才有意义 |
-| 自动 PDF 报告 | 低 | 现已支持 Markdown + Feishu,PDF 需要 weasyprint 重依赖 |
-| 税务批次会计(FIFO/LIFO) | 低 | 富途自带 |
-
-**对标结论**: 风险测量层覆盖专业平台 **~80%**。
+| Days-to-Liquidate | 低 | 需单独定义流动性和成交量假设 |
+| Style Drift Detection | 低 | 需有可核验的长期交易记录 |
+| 综合风险报告自动生成 PDF | 低 | 现有 Markdown 下载、浏览器打印和确认推送 |
+| 税务批次会计（FIFO/LIFO） | 低 | 持仓成本和交易复盘不替代税务计算 |
 
 ---
 
@@ -189,13 +153,7 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 
 ### 1. mytrader → traderbridge 改名 + 定位转向
 
-**Why**: 因子归因 + B&H 对比发现 weekly_macd_kdj 7 年 CAGR 12.9% 跑输等权 B&H 32.7%(差 20%),但 Sharpe 1.08 vs 0.61 取胜。典型主动管理悖论。
-
-**决定**: 把 mytrader 定位从"追求超额收益"改为"**风险管理 + 决策辅助**"。
-
-**影响**: Dashboard tab 命名调整;策略选型逻辑变化(看 Sharpe 而非 CAGR);
-Brinson 实证显示 watchlist 有效赌注 1.01(12 个持仓实际只是 1 个 Tech 赌注),
-进一步确认定位正确。
+项目由 `mytrader` 更名为 `traderbridge`。策略结果与账户结果分开展示，回测、风险分析和研究证据供人工判断，不自动转成券商委托。
 
 ### 2. 拆股调整统一到所有 US 源
 
@@ -221,14 +179,7 @@ fc.yahoo.com),historical 继续用 `_yahoo_session()`。
 
 ### 4. VIX > 50 不自动触发 Kill Switch
 
-**Why**: CBOE VIX 36 年历史里 VIX > 50 只发生 5 次,之后 SPY 250 日平均
-涨 **+44.6%**(vs 基线 +11.4%)— 是**抄底信号**而非清仓信号。任何基于
-VIX/回撤的自动平仓触发器都会反向伤害。
-
-**决定**: Kill Switch 完全手动，无任何阈值绑定。网页只读，本机命令使用模拟券商，支持预演，写入须输入 CONFIRM 和原因。
-
-**影响**: 防止用户构建反向工具。所有未来的"自动响应"功能都应该先做
-实证验证(类似 VIX 这种)再设计触发条件。
+VIX 和回撤用于观测与告警，不触发自动清仓。Kill Switch 由人工控制，网页只读；本机命令使用模拟券商，写入暂停状态前须确认并说明原因。见[操作边界](local_api.md#kill-switch)。
 
 ### 5. 操作与预览绑定
 
@@ -236,35 +187,19 @@ VIX/回撤的自动平仓触发器都会反向伤害。
 
 ### 6. NotifyLogHandler 不自动安装
 
-**Why**: 自动把 logger.error 转发飞书是危险的 — 一旦某个 section 失败,
-Python 默认会用 ERROR 级别 log,推送大量噪音卡片。
-
-**决定**: `install_notify_log_handler` 仅在 `live_trader.py` 主进程显式启用,
-其他地方(dashboard / scripts / analysis)用 `logger.warning` 而非
-`logger.error` / `logger.exception`,让错误进入 stderr 而非飞书。
-
-**影响**: 风险报告 `_build_*` 失败时降级到 WARNING 级别 + section 内显示
-具体 exception type 给用户调试。
+`install_notify_log_handler` 不随模块导入自动安装。操作台的 `print` 与结构化审计日志承担不同职责。可恢复且已反馈给用户的异常使用 `logger.warning`，避免将预期失败转成额外通知。
 
 ---
 
-## 六、技术债清单
+## 六、持久化与进程边界
 
-按优先级:
-
-| 项 | 严重度 | 备注 |
-|----|--------|------|
-| broker 接口缺 `list_open_orders` | 中 | Kill Switch 现在只清持仓,不取消挂单 |
-| `_yahoo_session` 与 `_realtime_session` 两套 | 低 | 必要的隔离,但模块边界稍碎 |
-| trade_pnl 表无 strategy 字段 | 低 | Brinson 等无法按策略再归因 |
-| 数据源各 API 超时/解析策略不一致 | 中 | 已有跨源回退、持久化 15 分钟 source cooldown 和标的 retry window;缺统一 endpoint retry/backoff 策略 |
-| logs/ 文件没有 rotation | 低 | 长跑可能堆爆 |
-| `@st.cache_resource` 单例 cache/provider | 低 | multi-user 部署冲突,单用户 OK |
-| 11 标 watchlist 全 Tech,有效赌注 1.01 | **高** | **业务层问题**,需要 user 自己调整 watchlist |
+- [依赖提供器](../api/dependencies.py)在进程内复用 `DataProvider` 和 `CacheManager`。提供器首次创建用锁保护；不同进程不共享内存。服务器每次调用 `get_config()` 从 `watchlist.toml` 读取配置。
+- 正常 API 启动时运行[每日归档](../README.md#每日收盘归档)，可设 `TRADERBRIDGE_DAILY_ARCHIVE=0` 关闭。该开关与今日预热相互独立。
+- 预览令牌保存在服务进程中，本机使用单进程 API。分户接口仅供所有者访问，权限、备份和恢复详见[本机操作说明](local_api.md#本机权限与演练环境)。
 
 ### 分析快照持久化
 
-`api/main.py` 仅在用户确认后通过 `CacheManager` 将组合风险派生快照写入
+[今日路由](../api/routes/today.py)仅在用户确认后通过 `CacheManager` 将组合风险派生快照写入
 `portfolio_risk_snapshots`,与 daemon/Kill Switch 使用的 `risk_state` 隔离。
 变化量按最近一条更早的快照计算,因此周末或中间未打开仪表盘时仍可比较。
 这张表仅供分析界面读取,不作为交易状态或下单条件。
@@ -274,58 +209,23 @@ Python 默认会用 ERROR 级别 log,推送大量噪音卡片。
 
 ---
 
-## 七、生产就绪评估
+## 七、验证与发布边界
 
-| 维度 | 状态 | 评语 |
-|------|------|------|
-| 代码质量 | ✅ | 1411 passed / 2 skipped;79.6% 覆盖率(2026-11-07) |
-| 错误处理 | ✅ | 每个 section/source 独立 try/except,不级联崩溃 |
-| 数据完整性 | ✅ | 跨源校验 + 拆股统一 + drift warning |
-| 告警审计 | ✅ | alert_history + ops_log + JSON 结构化日志 |
-| CI/CD | ✅ | GitHub Actions + Codecov + badge |
-| 文档 | ⚠ | README + AGENTS + ROADMAP + 本架构文档,**但缺操作 runbook** |
-| 运维 | ⚠ | docker-compose 有,缺 Prometheus metrics 端点 |
-| 实盘安全 | ⚠ | Kill Switch + RiskController 都有,**但 FutuBroker 路径未真实金验证** |
-| 可扩展性 | ✅ | Broker ABC / Source ABC / Strategy ABC,新增不痛 |
+[CI](../.github/workflows/ci.yml) 对面向 `master` 的推送和拉取请求执行三类检查：
 
-**结论**: 可用于 **dry-run 和小额实盘**。大额实盘前建议 Futu 模拟盘
-连跑 1-2 周验证 OrderManager / Kill Switch / 资金链对账。
+| 检查 | 运行范围 |
+|---|---|
+| Python | Ubuntu、Python 3.10，执行 `tests/` 并收集覆盖率；依赖未安装时部分用例会跳过 |
+| 原生 | Linux 和 Windows，Rust 工作区测试、日线网格二进制、构建并安装 wheel、接口检查及指定契约与集成用例 |
+| 前端 | Ubuntu、Node.js 24，TypeScript 和 Vite 构建、按需加载与八个入口的 JS 体积检查 |
 
----
+本地命令见[开发验证](../README.md#开发验证)。[Chromium 冒烟检查](local_api.md#前端按需加载检查)使用合成数据，独立于前端 CI。测试通过不代表真实账户、外部数据授权、飞书投递或券商执行链路已验收。
 
-## 八、最大成就(按价值排序)
+## 八、相关文档
 
-1. **风险量化套件 + Brinson + PnL 拆分** — 业绩与风险归因双闭环
-2. **NVDA / GOOG 拆股 bug 修复** — 数据基础设施一致性
-3. **实时 VIX 联通** — 风险灯从 T+1 升级到 T+0
-4. **Kill Switch 基于实证设计**(VIX>50 是抄底信号)— 防止反向工具
-5. **风险报告自动化** — 9 个分析模块的散点连成图
-
----
-
-## 九、剩余工作
-
-### Phase 7(长期方向,有门槛)
-
-| 项 | 门槛 |
-|----|------|
-| 真实因子分析框架 | ≥1 年实盘交易记录 |
-| 日内策略 | FutuOpenD Level-2 数据权限 |
-| ML 辅助信号 | ≥2000 笔历史交易 |
-| 多账户管理 | broker 接口支持多连接 |
-| Style Drift Detection | ≥6 个月实盘数据 |
-
-### 业务层(用户决定)
-
-- 把全 Tech watchlist 改造成跨行业,有效赌注从 1.01 提到 3+
-- 实盘运行 1-2 周收集真实数据
-- 配置 cron 跑 weekly_risk_report.py 每周一推送
-
----
-
-## 十、相关文档
-
-- [README.md](../README.md) — 项目介绍 + 快速开始
-- [ROADMAP.md](ROADMAP.md) — 开发进度跟踪
+- [README.md](../README.md) · 本机安装、升级和数据目录
+- [本地 API](local_api.md) · 权限、操作步骤及恢复演练
+- [原生模块](../native/README.md) · 构建、接口和回退
+- [项目路线图](ROADMAP.md) · [PIOS 进度与验收证据](pios/pios-progress.md#当前进度)
 - [AGENTS.md](../AGENTS.md) — 模块速查 + 设计原则
 - [strategy/STRATEGY_GUIDE.md](../strategy/STRATEGY_GUIDE.md) — 策略库使用指南

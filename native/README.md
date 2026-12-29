@@ -1,6 +1,11 @@
 # TraderBridge 原生模块
 
-从仓库根目录运行。使用稳定版 Rust、CPython 3.10 和 Pipenv 项目环境。Windows 可使用 MSVC C++ 工具链，也可使用经过本地验证的 x86_64-pc-windows-gnu 工具链。先执行 `pipenv install --dev`。构建机另装 maturin 1.16.0，确保其命令可用。运行机器只需安装对应平台的 wheel。
+从仓库根目录运行，先用 Python 3.10 和 Pipenv 执行 `pipenv install --dev`。原生模块有两个不同入口：
+
+| 入口 | 用途 | 安装与检查 |
+|---|---|---|
+| [pios_core](bindings/python/Cargo.toml) | 由 Python 加载的 PyO3 扩展，支持持仓、资金、估值、组合风险、研究和模拟执行 | 当前构建 0.22.0，`API_VERSION=1`；运行 `pipenv run check-core` |
+| [daily_grid](daily_grid/README.md) | 独立的日线 MACD/KDJ 网格训练进程，显式选择 `backend="rust"` | 另行构建 release 二进制；安装 wheel 不会安装这个程序 |
 
 ### 更新手工持仓与复盘内核
 
@@ -12,9 +17,20 @@ pipenv run check-core
 pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
-仅拉取代码或运行 `pipenv install --dev` 不会更新已安装的本地扩展。本地与 Linux、Windows CI 共用 `check-core`。检查命令会显示解释器、模块位置、版本，核对 API_VERSION=1 并按功能列出所有缺失或不可调用的接口。退出码 0 表示接口齐全，1 表示扩展未加载或不兼容。它不打开账本，也不验证计算结果。旧版本可能只支持部分功能，请以各接口的实际要求为准。当前代码构建 0.22.0，新增 `currency_assets(books)`，每次传入一个币种的分户流水、报价与余额，按原精度汇总后返回分户和合计。0.21.0 新增分户资产 `account_assets(entries, closes, balance)`。单账户单币种调用，balance 传账面现金与未偿本金的十进制字符串，未登记时传 None。返回总资产、持仓市值、当前持仓净盈亏和净现金。现金与持仓市值保留十二位小数参与加总，展示时舍入至分。0.20.0 新增多券商合并估值 `broker_portfolio(books, closes)`。按原币调用，账户独立回放后汇总，缺价时仅保留可核对的金额。持仓页使用 0.18.0 引入的 `current_holdings`，复盘页还需要 `holding_summary`。若检查通过但页面仍报错，请核对启动 API 的解释器并完整重启进程。
+仅拉取代码或运行 `pipenv install --dev` 不会更新已安装的扩展。[check-core](../scripts/check_core.py) 与 Linux、Windows CI 共用，显示解释器、模块路径和版本，并核对 API 版本和各功能所需的可调用接口。退出码 0 表示接口齐全，1 表示加载失败或不兼容。它不打开账本，也不验证计算结果。若检查通过但页面仍报错，核对 Uvicorn 所用解释器并重启 API。
+
+| 持仓相关接口 | 引入版本 | 用途 |
+|---|---|---|
+| `current_holdings` | 0.18.0 | 手工账本当前周期；复盘还需 `holding_summary` |
+| `broker_portfolio(books, closes)` | 0.20.0 | [合并估值](../docs/local_api.md#多券商合并估值与流水)，各账户独立回放，按原币汇总 |
+| `account_assets(entries, closes, balance)` | 0.21.0 | 单账户单币种资产，余额传现金和未偿本金的十进制字符串，未登记时传 `None` |
+| `currency_assets(books)` | 0.22.0 | [资金资产](../docs/local_api.md#资金与负债)，每次传入同一币种的分户流水、报价和余额，按原精度汇总后返回分户及合计 |
+
+表中是接口引入版本，不是建议安装的不同版本。升级工作台应使用当前源码构建或经过验证的兼容 wheel。
 
 ### 独立构建及离线安装
+
+单独构建 wheel 时，构建机需准备 Rust stable、系统链接器和 maturin 1.16.0（与 CI 一致）。运行机只需在项目环境安装匹配平台的 wheel，执行下方安装和检查步骤。Windows 可使用 MSVC C++ 工具链或已经验证的 GNU 工具链。
 
 Windows 如果使用项目本地 rustup 和独立构建环境，先在 PowerShell 设置当前会话。以下路径位于忽略目录，新克隆需自行准备对应工具。构建时将下文的 `-i python` 换成 `-i $env:PYO3_PYTHON`，确保绑定项目解释器。
 
@@ -32,14 +48,21 @@ cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
 pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.22.0
-pipenv run python -c "import pios_core as m; assert m.API_VERSION == 1 and callable(m.size_long) and callable(m.check_long_band) and callable(m.replay_long_order) and callable(m.look_through) and callable(m.original_value) and callable(m.stress_balance) and all(callable(getattr(m,n)) for n in ('earnings_gap','pe_rank','event_returns','reward_risk','allocate_long','execution_delta','portfolio_returns','sum_amounts','return_attribution','scenario_calibration','reconcile_fills','compare_positions','compare_fills','evidence_notices','sim_notice_runs','holding_totals','holding_breakdown','intraday_report')); print(m.__version__)"
-pipenv run pytest tests/web/test_intraday.py tests/web/test_holdings.py tests/test_daily_grid.py tests/test_native_sizing.py tests/test_native_performance.py tests/test_native_reconciliation.py tests/web/test_portfolio_performance.py tests/web/test_journal.py tests/test_native_execution.py tests/test_native_exposure.py tests/test_native_stress.py tests/test_native_research.py tests/web/test_position_size.py tests/web/test_sim_plans.py tests/web/test_sim_orders.py -q
+pipenv run check-core
+pipenv run pytest tests/test_check_core.py tests/test_company_prices.py tests/web/test_account_valuation.py tests/web/test_auto_wealth.py tests/web/test_portfolio_performance.py -q
+```
+
+可选日线网格后端在构建二进制的机器上另行检查：
+
+```sh
+pipenv run python -c "from engine.daily_grid import require_binary; require_binary()"
+pipenv run pytest tests/test_daily_grid.py -q
 ```
 
 - `daily_grid` 是默认构建目标。它沿用独立进程和 TBG1，默认回测仍走 Python。
-- `crates/pios-types` 和 `crates/pios-risk` 只做纯计算。`bindings/python` 提供 `pios_core`。新增计算先定义输入、精度、错误、独立样本和验收条件，再写 Rust 实现。禁止在绑定或 API 中复制算法。
+- `crates/pios-types`、`crates/pios-risk` 和 `crates/pios-execution` 只做纯计算。`bindings/python` 提供 `pios_core`。新增计算先定义输入、精度、错误、独立样本和验收条件，再写 Rust 实现。禁止在绑定或 API 中复制算法。
 - 安装后重启 API，使用[仓位试算](../docs/local_api.md#已批准决策的仓位试算)核对。交易日测试应让账本本地日期与新加坡日期一致。CI 先检查实际导入，避免未安装导致原生测试跳过。
-- 发布时保存 wheel、平台、提交号、散列与测试结果。包版本跟踪构建，破坏性契约变更需同步升级 API_VERSION 和调用端。回退时停止 API，在项目环境用 `pipenv run python -m pip install --no-index --force-reinstall <已验证的兼容wheel路径>` 恢复，重跑导入检查和测试后重启。首版暂无旧版可退，缺包时试算返回 503，其他业务无需加载扩展。
+- 发布时保存 wheel、平台、提交号、散列与测试结果。包版本跟踪构建，破坏性契约变更需同步升级 API_VERSION 和调用端。回退时停止 API，在项目环境用 `pipenv run python -m pip install --no-index --force-reinstall <已验证的兼容wheel路径>` 恢复，重跑导入检查和测试后重启。无兼容版本时停用依赖该扩展的功能，不用替代计算结果放行。参见[原生扩展回退演练](../docs/local_api.md#原生扩展回退演练)。
 
 ## 模拟委托回放
 
