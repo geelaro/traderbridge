@@ -12,7 +12,7 @@ from api.book_setup import LocalOwner, book_path
 from api.services.wealth import archive_close
 from api.dependencies import get_config
 from api.services.daily_archive import archive
-from data import DataProvider
+from data import DataProvider, briefings
 from data.cache import CacheManager
 from utils import get_logger
 from utils.market_calendar import latest_close
@@ -49,10 +49,30 @@ def run(day, *, replace=False):
             logger.warning("%s 归档存在缺口 %s", day, gaps)
 
 
+def check_briefings(now, destination, previous):
+    """Log status changes only. Never reserve a delivery or load transport credentials."""
+    try:
+        with closing(CacheManager()) as cache:
+            report = briefings.audit_due(cache.db_path, destination, now)
+    except Exception:
+        if previous != "unavailable":
+            logger.warning("晨午报核对失败，请检查研究库、目标代号与归档内容")
+        return "unavailable"
+    if report != previous and report["slots"]:
+        log = logger.warning if report["issues"] else logger.info
+        log("晨午报回执核对 %s", report)
+    return report
+
+
 def schedule(stop):
     last = None
+    destination = os.getenv("TRADERBRIDGE_BRIEFING_AUDIT_TARGET")
+    previous = None
     while not stop.is_set():
-        slot = due_slot(datetime.now(BEIJING))
+        now = datetime.now(BEIJING)
+        if destination:
+            previous = check_briefings(now, destination, previous)
+        slot = due_slot(now)
         upcoming = slot + timedelta(days=1)
         if slot != last:
             try:

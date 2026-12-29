@@ -1,7 +1,7 @@
 """Append-only Singapore briefing editions in the local research database."""
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import sqlite3
 
 from analysis.briefing_delta import content_digest
@@ -212,6 +212,31 @@ def _audit_snapshot(path, destination, start, end):
             ON b.day=latest.day AND b.version=latest.version WHERE b.slot='14:00'
         """, (start, end)))
     return days, baselines
+
+
+def audit_due(path, destination, now):
+    """Read today's due slots and their verified editions in one snapshot."""
+    _check_destination(destination)
+    if now.utcoffset() is None:
+        raise ValueError("需要带时区的核对时间")
+    local = now.astimezone(timezone(timedelta(hours=8)))
+    day = local.date().isoformat()
+    due = [slot for slot in ("08:00", "14:00") if slot <= local.strftime("%H:%M")]
+    rows, baseline = {}, None
+    if due:
+        with _transaction(path) as db:
+            if db is None:
+                raise ValueError("找不到已保存简报的研究库")
+            rows = {r["slot"]: r for r in _delivery_rows(db, destination, day, True)
+                    if r["slot"] in due}
+            editions = _verified_editions(db, [(day, slot) for slot in rows], {})
+            if "14:00" in rows:
+                morning = editions[day, "14:00"][2]
+                baseline = morning[0] if morning else None
+    result = _audit_pair(day, rows, baseline)
+    for key in ("slots", "issues"):
+        result[key] = [item for item in result[key] if item["slot"] in due]
+    return result
 
 
 def audit_delivery_day(path, destination, day):

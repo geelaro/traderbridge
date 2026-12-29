@@ -839,3 +839,50 @@ def test_local_channel_receipt_is_bound_to_configured_target(local_feishu, tmp_p
     captured = capsys.readouterr()
     assert "private" not in captured.err + captured.out
     assert store.delivery_status(db, alias, day=DAY)[0]["status"] == "delivered"
+
+
+def test_due_slots_use_singapore_time_and_validate_receipts(tmp_path):
+    from datetime import datetime
+
+    path = tmp_path / "research.db"
+
+    def due(instant):
+        return store.audit_due(path, "fixture", datetime.fromisoformat(instant))
+
+    assert not due("2026-01-04T23:59+00:00")["slots"] and not path.exists()
+    save(path)
+    save(path, slot="14:00")
+    key = store.reserve_delivery(path, DAY, "08:00", 1, "fixture")["attempt"]
+    before = path.read_bytes()
+    assert due("2026-01-05T00:00+00:00")["issues"] == [dict(slot="08:00", reason="unknown")]
+    assert path.read_bytes() == before
+    store.resolve_delivery(path, key, "delivered", "receipt")
+    assert not due("2026-01-05T13:59+08:00")["issues"]
+    assert due("2026-01-05T06:00+00:00")["issues"] == [dict(slot="14:00", reason="not_attempted")]
+    save(path, edition="v2")
+    assert dict(slot="14:00", reason="baseline_mismatch") in due("2026-01-05T14:00+08:00")["issues"]
+    assert not due("2026-01-05T16:00+00:00")["slots"]
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE research_briefings SET content='changed' WHERE slot='14:00'")
+    with pytest.raises(ValueError):
+        due("2026-01-05T14:00+08:00")
+
+
+def test_scheduler_logs_only_changed_due_states(tmp_path, monkeypatch):
+    from datetime import datetime
+    from api import archive_scheduler as job
+
+    path = tmp_path / "research.db"
+    monkeypatch.setenv("TRADERBRIDGE_DB", str(path))
+    logs = []
+    monkeypatch.setattr(job.logger, "warning", lambda *args: logs.append(args))
+    now = datetime.fromisoformat(DAY + "T14:00+08:00")
+    previous = None
+    for _ in range(2):
+        previous = job.check_briefings(now, "fixture", previous)
+    assert len(logs) == 1 and not path.exists()
+    save(path)
+    for _ in range(2):
+        previous = job.check_briefings(now, "fixture", previous)
+    assert len(logs) == 2 and "private" not in str(logs)
+    assert previous["issues"][-1]["reason"] == "missing"
