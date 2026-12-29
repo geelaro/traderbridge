@@ -35,8 +35,9 @@ engine/daily_grid.py -> native/daily_grid/ (TBG1)
 
 scripts/daily_report.py -> api/services/ + utils/notify.py
 scripts/optimize.py -> engine/optimize.py
-scripts/daily_scan.py -> data/ + strategy/ + utils/
-live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
+scripts/daily_scan.py -> strategy/signal_scanner.py + analysis/ + data/ + utils/
+live_trader.py -> strategy/signal_scanner.py + strategy/signal_gate.py
+               -> live/ -> broker/ + analysis/ + data/ + utils/
 ```
 
 - 页面负责交互与展示。跨页面组件在 `frontend/src/components/`，请求、格式和共享类型在 `api.ts`、`format.ts`、`types.ts`。
@@ -48,6 +49,26 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 - [原生计算](../native/README.md)不写账本。Python 负责数据接入和事务，已有收益率分析共用 `analysis/returns.py` 清洗输入。
 - `analysis/` 不依赖 `live/` 或 `broker/`。交易状态由交易层写入，分析快照单独存放。
 - 边界测试见 [核心分层](../tests/test_layer_boundaries.py) 和 [网页接口](../tests/web/test_boundaries.py)。
+
+### 依赖边界与架构取舍
+
+继续采用模块化单体。工作台、批处理和交易进程需要复用同一套行情、策略和账本规则。进程按权限、执行周期和故障影响隔离，模块按职责划分。当前本机部署依赖 SQLite 事务和进程内预览令牌，拆成独立网络服务会引入跨进程确认、重试和数据一致性问题。
+
+| 边界 | 实现与约束 | 验证方式 |
+|---|---|---|
+| 行情与策略 | [扫描器](../strategy/signal_scanner.py)接收外部注入的行情提供器和可选缓存。单次扫描共用行情，成功或异常退出均释放本轮数据。[信号门控](../strategy/signal_gate.py)判断信号能否通过，不提交委托 | 中断组合扫描后换日重试，检查 SPY 重新读取。策略收益和交易次数用黄金样本核对 |
+| 市场状态与指标 | [共享指标](../utils/indicators.py)实现 ATR、ADX 和布林带。市场分类不再加载策略注册表，原有 `strategy.base` 导入继续可用 | [市场分类](../tests/test_market_state.py)与[策略测试](../tests/test_strategy.py) |
+| 账本与原生内核 | [金额适配](../api/services/native_amounts.py)负责六位小数十进制字符串。估值使用 ROUND_HALF_UP，已批准的资金和损失上限使用 ROUND_DOWN。要求保留完整报价精度的接口单独处理。计算与限额判定留在 Rust | [舍入边界](../tests/web/test_native_amounts.py)、原生接口契约与分户集成测试 |
+| 存储与分析 | [简报内容摘要](../data/briefing_content.py)统一正文规范化。数据层与分析层共享该定义，读取和验证简报无需导入分析包 | 简报导入、投递、恢复及内容校验测试 |
+| 工具与交易 | 仅请求通知类时加载通知模块。订单值类型可单独导入，模拟和富途券商按需加载。交易状态写入仍由交易层控制 | [独立解释器导入测试](../tests/test_package_exports.py)和下单调用点检查 |
+
+历史路径 `utils.signal_scanner` 和 `utils.signal_gate` 仅保留兼容导出。项目内新代码使用 `strategy` 下的实现。依赖方向和显式模块循环由[分层测试](../tests/test_layer_boundaries.py)检查，覆盖八个 Python 核心包、函数内导入和相对导入，跳过纯类型引用。动态加载、运行时插件和间接的包初始化副作用仍需独立进程测试。
+
+### 仍需关注的边界
+
+- **进程扩展**。当前令牌仅在签发进程中有效。若部署多个 API 工作进程，需要先验证跨进程原子消费、过期清理和并发确认，再切换部署方式。
+- **数据访问**。[CacheManager](../data/cache.py)组合行情、风控、快照及元数据能力。新增只读任务应优先使用所需的查询接口。后续拆分存储实现时，须保持原有连接、批量提交和回滚范围，尤其是交易状态和归档。
+- **脚本与 HTTP 服务**。日报和工作台共同使用今日分析服务。新增共享计算应接收明确的输入，不依赖 FastAPI 请求或路由。若引入独立执行进程，先核对同日、同配置和同一行情快照下的结果一致性。
 
 ## 三、数据流(从市场到决策)
 

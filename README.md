@@ -144,7 +144,7 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 | 金融计算内核 | [native/](native/README.md) 下的 `crates/` 实现新增计算，`bindings/python/` 提供 `pios_core`；日线网格保留独立进程 |
 | 调整数据处理 | `api/services/` 组合数据，`analysis/` 做纯计算，`data/` 负责行情与 SQLite |
 | 开发策略与回测 | `strategy/` 策略，`engine/` 回测与优化，`utils/` 共享工具 |
-| 日常扫描和交易 | `scripts/daily_scan.py` 扫描；`live_trader.py`、`live/`、`broker/` 独立于网页运行 |
+| 日常扫描和交易 | `scripts/daily_scan.py` 和 `live_trader.py` 共用 [扫描器](strategy/signal_scanner.py)。[信号门控](strategy/signal_gate.py)与 `live/`、`broker/` 中的委托执行分开 |
 | 本地工具 | `scripts/` 日报、周报、优化、手动暂停、诊断和研究脚本 |
 | 回归检查 | `pipenv run pytest tests/web -q` 检查看板，`pipenv run pytest -q` 跑全量 |
 

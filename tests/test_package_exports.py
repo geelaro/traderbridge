@@ -48,7 +48,21 @@ import sys
 from utils import setup_runtime
 from broker import Order, OrderSide
 from data import briefings
-unneeded = {"analysis", "utils.notify", "requests", "broker.mock", "broker.futu", "futu"}
+unneeded = {"analysis", "utils.notify", "requests", "pandas", "broker.mock", "broker.futu", "futu"}
+assert not unneeded.intersection(sys.modules), sorted(unneeded.intersection(sys.modules))
+"""
+    subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
+                   check=True, timeout=30)
+
+
+def test_signal_imports_do_not_construct_the_market_data_stack():
+    code = """
+import sys
+from utils.market_state import MarketStateClassifier
+assert "strategy" not in sys.modules
+from strategy.signal_scanner import SignalScanner
+from strategy.signal_gate import SignalGate
+unneeded = {"data.provider", "data.cache", "data.sources", "utils.notify", "broker"}
 assert not unneeded.intersection(sys.modules), sorted(unneeded.intersection(sys.modules))
 """
     subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
