@@ -1,0 +1,33 @@
+.rc {margin-top:16px; min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+.rc-tools,.rc-key {display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0;max-width:100%}
+.rc-tools input {width:150px}
+.pios .rc button[aria-pressed=true] {background:var(--nav-active);color:var(--accent);border-color:var(--accent);font-weight:600}
+.pios .rc .wealth-metrics {grid-template-columns:repeat(3,minmax(0,1fr))}
+.rc-key span:before {content:"";display:inline-block;width:14px;height:7px;border-radius:2px;margin-right:6px}
+.rc-track .risk,.rc-key span:first-child:before {background:var(--accent)}
+.rc-track .weight,.rc-key span:nth-child(2):before {background:#91a7bc}
+.rc-track .negative,.rc-key span:nth-child(3):before {background:#627bd5}
+.rc-line {display:inline-grid;width:calc(100% - 24px);grid-template-columns:minmax(145px,20%) 1fr minmax(92px,12%);gap:14px;align-items:center;vertical-align:middle}
+.rc-line small {display:block}
+.rc-numbers {text-align:right}
+.rc-bars {display:grid;gap:10px}
+.rc-track {height:9px;background:var(--wash);position:relative;border-radius:2px}
+.rc-track i,.rc-track span {position:absolute;height:100%;border-radius:2px}
+.rc-track span {border-left:1px solid var(--edge);height:17px;top:-4px}
+.rc-scroll {overflow:auto;max-height:440px;max-width:100%}
+.rc-scroll:focus-visible {outline:2px solid var(--accent)}
+.rc-scroll table {width:100%;border-spacing:3px;border-collapse:separate;font-size:13px}
+.rc-scroll :is(th,td) {padding:10px 8px;text-align:center;min-width:74px;white-space:nowrap;border-radius:4px}
+.rc-scroll th {position:sticky;background:var(--surface);z-index:1}
+.rc-scroll thead th {top:0}
+.rc-scroll th:first-child {left:0;text-align:left}
+.rc-scroll thead th:first-child {z-index:2}
+@media(max-width:760px){
+ .pios .rc .wealth-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .rc .wealth-metrics section:last-child {grid-column:1/-1}
+ .pios .rc section {padding:12px}
+ .rc-line {grid-template-columns:minmax(0,1fr) auto;gap:6px}
+ .rc-bars {grid-row:2;grid-column:1/-1}
+ .rc-tools input {flex:1 1 100%}
+ .pios .rc .rc-tools button {padding-inline:9px}
+}
