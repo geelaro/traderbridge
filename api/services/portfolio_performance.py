@@ -1,4 +1,5 @@
 """Read-only attribution from archived and confirmed investment-account marks and matched ledger rows."""
+from bisect import bisect_right
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP, localcontext
@@ -47,6 +48,10 @@ def _read(path, start, end):
 
 
 def _validate(snapshots, accounts, trades, movements, scope, base):
+    # The same account history applies until the next trade or cash event.
+    # Include cancelled rows: retroactive edits must still invalidate snapshots.
+    change_days = sorted({r["day"] for r in trades} | {r["day"] for r in movements})
+    digests = {}
     for day, snap in snapshots.items():
         plan = snap["plan"]
         if not scope or scope != {k for k, use in plan["scope"].items() if use == "invest"} or base != plan["base"]:
@@ -54,11 +59,15 @@ def _validate(snapshots, accounts, trades, movements, scope, base):
         if snap["result"]["issues"]:
             return f"{day} 估值未完成，请核对财富战略"
         historical = snap["accounts"]
-        owners = {r["id"] for r in historical}
-        rows = [r for r in trades if r["account_id"] in owners and r["day"] <= day]
-        cash = [r for r in movements if r["account_id"] in owners and r["day"] <= day]
-        if ([a for a in accounts if a["id"] in owners] != historical
-                or ledger_digest(historical, rows, cash) != snap.get("ledger_revision")):
+        owners = frozenset(r["id"] for r in historical)
+        if [a for a in accounts if a["id"] in owners] != historical:
+            return f"{day} 未能核对历史流水，可能存在补录或撤销，请重新核对区间"
+        key = owners, bisect_right(change_days, day)
+        if key not in digests:
+            rows = [r for r in trades if r["account_id"] in owners and r["day"] <= day]
+            cash = [r for r in movements if r["account_id"] in owners and r["day"] <= day]
+            digests[key] = ledger_digest(historical, rows, cash)
+        if digests[key] != snap.get("ledger_revision"):
             return f"{day} 未能核对历史流水，可能存在补录或撤销，请重新核对区间"
 
 

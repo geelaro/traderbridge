@@ -122,3 +122,37 @@ def test_cross_scope_transfers_and_fx_gap(book, tmp_path):
         mark(2)
         data = c.get(URL).json()
         assert data["metrics"] is None and "换算" in str(data["issues"])
+
+
+def test_validation_reuses_only_identical_ledger_ranges(monkeypatch):
+    accounts = [{"id": "a"}, {"id": "b"}]
+    trades = [dict(account_id="a", day=DAYS[0], cancelled=1)]
+    cash = [dict(account_id="a", day=DAYS[2])]
+    digest = service.ledger_digest
+
+    def snapshot(owners, events):
+        return dict(plan=dict(scope={"a": "invest"}, base="USD"), accounts=owners,
+                    result=dict(issues=[]), ledger_revision=digest(owners, trades, events))
+
+    snapshots = {day: snapshot(accounts, cash if day == DAYS[2] else []) for day in reversed(DAYS)}
+    calls = []
+
+    def count(*args):
+        calls.append(args)
+        return digest(*args)
+
+    monkeypatch.setattr(service, "ledger_digest", count)
+
+    def validate():
+        return service._validate(snapshots, accounts, trades, cash, {"a"}, "USD")
+
+    assert validate() is None
+    assert len(calls) == 2
+    snapshots[DAYS[0]] = snapshot(accounts[:1], [])
+    assert validate() is None
+    snapshots[DAYS[0]] = snapshot(accounts, [])
+    snapshots[DAYS[0]]["ledger_revision"] = "mismatch"
+    assert DAYS[0] in validate()
+    snapshots[DAYS[0]] = snapshot(accounts, [])
+    trades[0]["cancelled"] = 0
+    assert DAYS[2] in validate()
