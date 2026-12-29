@@ -49,7 +49,7 @@ export default function App() {
     const url = new URL(window.location.href);
     if (targetDate === today) url.searchParams.delete("date");
     else url.searchParams.set("date", targetDate);
-    window.history.replaceState(null, "", url);
+    window.history.replaceState(history.state, "", url);
   }, [targetDate]);
   useEffect(() => { document.title = "TraderBridge | " + page.title; }, [page]);
   const isLoading = summary.loading || market.loading || signals.loading || positions.loading;

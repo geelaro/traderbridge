@@ -1,3 +1,4 @@
+import { followLink, navigate } from "../navigation";
 import { useState, useEffect, useRef } from "react";
 import "./viewNav.css";
 import {
@@ -66,7 +67,7 @@ function ResearchMenu({links, active, suffix}: {links:Link[]; active:string; suf
         <strong>{title}</strong>
         {items.map(([href,name]) => {
           const Icon = icons[href] ?? LibraryBig;
-          return <a key={href} href={href+suffix} aria-current={active===href?"page":undefined}>
+          return <a onClick={followLink} key={href} href={href+suffix} aria-current={active===href?"page":undefined}>
             <Icon size={16}/>{name}
           </a>;
         })}
@@ -93,12 +94,12 @@ export default function ViewNav({title,tabs,active,date,note}: Props) {
     {research ? <ResearchMenu links={links} active={active} suffix={suffix}/> : <nav className="research-nav" aria-label={label}>
       {links.map(([href,name]) => {
         const Icon = icons[href];
-        return <a key={href} href={href+suffix} aria-current={active===href?"page":undefined}>
+        return <a onClick={followLink} key={href} href={href+suffix} aria-current={active===href?"page":undefined}>
           {Icon && <Icon size={15} aria-hidden="true"/>}{name}
         </a>;
       })}
     </nav>}
-    <select aria-label={label} value={active} onChange={e=>window.location.assign(e.target.value+suffix)}>
+    <select aria-label={label} value={active} onChange={e=>navigate(e.target.value+suffix)}>
       {research ? grouped(links).map(({title, items}) => <optgroup key={title} label={title}>
         {items.map(([href,name])=><option key={href} value={href}>{name}</option>)}
       </optgroup>) : links.map(([href,name])=><option key={href} value={href}>{name}</option>)}

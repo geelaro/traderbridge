@@ -1,3 +1,4 @@
+import { followLink, navigate } from "../navigation";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Search, X } from "lucide-react";
 import { useApiResource } from "../api";
@@ -66,7 +67,7 @@ export default function QuickSearch({links,suffix}: {
             onChange={e=>{setQuery(e.target.value);focus(0);}}
             onKeyDown={e=>{
               if (e.nativeEvent.isComposing || !results.length) return;
-              if (e.key==="Enter") location.assign(results[active].href);
+              if (e.key==="Enter") navigate(results[active].href);
               if (e.key==="ArrowDown" || e.key==="ArrowUp") {
                 e.preventDefault();
                 focus((active+(e.key==="ArrowDown"?1:-1)+results.length)%results.length);
@@ -75,7 +76,7 @@ export default function QuickSearch({links,suffix}: {
           <button aria-label="关闭搜索" onClick={()=>dialog.current?.close()}><X size={18}/></button>
         </div>
         <div id="quick-options" role="listbox" aria-label="搜索结果">
-          {results.map(({href,title,detail},i)=><a key={href} href={href} role="option" tabIndex={-1}
+          {results.map(({href,title,detail},i)=><a onClick={followLink} key={href} href={href} role="option" tabIndex={-1}
             id={"quick-"+i} aria-selected={i===active}><span>{title}</span><small>{detail}</small><ArrowUpRight size={14}/></a>)}
         </div>
         {(loading || error || !results.length) && <p role="status">

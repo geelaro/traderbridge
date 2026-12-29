@@ -1,3 +1,4 @@
+import { followLink } from "../navigation";
 import QuickSearch from "./QuickSearch";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -77,7 +78,7 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
     const label = mobile ? "关闭导航" : compact ? "展开导航" : "折叠导航";
     return <>
       <div className="workspace-brand">
-        <a href={"/" + suffix} aria-label="TraderBridge 首页">
+        <a onClick={followLink} href={"/" + suffix} aria-label="TraderBridge 首页">
           <svg width="26" height="26" viewBox="0 0 28 28" fill="currentColor" aria-hidden="true">
             <path d="M2 21V11l6-4v18zm9 4V5l6-4v20zm9-6V7l6-4v12z"/>
           </svg>
@@ -90,7 +91,7 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
       <nav aria-label="主导航">
         {groups.map(({name, links}) => <div className="workspace-group" key={name}>
           <div className="workspace-label">{name}</div>
-          {links.map(item => <a key={item.path} href={item.path + suffix}
+          {links.map(item => <a onClick={followLink} key={item.path} href={item.path + suffix}
             title={item.title} aria-label={item.title} aria-current={active === item ? "page" : undefined}
             className={item.nested ? "sub-link" : undefined}>
             <item.icon size={17} aria-hidden="true"/><span>{item.title}</span>
@@ -123,7 +124,7 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
       </div>
     </header>
     <nav className="mobile-nav" aria-label="快捷导航">
-      {shortcuts.map(item => <a key={item.path} href={item.path + suffix}
+      {shortcuts.map(item => <a onClick={followLink} key={item.path} href={item.path + suffix}
         aria-current={active.path === item.path ? "page" :
           group.links[0].path === item.path && (item.path === "/holdings" || item.path === "/research") ? "location" : undefined}>
         <item.icon size={19} aria-hidden="true"/>{item.title}
