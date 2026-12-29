@@ -11,14 +11,15 @@ from api.services import budget, local_actions, opportunities
 from data import account_ledger as ledger, opportunities as pool, research_evidence
 
 
-def _context(db, source, asset, horizon, *, latest_only=False):
+def _context(db, source, asset, horizon, *, latest_only=False, state=None):
     now = datetime.now(SGT)
     cutoff = now.isoformat(timespec="microseconds")
     matches = pool.history(source, cutoff, latest_for=(asset, horizon))
     opportunity = matches[0] if matches else None
     if not opportunity or asset not in opportunities.ASSETS:
         raise HTTPException(404, "请先保存该期限的研究机会")
-    return _assemble(db, now, opportunity, budget._state(db), research_evidence.read(source, cutoff),
+    return _assemble(db, now, opportunity, state if state is not None else budget._state(db),
+                     research_evidence.read(source, cutoff),
                      latest_only=latest_only)
 
 

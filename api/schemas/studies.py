@@ -19,6 +19,7 @@ class Strategy(Input):
     hypothesis: Text
     mechanism: Text
     horizon: Key
+    allocation_horizon: Literal["short", "medium", "core"] | None = None
     entry: Text
     exit: Text
     sample: Text

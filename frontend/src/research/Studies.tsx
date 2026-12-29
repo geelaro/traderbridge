@@ -16,10 +16,11 @@ type Props={targetDate:string;refreshKey:number;onRetry:()=>void};
 type Draft={kind:"strategy"|"event";prior?:RecordRow};
 type Preview={token:string;item:Item;version:number;reason:string|null};
 const families:Record<string,string>={trend:"跨资产绝对趋势",relative:"个股相对强弱",surprise:"重大事件预期差"};
+const allocationHorizons:Record<string,string>={short:"短期主动仓",medium:"中期主动仓",core:"长期核心仓"};
 const outcomes:Record<string,string>={pending:"待验证",success:"成功",failure:"失败",untraded:"未交易",abandoned:"放弃"};
 const rules={hypothesis:"研究假设",mechanism:"收益来源与风险",horizon:"投资期限",entry:"入场规则",exit:"退出规则",sample:"样本口径",costs:"费用口径",regime:"适用状态",invalidation:"失效条件"};
 const facts={event_key:"原始事件编号",category:"事件类别",published_at:"首次公开时间",acquired_at:"取得资料时间",consensus:"当时共识",initial:"首发初值",source:"资料来源",evidence:"原始证据"};
-const labels:Record<string,string>={name:"策略名称",family:"研究类型",universe:"标的池",benchmark:"基准",...rules,symbol:"标的",...facts,revision:"修订值",outcome:"样本状态"};
+const labels:Record<string,string>={name:"策略名称",family:"研究类型",universe:"标的池",benchmark:"基准",allocation_horizon:"仓位期限分类",...rules,symbol:"标的",...facts,revision:"修订值",outcome:"样本状态"};
 const when=(s:string|null)=>s?s.slice(0,19).replace("T"," "):"未覆盖";
 const keyOf=(p:RecordRow)=>p.id+"-"+p.version;
 const num=(v:string|undefined)=>v==null?"—":String(Number(v));
@@ -28,7 +29,7 @@ function Fields({item}:{item:Item}){
   return <dl>{Object.entries(labels).map(([k,label])=>{
     const v=item[k];
     if(v==null)return null;
-    const text=k==="family"?families[String(v)]:k==="outcome"?outcomes[String(v)]:k.endsWith("_at")?when(String(v)):Array.isArray(v)?v.join("、"):v;
+    const text=k==="family"?families[String(v)]:k==="allocation_horizon"?allocationHorizons[String(v)]:k==="outcome"?outcomes[String(v)]:k.endsWith("_at")?when(String(v)):Array.isArray(v)?v.join("、"):v;
     return <div key={k}><dt>{label}</dt><dd>{text}</dd></div>;
   })}</dl>;
 }
@@ -61,7 +62,7 @@ function Editor({draft,board,profile,close}:{draft:Draft;board:Board;profile?:Pr
           payload[k]=k.endsWith("_at")?(prior?value(k):read(k)+"+08:00"):read(k);
         }
       }else{
-        Object.assign(payload,{name:read("name"),family,universe:f.getAll("universe"),benchmark:read("benchmark")});
+        Object.assign(payload,{name:read("name"),family,universe:f.getAll("universe"),benchmark:read("benchmark"),allocation_horizon:read("allocation_horizon")||null});
         for(const k of Object.keys(rules))payload[k]=read(k);
       }
       show(await postLocal<Preview>("research/studies/preview",{item:payload,...(prior?{id:prior.id,previous:prior.version,reason:read("reason")}:{})}));
@@ -76,6 +77,7 @@ function Editor({draft,board,profile,close}:{draft:Draft;board:Board;profile?:Pr
           <label>策略名称<input required name="name" maxLength={100} readOnly={!!prior} defaultValue={value("name")}/></label>
           <label>研究类型<select value={family} onChange={e=>choose(e.target.value)}>{Object.entries(families).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
           <label>对照基准<select name="benchmark" defaultValue={value("benchmark")||"SPY"}>{["SPY","QQQ","VGT","SMH"].map(s=><option key={s}>{s}</option>)}</select></label>
+          <label>仓位期限分类<select name="allocation_horizon" defaultValue={value("allocation_horizon")}><option value="">未分类</option>{Object.entries(allocationHorizons).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
         </div>
         <p className="study-note">参考基线 · {board.baselines[family]}</p>
         <fieldset><legend>标的池 · 勾选研究对象，排除所选基准</legend><div className="study-pool">{board.symbols.map(s=>

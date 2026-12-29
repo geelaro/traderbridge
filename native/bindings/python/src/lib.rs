@@ -25,6 +25,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(sum_amounts, module)?)?;
     module.add_function(wrap_pyfunction!(return_attribution, module)?)?;
     module.add_function(wrap_pyfunction!(portfolio_returns, module)?)?;
+    module.add_function(wrap_pyfunction!(continuous_review, module)?)?;
     module.add_function(wrap_pyfunction!(allocate_long, module)?)?;
     module.add_function(wrap_pyfunction!(execution_delta, module)?)?;
     module.add_function(wrap_pyfunction!(look_through, module)?)?;
@@ -90,17 +91,7 @@ fn allocate_long(
     requested: Option<u64>,
     prior: Vec<Prior>,
 ) -> PyResult<Py<PyDict>> {
-    let mut existing = Vec::new();
-    for (price, exit, fee, filled, remaining, spent) in prior {
-        existing.push(pios_risk::allocation::Commitment {
-            entry: price.parse().map_err(PyValueError::new_err)?,
-            exit: exit.parse().map_err(PyValueError::new_err)?,
-            cost: fee.parse().map_err(PyValueError::new_err)?,
-            filled,
-            remaining,
-            spent: spent.parse().map_err(PyValueError::new_err)?,
-        });
-    }
+    let existing = parse_prior(prior)?;
     let plan = LongPlan {
         capital: capital.parse().map_err(PyValueError::new_err)?,
         risk_pct: risk_pct.parse().map_err(PyValueError::new_err)?,
@@ -784,4 +775,53 @@ fn vix_market(vix: Vec<Option<String>>, spy: Vec<Option<String>>) -> PyResult<pi
 #[pyfunction]
 fn vix_simulation(fields: Vec<String>, stress_pct: &str) -> PyResult<Vec<Vec<String>>> {
     pios_risk::vix::simulate(&fields, stress_pct).map_err(PyValueError::new_err)
+}
+
+fn parse_prior(prior: Vec<Prior>) -> PyResult<Vec<pios_risk::allocation::Commitment>> {
+    let mut existing = Vec::new();
+    for (price, exit, fee, filled, remaining, spent) in prior {
+        existing.push(pios_risk::allocation::Commitment {
+            entry: price.parse().map_err(PyValueError::new_err)?,
+            exit: exit.parse().map_err(PyValueError::new_err)?,
+            cost: fee.parse().map_err(PyValueError::new_err)?,
+            filled,
+            remaining,
+            spent: spent.parse().map_err(PyValueError::new_err)?,
+        });
+    }
+    Ok(existing)
+}
+
+#[pyfunction]
+#[pyo3(signature = (*, capital, risk_pct, amount, loss, entry, exit_price, cost, lot, prior,
+                   scores, maximum, buffer, slippage, held, pending, available, sellable))]
+#[allow(clippy::too_many_arguments)]
+fn continuous_review(
+    py: Python<'_>, capital: &str, risk_pct: &str, amount: &str, loss: &str,
+    entry: &str, exit_price: &str, cost: &str, lot: u32, prior: Vec<Prior>,
+    scores: [String; 4], maximum: &str, buffer: &str, slippage: &str,
+    held: &str, pending: &str, available: &str, sellable: &str,
+) -> PyResult<Py<PyDict>> {
+    let m = |s: &str| s.parse::<Money>().map_err(PyValueError::new_err);
+    let plan = LongPlan {
+        capital: m(capital)?, risk_pct: risk_pct.parse().map_err(PyValueError::new_err)?,
+        amount: m(amount)?, loss: m(loss)?, entry: m(entry)?, exit_price: m(exit_price)?,
+        cost: m(cost)?, lot,
+    };
+    let review = pios_risk::continuous::review(
+        plan, &parse_prior(prior)?, scores, maximum.parse().map_err(PyValueError::new_err)?,
+        m(buffer)?, m(slippage)?, m(held)?, m(pending)?, m(available)?, m(sellable)?,
+    ).map_err(PyValueError::new_err)?;
+    let out = PyDict::new(py);
+    out.set_item("status", review.status)?;
+    out.set_item("quantity", review.quantity)?;
+    out.set_item("limited", review.limited)?;
+    for (key, value) in [
+        ("signal", review.signal), ("target_pct", review.target_pct), ("target", review.target),
+        ("existing", review.existing), ("difference", review.difference), ("constrained", review.constrained),
+        ("threshold", review.threshold), ("cost", review.cost), ("loss", review.loss),
+    ] {
+        out.set_item(key, value.to_string())?;
+    }
+    Ok(out.unbind())
 }
