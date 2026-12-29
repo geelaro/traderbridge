@@ -1,3 +1,4 @@
+import { ConfigurationScope } from "./configuration";
 import { routeChange } from "./navigation";
 import { loadView } from "./components/loadView";
 import React from "react";
@@ -29,7 +30,7 @@ function renderRoute(event?: Event) {
   // Remount local forms, dialogs and API subscriptions on every page change.
   root.render(
     <React.StrictMode key={++sequence}>
-      {wealth ? <PageBoundary><WealthPage /></PageBoundary> : <App />}
+      {wealth ? <PageBoundary><ConfigurationScope><WealthPage /></ConfigurationScope></PageBoundary> : <App />}
     </React.StrictMode>,
   );
   if (!event) return;

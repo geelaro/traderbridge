@@ -1,9 +1,10 @@
+import { useConfiguration } from "../configuration";
 import { lazy, Suspense, useState } from "react";
 import type { FormEvent } from "react";
 import { BarChart3, Play } from "lucide-react";
 import { useApiResource } from "../api";
 import { money, number, percent, shortDate, signedTone } from "../format";
-import type { ConfigurationResponse, PortfolioBacktestResponse } from "../types";
+import type { PortfolioBacktestResponse } from "../types";
 import BacktestTrades from "./BacktestTrades";
 import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
 
@@ -103,7 +104,7 @@ function PortfolioResult({ data }: { data: PortfolioBacktestResponse }) {
 export default function PortfolioResearch({ targetDate, refreshKey, onRetry }: { targetDate: string; refreshKey: number; onRetry: () => void }) {
   const [draft, setDraft] = useState<PortfolioParams>(DEFAULT);
   const [submitted, setSubmitted] = useState<PortfolioParams>(DEFAULT);
-  const config = useApiResource<ConfigurationResponse>("/api/v1/config", refreshKey);
+  const config = useConfiguration();
   const params = new URLSearchParams({ strategy: submitted.strategy, allocation: submitted.allocation, years: String(submitted.years), date: targetDate });
   const backtest = useApiResource<PortfolioBacktestResponse>(`/api/v1/backtest/portfolio?${params}`, refreshKey);
   const strategies = config.data?.strategy_names ?? [draft.strategy];

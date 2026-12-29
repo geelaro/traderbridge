@@ -1,8 +1,7 @@
+import { useConfiguration } from "../configuration";
 import { followLink, navigate } from "../navigation";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Search, X } from "lucide-react";
-import { useApiResource } from "../api";
-import type { ConfigurationResponse } from "../types";
 import { researchTitles } from "./researchTitles";
 import "./quickSearch.css";
 
@@ -19,7 +18,7 @@ export default function QuickSearch({links,suffix}: {
   const [open,setOpen] = useState(false);
   const [query,setQuery] = useState("");
   const [index,focus] = useState(0);
-  const {data,loading,error} = useApiResource<ConfigurationResponse>(open ? "/api/v1/config" : null,0);
+  const {data,loading,error} = useConfiguration(open);
   function show() {
     setQuery("");
     focus(0);
@@ -42,7 +41,7 @@ export default function QuickSearch({links,suffix}: {
   const results = [...pages].filter(([path,title])=>
     (title+" "+path+" "+(path==="/settings"?"自选股 观察列表":"")).toLowerCase().includes(term)
   ).map(([path,title])=>({title,detail:"页面",href:path+suffix}));
-  for (const item of data?.watchlist ?? []) {
+  for (const item of open ? data?.watchlist ?? [] : []) {
     if (!(item.symbol+" "+item.name).toLowerCase().includes(term)) continue;
     const params = new URLSearchParams(suffix);
     params.set("symbol",item.symbol);

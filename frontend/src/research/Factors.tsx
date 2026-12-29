@@ -54,7 +54,7 @@ function Results({data:d}:{data:FactorData}) {
 
 export default function Factors(props:ViewProps) {
   return <AnalysisView<FactorData> {...props} endpoint="research/factor-attribution" initial={initial} render={data=><Results data={data}/>}>
-    <StrategyField refreshKey={props.refreshKey}/>
+    <StrategyField/>
     <label>配置<select name="allocation"><option value="dynamic_equal">动态等权</option><option value="equal">固定等权</option></select></label>
     <label>因子模型<select name="mode"><option value="full">六因子</option><option value="ff3">三因子</option></select></label>
     <label>回看年数<input name="years" type="number" required min={1} max={10} defaultValue={initial.years}/></label>

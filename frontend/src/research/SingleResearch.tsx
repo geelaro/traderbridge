@@ -1,9 +1,10 @@
+import { useConfiguration } from "../configuration";
 import { lazy, Suspense, useState } from "react";
 import type { FormEvent } from "react";
 import { BarChart3, Play, Search } from "lucide-react";
 import { useApiResource } from "../api";
 import { number, percent, shortDate, signedTone } from "../format";
-import type { ConfigurationResponse, SingleBacktestResponse, StrategyComparisonResponse } from "../types";
+import type { SingleBacktestResponse, StrategyComparisonResponse } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
 import BacktestTrades from "./BacktestTrades";
 
@@ -71,7 +72,7 @@ export default function SingleResearch({ targetDate, refreshKey, onRetry }: { ta
   const [formError, setFormError] = useState<string | null>(null);
   const [selectedStrategies, setSelectedStrategies] = useState(["weekly_macd_kdj", "turtle_trading", "donchian_breakout"]);
   const [compareRequest, setCompareRequest] = useState<string[] | null>(null);
-  const config = useApiResource<ConfigurationResponse>("/api/v1/config", refreshKey);
+  const config = useConfiguration();
   const backtestParams = new URLSearchParams({ symbol: submitted.symbol, strategy: submitted.strategy, years: String(submitted.years), date: targetDate });
   const backtest = useApiResource<SingleBacktestResponse>(`/api/v1/backtest/single?${backtestParams}`, refreshKey);
   const comparisonParams = new URLSearchParams({ symbol: submitted.symbol, years: String(submitted.years), date: targetDate });

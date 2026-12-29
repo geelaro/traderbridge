@@ -1,15 +1,11 @@
+import { useConfiguration, type Config } from "../configuration";
 import Sparkline from "./Sparkline";
 import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { submitLocal, useApiResource } from "../api";
-import type { ConfigurationResponse } from "../types";
 import { Records } from "../components/Records";
 import { EmptyState, ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
 
-type Config = ConfigurationResponse & {
-  settings: Record<string, Record<string,unknown>>;
-  strategy_params: Record<string, Record<string,unknown>>;
-};
 const names:Record<string,string> = { scanner:"扫描周期", orphan:"观察列表外持仓", market_state:"市场状态", risk:"风险限制", alerts:"告警阈值" };
 
 function Parameters({ values }: { values: Record<string,unknown> }) {
@@ -73,7 +69,7 @@ export default function SettingsPage({refreshKey,onRetry}:{refreshKey:number;onR
   const [editing, setEditing] = useState<Entry | null | undefined>();
   const [query,setQuery] = useState("");
   const [selected,setSelected] = useState("");
-  const {data,loading,error} = useApiResource<Config>("/api/v1/config",refreshKey);
+  const {data,loading,error} = useConfiguration();
   const trends = useApiResource<Record<string,[string,number][]>>("/api/v1/config/watchlist/trends",refreshKey);
   const term = query.trim().toLowerCase();
   const rows = !term ? data?.watchlist ?? [] : data?.watchlist.filter(item =>

@@ -50,7 +50,7 @@ function Results({data:d}:{data:Simulation}) {
 export default function MonteCarlo(props:ViewProps) {
   return <AnalysisView<Simulation> {...props} endpoint="research/monte-carlo" initial={initial} render={data=><Results data={data}/>}>
     <SymbolField symbol={initial.symbol}/>
-    <StrategyField refreshKey={props.refreshKey}/>
+    <StrategyField/>
     <label>回看年数<input name="years" type="number" required min={2} max={8} defaultValue={initial.years}/></label>
     <label>模拟次数<input name="simulations" type="number" required min={100} max={5000} defaultValue={initial.simulations}/></label>
   </AnalysisView>;

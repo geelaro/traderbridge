@@ -1,5 +1,4 @@
-import { useApiResource } from "../api";
-import type { ConfigurationResponse } from "../types";
+import { useConfiguration } from "../configuration";
 import { number, percent, shortDate } from "../format";
 import { AnalysisView, ReturnValue, SymbolField, type ViewProps } from "../components/AnalysisView";
 import { Records } from "../components/Records";
@@ -30,7 +29,7 @@ function Results({data:d}:{data:Result}) {
 }
 
 export default function ForwardReturns(props:ViewProps) {
-  const config = useApiResource<ConfigurationResponse>("/api/v1/config",props.refreshKey);
+  const config = useConfiguration();
   return <>
     {config.error && <ErrorsNotice errors={[config.error]}/>}
     <AnalysisView<Result> {...props} endpoint="research/forward-returns" initial={initial} render={data=><Results data={data}/>}>

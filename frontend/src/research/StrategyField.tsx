@@ -1,10 +1,9 @@
-import { useApiResource } from "../api";
-import type { ConfigurationResponse } from "../types";
+import { useConfiguration } from "../configuration";
 
 export const defaultStrategy = "weekly_macd_kdj";
 
-export default function StrategyField({refreshKey}:{refreshKey:number}) {
-  const config = useApiResource<ConfigurationResponse>("/api/v1/config",refreshKey);
+export default function StrategyField() {
+  const config = useConfiguration();
   const names = new Set([defaultStrategy,...(config.data?.strategy_names ?? [])]);
   return <label>策略
     <select name="strategy" defaultValue={defaultStrategy}>

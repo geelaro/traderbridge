@@ -1,3 +1,4 @@
+import { ConfigurationScope } from "./configuration";
 import { loadView } from "./components/loadView";
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
@@ -56,6 +57,7 @@ export default function App() {
   const navDate = targetDate === today ? "" : `?${dateParam}`;
 
   return (
+    <ConfigurationScope refreshKey={refreshKey}>
     <div className="app-shell">
       <WorkspaceHeader path={path || "/"} section={page.path} suffix={navDate}>
           <div className="header-controls">
@@ -72,5 +74,6 @@ export default function App() {
           <TodayPage summary={summary} market={market} signals={signals} positions={positions} refresh={refresh}/>
         </PageBoundary>}
     </div>
+    </ConfigurationScope>
   );
 }

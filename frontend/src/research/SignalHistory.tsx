@@ -1,7 +1,7 @@
+import { useConfiguration } from "../configuration";
 import { useState } from "react";
 import { useApiResource } from "../api";
 import { money, number, shortDate } from "../format";
-import type { ConfigurationResponse } from "../types";
 import { Metrics, Records } from "../components/Records";
 import { ErrorBlock, LoadingBlock, SectionHeader } from "../components/Shared";
 
@@ -18,7 +18,7 @@ export default function SignalHistory({refreshKey,onRetry}:{refreshKey:number;on
   const [symbol,setSymbol] = useState("");
   const [action,setAction] = useState("");
   const [strategy,setStrategy] = useState("");
-  const config = useApiResource<ConfigurationResponse>("/api/v1/config",refreshKey);
+  const config = useConfiguration();
   const params = new URLSearchParams({days,limit:"1000",only_active:String(!action)});
   if (symbol) params.set("symbol",symbol);
   if (action && action !== "all") params.set("action",action);
