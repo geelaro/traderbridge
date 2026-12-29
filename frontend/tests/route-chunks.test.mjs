@@ -64,9 +64,24 @@ test("secondary panels stay out of their parent page bundles", () => {
   }
 });
 
-test("today including its trend chart stays within the initial JS budget", () => {
-  const files = staticFiles(["index.html", "src/today/TodayPage.tsx"]);
-  const bytes = [...files].reduce((sum, file) => sum + statSync(new URL(file, dist)).size, 0);
-  assert.ok(bytes < 320_000, `Today loaded ${bytes} bytes before compression`);
+// Uncompressed JS including shared dependencies. Leave headroom for dependency updates.
+// Panel code opened by an explicit action is measured separately by checkRoutes.
+test("dashboard entry points stay within their initial JS budgets", () => {
+  const research = "src/research/ResearchPage.tsx";
+  const routes = [
+    [320_000, "src/today/TodayPage.tsx"],
+    [310_000, "src/wealth/WealthPage.tsx"],
+    [345_000, "src/holdings/HoldingsPage.tsx"],
+    [310_000, research, "src/research/ResearchCatalog.tsx"],
+    [330_000, research, "src/research/DecisionCards.tsx"],
+    [300_000, "src/performance/PerformancePage.tsx"],
+    [300_000, "src/risk/RiskPage.tsx"],
+    [295_000, "src/settings/SettingsPage.tsx"],
+  ];
+  for (const [limit, ...entries] of routes) {
+    const files = staticFiles(["index.html", ...entries]);
+    const bytes = [...files].reduce((sum, file) => sum + statSync(new URL(file, dist)).size, 0);
+    assert.ok(bytes <= limit, `${entries.at(-1)} loaded ${bytes} bytes before compression, limit ${limit}`);
+  }
   assert.ok(!manifest["src/today/TrendChart.tsx"], "The trend chart must not trigger another chunk request");
 });
