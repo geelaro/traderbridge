@@ -26,3 +26,6 @@
   .header-inner .workspace-current { font-size:12px; }
   .header-inner .date-control input { width:103px; font-size:11px; }
 }
+.quick-search [role=option] { position:absolute; inset-inline:0; }
+.quick-search [role=option] span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.quick-search [role=option] svg { flex:none; }

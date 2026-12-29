@@ -1,9 +1,12 @@
 import { useConfiguration } from "../configuration";
 import { followLink, navigate } from "../navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Search, X } from "lucide-react";
 import { researchTitles } from "./researchTitles";
 import "./quickSearch.css";
+
+const rowHeight = 48;
+const overscan = 8;
 
 const views:Record<string,string> = {
   ...researchTitles,
@@ -15,11 +18,15 @@ export default function QuickSearch({links,suffix}: {
   links: {path:string;title:string}[]; suffix:string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [viewport, setViewport] = useState(window.innerHeight);
   const [open,setOpen] = useState(false);
   const [query,setQuery] = useState("");
+  const [first, setFirst] = useState(0);
   const [index,focus] = useState(0);
   const {data,loading,error} = useConfiguration(open);
   function show() {
+    setViewport(window.innerHeight);
+    setFirst(0);
     setQuery("");
     focus(0);
     setOpen(true);
@@ -36,18 +43,35 @@ export default function QuickSearch({links,suffix}: {
     return ()=>document.removeEventListener("keydown",shortcut);
   },[]);
   const term = query.trim().toLowerCase();
-  const pages = new Map(links.map(({path,title})=>[path,title]));
-  for (const [path,title] of Object.entries(views)) pages.set(path,title);
-  const results = [...pages].filter(([path,title])=>
-    (title+" "+path+" "+(path==="/settings"?"自选股 观察列表":"")).toLowerCase().includes(term)
-  ).map(([path,title])=>({title,detail:"页面",href:path+suffix}));
-  for (const item of open ? data?.watchlist ?? [] : []) {
-    if (!(item.symbol+" "+item.name).toLowerCase().includes(term)) continue;
-    const params = new URLSearchParams(suffix);
-    params.set("symbol",item.symbol);
-    results.push({title:item.symbol+" · "+item.name,detail:"研究目录",href:"/research/catalog?"+params});
-  }
+  const options = useMemo(() => {
+    if (!open) return [];
+    const pages = new Map(links.map(({path,title})=>[path,title]));
+    for (const [path,title] of Object.entries(views)) pages.set(path,title);
+    const items = [...pages].map(([path,title])=>({
+      title, detail:"页面", href:path+suffix,
+      text:(title+" "+path+" "+(path==="/settings"?"自选股 观察列表":"")).toLowerCase(),
+    }));
+    for (const item of data?.watchlist ?? []) {
+      const params = new URLSearchParams(suffix);
+      params.set("symbol",item.symbol);
+      items.push({title:item.symbol+" · "+item.name, detail:"研究目录",
+        href:"/research/catalog?"+params, text:(item.symbol+" "+item.name).toLowerCase()});
+    }
+    return items;
+  }, [open, links, data, suffix]);
+  const results = useMemo(() => term ? options.filter(item => item.text.includes(term)) : options, [options, term]);
   const active = Math.min(index, results.length-1);
+  useEffect(() => {
+    if (!open) return;
+    const resize = () => setViewport(window.innerHeight);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [open]);
+  const start = Math.max(0, first - overscan);
+  const end = Math.min(results.length, first + Math.ceil(viewport / 2 / rowHeight) + overscan);
+  const indices = Array.from({length: Math.max(0, end - start)}, (_, i) => start + i);
+  // Keep aria-activedescendant mounted even after scrolling with the mouse.
+  if (active >= 0 && !indices.includes(active)) indices.push(active);
   useEffect(()=>{
     if (open) dialog.current?.querySelector("[aria-selected=true]")?.scrollIntoView({block:"nearest"});
   },[open,active,query]);
@@ -63,7 +87,7 @@ export default function QuickSearch({links,suffix}: {
           <input role="combobox" aria-expanded="true" aria-controls="quick-options"
             aria-activedescendant={active>=0?"quick-"+active:undefined}
             aria-label="输入代码、名称或页面" placeholder="输入代码、名称或页面" value={query}
-            onChange={e=>{setQuery(e.target.value);focus(0);}}
+            onChange={e=>{setQuery(e.target.value);setFirst(0);focus(0);}}
             onKeyDown={e=>{
               if (e.nativeEvent.isComposing || !results.length) return;
               if (e.key==="Enter") navigate(results[active].href);
@@ -74,9 +98,18 @@ export default function QuickSearch({links,suffix}: {
             }}/>
           <button aria-label="关闭搜索" onClick={()=>dialog.current?.close()}><X size={18}/></button>
         </div>
-        <div id="quick-options" role="listbox" aria-label="搜索结果">
-          {results.map(({href,title,detail},i)=><a onClick={followLink} key={href} href={href} role="option" tabIndex={-1}
-            id={"quick-"+i} aria-selected={i===active}><span>{title}</span><small>{detail}</small><ArrowUpRight size={14}/></a>)}
+        <div id="quick-options" role="listbox" aria-label="搜索结果"
+          onScroll={e=>setFirst(Math.floor(e.currentTarget.scrollTop / rowHeight))}>
+          <div role="presentation" style={{position:"relative", height:results.length * rowHeight}}>
+            {indices.map(i=>{
+              const {href,title,detail}=results[i];
+              return <a onClick={followLink} key={href} href={href} role="option" tabIndex={-1}
+                style={{top:i*rowHeight, height:rowHeight}} aria-posinset={i+1} aria-setsize={results.length}
+                id={"quick-"+i} aria-selected={i===active} title={title}>
+                <span>{title}</span><small>{detail}</small><ArrowUpRight size={14}/>
+              </a>;
+            })}
+          </div>
         </div>
         {(loading || error || !results.length) && <p role="status">
           {loading ? "正在读取观察列表…" : error ? "观察列表暂不可用，可搜索页面" : "没有匹配的标的或页面"}

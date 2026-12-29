@@ -41,3 +41,9 @@
   .catalog-tools label {width:100%}
   .catalog-tools select {max-width:100%}
 }
+@media screen {
+  .catalog-entry:not([open]) { content-visibility:auto; contain-intrinsic-block-size:auto 48px; }
+}
+@media screen and (max-width:850px) {
+  .catalog-entry:not([open]) { contain-intrinsic-block-size:auto 104px; }
+}

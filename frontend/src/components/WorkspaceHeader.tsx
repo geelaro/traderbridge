@@ -33,6 +33,7 @@ const groups: {name: string; links: Link[]}[] = [
   { name: "系统", links: [{path: "/settings", title: "设置", icon: Settings}] },
 ];
 
+const links = groups.flatMap(group => group.links);
 const shortcuts = [
   {path: "/", title: "今日", icon: House},
   {path: "/wealth", title: "总览", icon: PieChart},
@@ -65,7 +66,6 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
     desktop.addEventListener("change", close);
     return () => desktop.removeEventListener("change", close);
   }, []);
-  const links = groups.flatMap(group => group.links);
   const active = links.find(item => item.path === path) ?? links.find(item => item.path === section)!;
   const group = groups.find(item => item.links.includes(active))!;
   function toggle() {

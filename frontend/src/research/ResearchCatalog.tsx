@@ -15,8 +15,9 @@ type Item = {
 type Catalog = {as_of:string; rows:Item[]};
 
 const Entry = memo(function Entry({item,date}:{item:Item;date:string}) {
+  const [expanded,setExpanded]=useState(false);
   const verified = item.status==="verified";
-  return <details className="catalog-entry">
+  return <details className="catalog-entry" onToggle={e=>setExpanded(e.currentTarget.open)}>
     <summary>
       <SymbolButton symbol={item.symbol} name={item.name ?? undefined} lookup date={date}/>
       <span className="catalog-name">{item.name ?? "基金身份待确认"}</span>
@@ -25,7 +26,7 @@ const Entry = memo(function Entry({item,date}:{item:Item;date:string}) {
       <span>{item.listed?"已列入":"未列入"}</span>
       <ChevronDown size={16} aria-hidden/>
     </summary>
-    <div className="catalog-info">
+    {expanded && <div className="catalog-info">
       <div><small>内部资产标识</small>{item.asset_id}</div>
       {verified && item.url ? <>
         <div><small>交易所</small>{item.exchange}</div>
@@ -36,7 +37,7 @@ const Entry = memo(function Entry({item,date}:{item:Item;date:string}) {
       </> : <p>{item.kind==="stock"?"股票使用本地资产目录，未做基金身份核验。":
         item.status==="conflict"?"存在标识冲突，暂停使用基金身份。":
         item.status==="expired"?"已超过本地复核期限，请更新发行方资料。":"该日期没有完整核验记录，保留研究简称。"}</p>}
-    </div>
+    </div>}
   </details>;
 });
 
