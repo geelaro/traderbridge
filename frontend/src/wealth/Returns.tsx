@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from "react";
+import { useMemo, useState, type PointerEvent } from "react";
 import { useApiResource } from "../api";
 import "./returns.css";
 
@@ -32,23 +32,39 @@ export function useReturns() {
 
 function Trend({points,symbol}:{points:Point[];symbol:string}) {
   const [day,setDay]=useState<string|null>(null);
-  if (!points.length) return null;
-  const index=points.findIndex(p=>p.day===day);
-  const current=index<0 ? points.length-1 : index;
+  const geometry=useMemo(()=>{
+    if (!points.length) return null;
+    const dates=points.map(p=>Date.parse(p.day));
+    const start=dates[0], span=dates[dates.length-1]-start;
+    const xs=dates.map(date=>span===0?50:100*(date-start)/span);
+    const indices=new Map(points.map((point,i)=>[point.day,i]));
+    let high=0, low=0;
+    for (const p of points) {
+      high=Math.max(high,p.twr??0,p.benchmark??0);
+      low=Math.min(low,p.twr??0,p.benchmark??0);
+    }
+    const y=(n:number)=>high===low?50:100*(high-n)/(high-low);
+    function line(key:"twr"|"benchmark") {
+      return points.map((p,i)=>p[key]==null?"":(points[i-1]?.[key]==null?"M":"L")+xs[i]+" "+y(p[key])).join(" ");
+    }
+    return {xs,indices,y,high,low,twr:line("twr"),benchmark:line("benchmark")};
+  },[points]);
+  if (!geometry) return null;
+  const {xs,indices,y,high,low}=geometry;
+  const current=indices.get(day??"")??points.length-1;
   const point=points[current];
-  const values=points.flatMap(p=>[p.twr,p.benchmark]).filter((n):n is number=>n!==null);
-  const high=Math.max(0,...values), low=Math.min(0,...values);
-  const start=Date.parse(points[0].day), end=Date.parse(points[points.length-1].day);
-  const x=(p:Point)=>start===end?50:100*(Date.parse(p.day)-start)/(end-start);
-  const y=(n:number)=>high===low?50:100*(high-n)/(high-low);
   function inspect(event:PointerEvent<HTMLDivElement>) {
     const rect=event.currentTarget.getBoundingClientRect();
     const target=100*(event.clientX-rect.left)/rect.width;
-    const nearest=points.reduce((best,p)=>Math.abs(x(p)-target)<Math.abs(x(best)-target)?p:best);
-    setDay(nearest.day);
-  }
-  function line(key:"twr"|"benchmark") {
-    return points.map((p,i)=>p[key]==null?"":(points[i-1]?.[key]==null?"M":"L")+x(p)+" "+y(p[key])).join(" ");
+    // Valuations are chronological but weekends and missing dates leave gaps.
+    let left=0, right=xs.length-1;
+    while (left<right) {
+      const mid=(left+right)>>>1;
+      if (xs[mid]<target) left=mid+1;
+      else right=mid;
+    }
+    const nearest=left>0 && target-xs[left-1]<=xs[left]-target?left-1:left;
+    setDay(points[nearest].day);
   }
   return <>
     <div className="return-legend">
@@ -72,12 +88,12 @@ function Trend({points,symbol}:{points:Point[];symbol:string}) {
       {(high===low?[0]:[high,low]).map(n=><small key={n} style={{top:y(n)+"%"}}>{pct(n)}</small>)}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <path d={"M0 "+y(0)+" H100"} stroke="#a5b4ba"/>
-        <path d={"M"+x(point)+" 0 V100"} stroke="var(--muted)" strokeDasharray="3 3"/>
-        <path d={line("twr")} stroke="var(--accent)" strokeWidth="2.5"/>
-        <path d={line("benchmark")} stroke="var(--qqq)" strokeWidth="2" strokeDasharray="6 5"/>
+        <path d={"M"+xs[current]+" 0 V100"} stroke="var(--muted)" strokeDasharray="3 3"/>
+        <path d={geometry.twr} stroke="var(--accent)" strokeWidth="2.5"/>
+        <path d={geometry.benchmark} stroke="var(--qqq)" strokeWidth="2" strokeDasharray="6 5"/>
       </svg>
       {(["twr","benchmark"] as const).map(key=>point[key]!=null &&
-        <i key={key} style={{left:x(point)+"%",top:y(point[key])+"%",background:key==="twr"?"var(--accent)":"var(--qqq)"}}/>)}
+        <i key={key} style={{left:xs[current]+"%",top:y(point[key])+"%",background:key==="twr"?"var(--accent)":"var(--qqq)"}}/>)}
     </div>
     <div className="w-row"><small>{points[0].day}</small><small>{points[points.length-1].day}</small></div>
   </>;
@@ -90,6 +106,7 @@ function Figures({rows}:{rows:[string,string][]}) {
 
 export function ReturnsPanel({state:s}:{state:ReturnType<typeof useReturns>}) {
   const {data,period,benchmark}=s;
+  const [showDays,setShowDays]=useState(false);
   const m=data?.metrics, a=data?.attribution;
   return <section className="returns-panel">
     <div className="w-row"><h2>组合绩效与基准</h2>
@@ -129,8 +146,8 @@ export function ReturnsPanel({state:s}:{state:ReturnType<typeof useReturns>}) {
           <div key={title}>{Object.entries(items).map(([name,value])=>
             <p className="w-row" key={name}><span>{title} · {name}</span><b>{cash(value)}</b></p>)}</div>)}
       </details>}
-      <details><summary>估值明细 · {data.points.length} 日</summary>
-        {data.points.map(p=><div className="return-day" key={p.day}>
+      <details onToggle={event=>setShowDays(event.currentTarget.open)}><summary>估值明细 · {data.points.length} 日</summary>
+        {showDays && data.points.map(p=><div className="return-day" key={p.day}>
           <b>{p.day} · {p.version?"V"+p.version:p.nav!=null?"自动归档":"缺估值"}</b>
           <p>净值 {cash(p.nav)}　净流入 {cash(p.flow)}　累计收益 {pct(p.twr)}</p>
           <small>{benchmark} {pct(p.benchmark)}　{p.mark?cash(p.mark.close)+" · "+p.mark.source:"缺收盘价"}</small>
