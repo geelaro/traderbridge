@@ -55,6 +55,7 @@ class Limits(Input):
 
 
 class Rules(Input):
+    volatility_cap: Percent | None = Field(default=None, gt=0)
     targets: Targets
     limits: Limits
     positions: dict[str, Position]

@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
 from analysis.budget import evaluate
-from api.services import local_actions, wealth
+from api.services import candidate_risk, local_actions, wealth
 from data import account_ledger as ledger
 from data.asset_catalog import directory
 from utils.env import load_toml
@@ -39,6 +39,8 @@ def _state(db, change=None):
             pending = [p for p in pending if p["id"] != release]
         else:
             rules = change.rules.model_dump(mode="json")
+            if rules["volatility_cap"] is None:
+                rules.pop("volatility_cap")
             checked = change.checked
         if change.proposal:
             proposal = dict(**change.proposal.model_dump(mode="json"), id=version+1, base=value["base"])
@@ -53,6 +55,16 @@ def _state(db, change=None):
     assets = directory(load_toml(local_actions.WATCHLIST), date.today())
     symbols = {s: a["currency"] for s, a in assets.items() if a["eligible"] and a["currency"] != "XXX"}
     report = evaluate(value, rules, pending, proposal, today, checked)
+    cap = (rules or {}).get("volatility_cap")
+    previous_cap = (prior.get("rules") or {}).get("volatility_cap")
+    if proposal and Decimal(cap or "0") != Decimal(previous_cap or "0"):
+        report["issues"].append("请先单独保存并确认年化波动率上限")
+    if (proposal or cap) and report["limits"] and not release:
+        comparison = candidate_risk.compare(value, report, pending, proposal, symbols, cap)
+        report["comparison"] = comparison
+        if cap:
+            report["issues"].extend(comparison["issues"])
+            report["allowed"] = not report["issues"]
     if proposal:
         symbol = proposal["symbol"]
         if symbol not in symbols:

@@ -9,11 +9,17 @@ type Rule = Tags & {stress:string};
 type Plan = Tags & {id:number;symbol:string;amount:string;loss:string;base:string;quote?:{value:string;day:string;source:string}};
 type Usage = {name:string;current:string;pending:string;change:string;ceiling:string;left:string};
 type Allocation = {key:string;target:string;weight:string;deviation:string;actual:string;pending:string;change:string;projected:string};
+type Metric = {volatility:number;headroom:number|null;contribution:number|null;exceeded:boolean};
+type Comparison = {
+  symbol:string|null;cap:string|null;end?:string;sources?:string[];issues:string[];
+  windows:{window:number;start:string;samples:number;before:Metric|null;after:Metric|null}[];
+  balances?:{net_cash:string;stress:string;remaining:string;available:string}[];
+};
 type State = {
   version:number; revision:string; wealth_version:number; saved_at?:string; symbols:Record<string,string>;
-  rules:null|{positions:Record<string,Rule>;targets:Record<string,string>;limits:Record<string,string>;basis:string};
+  rules:null|{volatility_cap?:string;positions:Record<string,Rule>;targets:Record<string,string>;limits:Record<string,string>;basis:string};
   pending:Plan[];proposal:Plan|null;release:number|null;
-  report:{issues:string[];allowed:boolean;investable:string|null;base:string;day:string;
+  report:{comparison?:Comparison;issues:string[];allowed:boolean;investable:string|null;base:string;day:string;
     positions:Record<string,{value:string|null;invested:string|null}>;buckets:Allocation[];limits:Usage[]};
 };
 type Preview = State & {token:string};
@@ -52,7 +58,7 @@ function Form({data,busy,submit,cancel}:{data:State;busy:boolean;submit:(body:ob
     const proposal=op==="add"?{...tags("plan"),symbol,amount:get("amount"),loss:get("loss"),
       quote:newAsset?{value:get("price"),source:get("source"),day:get("day")}:null}:null;
     submit({revision:data.revision,checked:form.has("checked"),proposal,release:op==="release"?Number(get("release")):null,
-      rules:{basis:get("basis"),targets:fields(buckets),limits:fields(limits),
+      rules:{volatility_cap:op==="rules"?get("volatility_cap")||null:rules?.volatility_cap,basis:get("basis"),targets:fields(buckets),limits:fields(limits),
         positions:Object.fromEntries(positions.map(([s],i)=>[s,{...tags(i+"."),stress:get(i+".stress")}]))}});
   }
   return <form onSubmit={preview}><fieldset disabled={busy}>
@@ -64,6 +70,9 @@ function Form({data,busy,submit,cancel}:{data:State;busy:boolean;submit:(body:ob
       <p>损失按压力情景估计，市值按同一标的、行业和因子跨户合并。净现金下限约束计划后的可用资金。</p>
       <div className="w-grid">{Object.entries(limits).map(([k,v])=>
         <label key={k}>{v} %<input {...percent} name={k} defaultValue={rules?.limits[k]}/></label>)}</div>
+      <label>年化波动率上限 %（选填）<input {...percent} required={false} min="0.0001" name="volatility_cap"
+        key={op} disabled={op!=="rules"} defaultValue={rules?.volatility_cap} placeholder="留空关闭"/></label>
+      <p>请通过「仅保存预算规则」单独确认上限。启用后，20 日或 60 日任一窗口超限或无法计算，将暂停新增占用。</p>
       <label>预算及压力情景依据<input required maxLength={300} name="basis" defaultValue={rules?.basis}/></label>
     </section>
     {!!positions.length && <section><h2>持仓分类与压力损失</h2><p>每项风险按合并市值 × 压力损失率计算。自用账户证券也纳入风险限制。</p>
@@ -93,11 +102,43 @@ function Form({data,busy,submit,cancel}:{data:State;busy:boolean;submit:(body:ob
   </fieldset></form>;
 }
 
+function RiskComparison({data:c,base}:{data:Comparison;base:string}) {
+  const rate=(n?:number|null,unit="%")=>n==null?"—":fmt(String(n*100),4)+unit;
+  return <section className="candidate-risk">
+    <h2>{c.symbol?"候选仓位 · "+c.symbol:"动态风险预算"}</h2>
+    <p>{c.cap?"年化波动率上限 "+c.cap+"%":"未启用波动率上限，仅供参考"} · 已计入在途计划</p>
+    {c.symbol && <p>按计划全额投入，使用可投资净资产作为分母。净现金已扣除生活预留和负债，金额单位为 {base}。</p>}
+    {!!(c.windows.length || c.balances) && <table>
+      <thead><tr><th>指标</th>{c.symbol && <th>调整前</th>}<th>{c.symbol?"调整后":"当前"}</th></tr></thead>
+      <tbody>
+        {c.balances && (["net_cash","stress","remaining","available"] as const).map((key,i)=>
+          <tr key={key}><th scope="row">{["净现金","压力损失","损失预算余量","可动用现金余量"][i]}</th>
+            {c.balances!.map((v,j)=><td key={j} className={Number(v[key])<0?"over":""}>{fmt(v[key])}</td>)}</tr>)}
+      </tbody>
+        {c.windows.map(w=>{
+          const sides=c.symbol?[w.before,w.after]:[w.after];
+          return <tbody key={w.window}>
+            <tr><th colSpan={sides.length+1}>{w.window} 日窗口 · {w.start} 起 · 有效样本 {w.samples}/{w.window}</th></tr>
+            <tr><th scope="row">年化波动率</th>{sides.map((v,i)=>
+              <td key={i} className={v?.exceeded?"over":""}>{rate(v?.volatility)}</td>)}</tr>
+            {c.cap && <tr><th scope="row">余量（百分点）</th>{sides.map((v,i)=>
+              <td key={i} className={v?.exceeded?"over":""}>{rate(v?.headroom,"")}</td>)}</tr>}
+            {c.symbol && <tr><th scope="row">{c.symbol} 风险贡献占比</th>{sides.map((v,i)=>
+              <td key={i}>{rate(v?.contribution)}</td>)}</tr>}
+          </tbody>;
+        })}
+    </table>}
+    {!c.cap && c.issues.map(s=><p key={s}>{s}</p>)}
+    {c.end && <p>美元直接持仓 · ETF 按基金计算 · 收盘截至 {c.end} · {c.sources?.join("、") || "暂无行情"}。未持有或数据不足时显示 —。</p>}
+  </section>;
+}
+
 function Report({data}:{data:State}) {
   const {report:r,rules,pending,proposal}=data;
   return <>
     {r.issues.length ? <section className="budget-block"><h2>暂停新增占用</h2>
       {r.issues.map((s,i)=><p key={i}>{s}</p>)}</section> : <p>本次预算检查通过 · 仍需人工决策</p>}
+    {r.comparison && <RiskComparison data={r.comparison} base={r.base}/>}
     <div className="w-grid">{r.buckets.map(b=><section key={b.key}><h2>{buckets[b.key]} · 目标 {b.target}%</h2>
       <strong>{fmt(b.weight,2)}%</strong><small>实际 {fmt(b.actual)} <span className="budget-diff">· 偏离 {fmt(b.deviation,2)} 个百分点</span></small>
       <p>在途 {fmt(b.pending)}　新增 {fmt(b.change)}<br/>计划后 {fmt(b.projected,2)}%</p></section>)}</div>

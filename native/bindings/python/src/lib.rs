@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(candidate_risk, module)?)?;
     module.add_function(wrap_pyfunction!(risk_contribution, module)?)?;
     module.add_function(wrap_pyfunction!(broker_portfolio, module)?)?;
     module.add_function(wrap_pyfunction!(account_assets, module)?)?;
@@ -468,6 +469,22 @@ fn holding_totals(
     rows: Vec<pios_risk::holdings::Position>,
 ) -> PyResult<pios_risk::holdings::Report> {
     pios_risk::holdings::totals(rows).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (capital, values, prices, window, candidate, limit))]
+fn candidate_risk(
+    capital: &str,
+    values: Vec<String>,
+    prices: Vec<Vec<String>>,
+    window: usize,
+    candidate: Option<usize>,
+    limit: Option<&str>,
+) -> PyResult<(f64, Option<f64>, Option<f64>, bool)> {
+    let r = pios_risk::contribution::candidate_risk(
+        capital, &values, &prices, window, candidate, limit,
+    ).map_err(PyValueError::new_err)?;
+    Ok((r.volatility, r.headroom, r.contribution, r.headroom.is_some_and(|v| v < 0.0)))
 }
 
 #[pyfunction]

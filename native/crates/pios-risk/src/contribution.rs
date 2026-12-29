@@ -102,6 +102,36 @@ pub fn calculate(
     decompose(weights, &centered)
 }
 
+pub struct CandidateRisk {
+    pub volatility: f64,
+    pub headroom: Option<f64>,
+    pub contribution: Option<f64>,
+}
+
+pub fn candidate_risk(
+    capital: &str,
+    values: &[String],
+    prices: &[Vec<String>],
+    window: usize,
+    candidate: Option<usize>,
+    limit: Option<&str>,
+) -> Result<CandidateRisk, &'static str> {
+    let cap = limit
+        .map(str::parse::<pios_types::RiskPercent>)
+        .transpose()?
+        .map(|p| p.ppm() as f64 / 1_000_000.);
+    let risk = calculate(capital, values, prices, window)?;
+    let volatility = risk.variance.sqrt();
+    let contribution = candidate
+        .map(|i| risk.shares.get(i).copied().ok_or("候选标的索引无效"))
+        .transpose()?;
+    Ok(CandidateRisk {
+        volatility,
+        headroom: cap.map(|c| c - volatility),
+        contribution,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +146,19 @@ mod tests {
         assert!((r.correlations[0][1].unwrap() - 0.6).abs() < 1e-12);
         let hedge = decompose(vec![0.5, 0.5], &[vec![1., -1.], vec![-2., 2.]]).unwrap();
         assert_eq!(hedge.shares, vec![-1., 2.]);
+    }
+    #[test]
+    fn candidate_budget() {
+        let marks = vec![(0..=20).map(|i| (100 + i % 2).to_string()).collect()];
+        let run = |amount: &str| {
+            candidate_risk("1000", &[amount.into()], &marks, 20, Some(0), Some("10")).unwrap()
+        };
+        let before = run("500");
+        let after = run("700");
+        assert!(before.headroom.unwrap() > 0. && after.headroom.unwrap() < 0.);
+        assert!((after.volatility / before.volatility - 1.4).abs() < 1e-10);
+        assert!((after.contribution.unwrap() - 1.).abs() < 1e-12);
+        assert!(candidate_risk("1000", &["500".into()], &marks, 20, Some(1), None).is_err());
     }
     #[test]
     fn no_variance_or_invalid_window() {

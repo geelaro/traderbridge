@@ -165,3 +165,9 @@ html:has(.pios),body:has(.pios) {min-width:0}
   .pios .w-row:has(h1) { display: grid; grid-template-columns: minmax(0,1fr) auto; }
   .pios .w-row:has(h1) button { padding-inline: 8px; }
 }
+
+.candidate-risk table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.candidate-risk th, .candidate-risk td { padding: 10px 2px; text-align: right; vertical-align: top; overflow-wrap: anywhere; border-bottom: 1px solid #8999aa38; }
+.candidate-risk th:first-child { text-align: left; width: 40%; }
+.candidate-risk th[colspan] { font-size: 12px; background: #8999aa0d; }
+.candidate-risk .over { color: var(--red, #bd4040); }
