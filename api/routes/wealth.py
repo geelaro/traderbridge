@@ -11,6 +11,7 @@ from api.schemas.budget import Change
 from api.schemas.exposure import Exposure
 from api.schemas.stress import Scenario, Decision as StressDecision
 from api.schemas.wealth import Proposal
+from api.services import risk_contribution
 from api.services import budget, exposure, funds, local_actions, portfolio_performance, stress, wealth
 
 router = APIRouter()
@@ -45,6 +46,11 @@ def fund_undo(body: UndoFund, path=Depends(owner_book)):
 def portfolio_report(benchmark: Literal["SPY", "QQQ", "SMH"] = "SPY", start: date | None = None,
                      end: date | None = None, path=Depends(owner_book), cache=Depends(get_cache)):
     return portfolio_performance.report(path, cache.db_path, benchmark, start, end)
+
+
+@router.get("/wealth/risk-contribution")
+def contributions(path=Depends(owner_book), cache=Depends(get_cache)):
+    return risk_contribution.report(path, cache.db_path)
 
 
 @router.get("/wealth")

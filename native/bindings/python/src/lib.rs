@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(risk_contribution, module)?)?;
     module.add_function(wrap_pyfunction!(broker_portfolio, module)?)?;
     module.add_function(wrap_pyfunction!(account_assets, module)?)?;
     module.add_function(wrap_pyfunction!(currency_assets, module)?)?;
@@ -456,6 +457,21 @@ fn holding_totals(
     rows: Vec<pios_risk::holdings::Position>,
 ) -> PyResult<pios_risk::holdings::Report> {
     pios_risk::holdings::totals(rows).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn risk_contribution(py: Python<'_>, capital: &str, values: Vec<String>,
+                     prices: Vec<Vec<String>>, window: usize) -> PyResult<Py<PyDict>> {
+    let risk = pios_risk::contribution::calculate(capital, &values, &prices, window)
+        .map_err(PyValueError::new_err)?;
+    let result = PyDict::new(py);
+    result.set_item("weights", risk.weights)?;
+    result.set_item("annual_variance", risk.variance)?;
+    result.set_item("annual_volatility", risk.variance.sqrt())?;
+    result.set_item("volatilities", risk.volatilities)?;
+    result.set_item("correlations", risk.correlations)?;
+    result.set_item("contributions", risk.shares)?;
+    Ok(result.unbind())
 }
 
 #[pyfunction]
