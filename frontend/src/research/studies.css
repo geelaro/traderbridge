@@ -1,0 +1,19 @@
+.study-note { padding: 12px 0; }
+.studies .study-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin: 16px 0; }
+.study-grid div { padding-top: 10px; border-top: 2px solid var(--accent); }
+.study-grid strong { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
+.study-pool { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.study-pool input { accent-color: var(--accent); margin-right: 6px; }
+.studies .ev-detail dl { padding: 12px 0; }
+.studies .ev-detail summary { color: var(--ink); }
+.studies .ev-detail b { color: var(--warning-text); }
+.studies .ev-tools label { max-width: min(330px,100%); }
+@media(max-width:650px) {
+  .studies .study-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .studies .ev-tools label { flex-basis: 100%; }
+  .studies table { table-layout: auto; }
+  .studies details[open] { padding: 8px; }
+}
+
+.studies th small { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.studies .ev-editor, .studies summary { scroll-margin-top: 88px; }

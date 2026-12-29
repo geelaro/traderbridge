@@ -3,6 +3,7 @@ export const researchTitles = {
   "/research/briefings": "每日简报",
   "/research/evidence": "研究证据",
   "/research/coverage": "宏观与行业",
+  "/research/studies": "策略档案与事件研究",
   "/research/company": "公司深研",
   "/research/opportunities": "机会池",
   "/research/execution": "交易执行",

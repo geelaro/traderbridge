@@ -9,7 +9,8 @@ from pydantic import AwareDatetime
 from api.dependencies import get_cache, local_write, private_response
 from api.schemas import briefing_reviews as review_schema, briefings as briefs, evidence as evidence_schema
 from api.schemas.opportunities import Opportunity
-from api.services import briefing_reviews, briefings, company, evidence, local_actions, opportunities
+from api.schemas.studies import Proposal as StudyProposal
+from api.services import briefing_reviews, briefings, company, evidence, local_actions, opportunities, studies
 
 router = APIRouter(prefix="/research", dependencies=[Depends(private_response)])
 
@@ -115,3 +116,20 @@ def company_report(request: Request, day: date, asset_id: str,
                    cache=Depends(get_cache)):
     writable = getattr(request.state, "dashboard_role", None) != "reader"
     return company.report(cache.db_path, day, minute, asset_id, period, benchmark, writable)
+
+
+@router.get("/studies")
+def studies_board(request: Request, day: date,
+                  minute: str | None = Query(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$"),
+                  cache=Depends(get_cache)):
+    return studies.board(cache.db_path, day, minute, getattr(request.state, "dashboard_role", None) != "reader")
+
+
+@router.post("/studies/preview", dependencies=local_write)
+def study_preview(body: StudyProposal, cache=Depends(get_cache)):
+    return studies.preview(cache.db_path, body)
+
+
+@router.post("/studies/confirm", dependencies=local_write)
+def study_confirm(body: local_actions.Confirmation, cache=Depends(get_cache)):
+    return studies.confirm(cache.db_path, body.token)

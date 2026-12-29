@@ -11,6 +11,7 @@ import { localToday } from "../format";
 
 const icons: Record<string, LucideIcon> = {
   "/research/catalog": LibraryBig, "/research/briefings": Newspaper, "/research/evidence": Files,
+  "/research/studies": BookOpen,
   "/research/coverage": ChartColumn, "/research/company": Building2, "/research/opportunities": Compass,
   "/research/execution": ListChecks, "/research/reviews": NotebookPen, "/research/knowledge": BookOpen,
   "/research": ChartLine, "/research/portfolio": ChartPie, "/research/signals": History,
@@ -24,7 +25,7 @@ const icons: Record<string, LucideIcon> = {
 const sections = [
   { title: "研究资料", paths: ["catalog", "briefings", "evidence", "coverage", "company"] },
   { title: "决策复盘", paths: ["opportunities", "execution", "reviews", "knowledge", "cards"] },
-  { title: "策略检验", paths: ["", "portfolio", "signals", "forward", "analog"] },
+  { title: "策略检验", paths: ["studies", "", "portfolio", "signals", "forward", "analog"] },
   { title: "收益归因与模拟", paths: ["brinson", "factors", "monte-carlo"] },
 ];
 

@@ -6,7 +6,7 @@
 
 **2026-12-28 · V1.0 已验收 25/28（89.3%）。** [R14B 手工试用发布复核](pios/pios-progress.md#rc-local)已通过。R13A、R13B 仅本地演练，R14A 真实模型与飞书窗口待验。当前仅评审手工试用范围。
 
-**PIOS V1.1 后续增量** · [开发计划 R15–R18](pios/pios-v1.md#v11) · [独立验收清单](pios/pios-progress.md#v11-progress)。原 V1.0 发布复核后，依次完善风险贡献、事件与策略档案、连续仓位与执行缓冲区、样本外验证及模拟监控。2026-12-29 [R15 研究与模拟验收](pios/pios-progress.md#r15-acceptance)通过，独立进度 1/4，下一轮为 R16，不改变原 28 项验收口径、持仓专项或原排期。R15 纳入 [VIX 与逆周期仓位管理](pios/pios-v1.md#vix-risk)，R18 验证降杠杆与现金储备规则。
+**PIOS V1.1 后续增量** · [开发计划 R15–R18](pios/pios-v1.md#v11) · [独立验收清单](pios/pios-progress.md#v11-progress)。原 V1.0 发布复核后，依次完善风险贡献、事件与策略档案、连续仓位与执行缓冲区、样本外验证及模拟监控。2026-12-29 [R15](pios/pios-progress.md#r15-acceptance) 与 [R16](pios/pios-progress.md#r16-acceptance) 研究和模拟验收通过，独立进度 2/4，下一轮为 R17，不改变原 28 项验收口径、持仓专项或原排期。R15 纳入 [VIX 与逆周期仓位管理](pios/pios-v1.md#vix-risk)，R18 验证降杠杆与现金储备规则。
 
 **真实持仓与多周期复盘** · [P01–P07 隔离样本验收完成](pios/pios-progress.md#holding-cycles)。手工账本按当前周期展示，复盘支持独立归档和标的对账。升级前按[本地数据与备份](../README.md#本地数据与备份)核对各库，按[原生模块说明](../native/README.md)更新当前扩展、检查接口并重启 API。此专项单独计数。
 
