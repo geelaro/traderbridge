@@ -26,9 +26,9 @@ REASONS = {
 }
 
 
-def _profiles(source, now, symbol, horizon):
+def _profiles(source, now, symbol, horizon, strategy=None):
     latest = {}
-    for row in evidence._query(strategy_studies.read, source, evidence._stamp(now)):
+    for row in evidence._query(strategy_studies.read, source, evidence._stamp(now), strategy):
         if row["item"]["kind"] == "strategy":
             latest.setdefault(row["id"], row)
     return [r for r in latest.values() if symbol in r["item"]["universe"]
@@ -120,7 +120,7 @@ def review(path, source, body):
         prior, versions = sim_plans._commitments(db, reservation["id"])
         if any(Decimal(body.risk_pct) != Decimal(rate) for _, _, rate in versions):
             raise HTTPException(409, "同一笔在途预算的风险比例须与已有计划一致")
-        profiles = _profiles(source, now, ctx["symbol"], body.horizon)
+        profiles = _profiles(source, now, ctx["symbol"], body.horizon, body.strategy)
         profile = next((p for p in profiles if (p["id"], p["version"]) ==
                         (body.strategy, body.strategy_version)), None)
         if not profile:
