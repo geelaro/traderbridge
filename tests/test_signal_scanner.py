@@ -1,4 +1,4 @@
-"""Tests for utils/signal_scanner.py — SignalScanner + enrich_scan_items."""
+"""Tests for strategy/signal_scanner.py — SignalScanner + enrich_scan_items."""
 
 from unittest.mock import MagicMock
 
@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from tests.conftest import make_ohlcv
-from utils.signal_scanner import SignalScanner, enrich_scan_items
+from strategy.signal_scanner import SignalScanner, enrich_scan_items
 
 
 @pytest.fixture
@@ -114,7 +114,7 @@ class TestSignalScannerScan:
     def test_strategy_type_error_is_not_retried_without_weekly_data(
         self, scanner, minimal_config, monkeypatch,
     ):
-        import utils.signal_scanner as scanner_module
+        import strategy.signal_scanner as scanner_module
 
         calls = []
 
@@ -243,3 +243,27 @@ def test_scanner_logs_new_symbol_once_and_continues_after_fetch_error(scanner, c
     assert "[EMPTY] 2020-01-04 至 2021-01-04 行情为空" in caplog.text
     assert caplog.text.count("[SPCX] 请求日线") == 1
     assert "[SPCX] 读取" in caplog.text and "最新交易日 2021-01-04" in caplog.text
+
+
+def test_legacy_signal_imports_share_implementations():
+    from strategy.signal_gate import SignalGate
+    from utils import signal_gate, signal_scanner
+
+    assert signal_gate.SignalGate is SignalGate
+    assert signal_scanner.SignalScanner is SignalScanner
+    assert signal_scanner.enrich_scan_items is enrich_scan_items
+
+
+def test_failed_ensemble_does_not_reuse_proxy_on_next_scan(scanner, mock_provider, monkeypatch):
+    from strategy.ensemble import StrategyEnsemble
+
+    def interrupt(*args, **kwargs):
+        raise RuntimeError("scan interrupted")
+
+    monkeypatch.setattr(StrategyEnsemble, "calculate_indicators", interrupt)
+    config = {"watchlist": [{"symbol": "AAPL", "active": ["weekly_macd", "turtle_trading"]}]}
+    for day in ["2021-01-04", "2021-01-05"]:
+        with pytest.raises(RuntimeError, match="scan interrupted"):
+            scanner.scan(config, target_date=day)
+    assert [call.kwargs["end"] for call in mock_provider.get_daily.call_args_list
+            if call.args[0] == "SPY"] == ["2021-01-04", "2021-01-05"]

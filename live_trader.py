@@ -46,8 +46,8 @@ from engine.execution import ExecutionConfig, ExecutionModel, ExecutionStyle, Ex
 from utils import get_logger, load_toml
 from utils.risk import RiskLimits  # re-exported for backward compat
 from utils.market_state import MarketStateClassifier, MarketRegime, Volatility
-from utils.signal_gate import SignalGate
-from utils.signal_scanner import SignalScanner
+from strategy.signal_gate import SignalGate
+from strategy.signal_scanner import SignalScanner
 from utils.notify import Notifier
 from live.risk_controller import RiskController
 from live.order_manager import OrderManager, TERMINAL

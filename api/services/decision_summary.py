@@ -13,7 +13,7 @@ from api.services.risk_analytics import RiskDataUnavailable, load_risk_portfolio
 from api.services.today import build_market_state, build_signals
 from utils.market_state import MarketRegime, MarketState, Volatility
 from utils.sectors import DEFAULT_SECTORS
-from utils.signal_gate import SignalGate
+from strategy.signal_gate import SignalGate
 
 logger = logging.getLogger(__name__)
 

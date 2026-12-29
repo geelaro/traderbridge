@@ -23,7 +23,7 @@ from data.cache import CacheManager
 from analysis.risk_monitor import compute_symbol_sentiment, compute_directional_risk
 from utils import get_logger, load_toml
 from utils.notify import Notifier
-from utils.signal_scanner import SignalScanner
+from strategy.signal_scanner import SignalScanner
 from utils.trade_actions import action_label, has_action
 
 logger = get_logger("daily")
