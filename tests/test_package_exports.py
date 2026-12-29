@@ -8,7 +8,7 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("package", ["analysis", "data"])
+@pytest.mark.parametrize("package", ["analysis", "data", "utils", "broker"])
 def test_public_exports_match_type_checking_imports(package):
     module = import_module(package)
     tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
@@ -36,6 +36,19 @@ assert 'DataProvider' in dir(data) and 'monte_carlo_run' in dir(analysis)
 from api.services.briefing_preview import preview
 from data import briefing_reviews, research_evidence
 unneeded = {'matplotlib', 'pandas', 'scipy', 'statsmodels', 'data.provider', 'analysis.monte_carlo'}
+assert not unneeded.intersection(sys.modules), sorted(unneeded.intersection(sys.modules))
+"""
+    subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
+                   check=True, timeout=30)
+
+
+def test_low_layer_imports_do_not_initialize_optional_dependencies():
+    code = """
+import sys
+from utils import setup_runtime
+from broker import Order, OrderSide
+from data import briefings
+unneeded = {"analysis", "utils.notify", "requests", "broker.mock", "broker.futu", "futu"}
 assert not unneeded.intersection(sys.modules), sorted(unneeded.intersection(sys.modules))
 """
     subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import sqlite3
 
-from analysis.briefing_delta import content_digest
+from data.briefing_content import content_digest
 
 
 class PreviewChanged(Exception):
