@@ -1,3 +1,4 @@
+import { loadView } from "./components/loadView";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
@@ -10,7 +11,7 @@ try {
   if (localStorage.getItem("traderbridge.theme") === "dark") document.documentElement.dataset.theme = "dark";
 } catch { /* Storage can be disabled. */ }
 
-const WealthPage = React.lazy(() => import("./wealth/WealthPage"));
+const WealthPage = loadView(() => import("./wealth/WealthPage"));
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

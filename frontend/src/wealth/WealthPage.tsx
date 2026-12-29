@@ -1,12 +1,13 @@
+import { loadView } from "../components/loadView";
 import WorkspaceHeader from "../components/WorkspaceHeader";
 import ResearchFocus from "./ResearchFocus";
 import { ReturnsPanel, useReturns } from "./Returns";
 import { useEffect, useRef, useState } from "react";
 import { postLocal, useApiResource } from "../api";
 import { Account, Book, Item, kinds, Plan, PlanEditor, targets } from "./PlanEditor";
-import ExposurePanel from "./ExposurePanel";
-import BudgetPanel from "./BudgetPanel";
 import "./wealth.css";
+const ExposurePanel = loadView(() => import("./ExposurePanel"));
+const BudgetPanel = loadView(() => import("./BudgetPanel"));
 
 type Amount = string|null;
 type Result = {

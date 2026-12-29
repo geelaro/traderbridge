@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-interface Resource<T> {
+export interface Resource<T> {
   data: T | null;
   loading: boolean;
   error: string | null;
@@ -36,14 +36,13 @@ export function useApiResource<T>(path: string | null, refreshKey: number): Reso
   });
 
   useEffect(() => {
-    if (path === null) {
-      setResource({ data: null, loading: false, error: null });
-      return;
-    }
+    const loading = path !== null;
+    setResource(previous => previous.loading === loading && previous.data === null && previous.error === null
+      ? previous : { data: null, loading, error: null });
+    if (!loading) return;
     const requestPath = path;
     const controller = new AbortController();
     let active = true;
-    setResource({ data: null, loading: true, error: null });
     const timeout = window.setTimeout(() => {
       controller.abort();
       if (active) setResource({ data: null, loading: false, error: "请求超时，请重试" });

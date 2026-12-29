@@ -49,3 +49,16 @@ test("research loads independent views only when selected", () => {
     assert.ok(!catalog.has(manifest[`src/research/${view}.tsx`].file), `Catalog loads ${view}`);
   }
 });
+
+test("secondary panels stay out of their parent page bundles", () => {
+  checkRoutes("index.html", ["src/today/TodayPage.tsx"]);
+  for (const [folder, pages] of [
+    ["risk", ["RiskAnalytics", "RiskReport", "WhatIf"]],
+    ["performance", ["Decisions", "Operations"]],
+    ["wealth", ["BudgetPanel", "ExposurePanel"]],
+    ["research", ["SingleResearch"]],
+  ]) {
+    const page = folder[0].toUpperCase() + folder.slice(1) + "Page";
+    checkRoutes(`src/${folder}/${page}.tsx`, pages.map(name => `src/${folder}/${name}.tsx`));
+  }
+});

@@ -1,12 +1,13 @@
+import { loadView } from "../components/loadView";
 import "./breakdown.css";
-import Operations from "./Operations";
-import Decisions from "./Decisions";
 import { useState } from "react";
 import { useApiResource } from "../api";
 import { currencyCode, money, percent, shortDate, signedTone } from "../format";
 import ViewNav from "../components/ViewNav";
 import { ErrorBlock, LoadingBlock, SectionHeader, ToneValue } from "../components/Shared";
 import { Metrics, Records } from "../components/Records";
+const Decisions = loadView(() => import("./Decisions"));
+const Operations = loadView(() => import("./Operations"));
 
 export type PageProps = { targetDate: string; refreshKey: number; onRetry: () => void };
 export type Trade = { symbol: string; exit_date: string; side: string; qty: number; entry_price: number; exit_price: number; pnl: number; pnl_pct: number; order_id: string | null };

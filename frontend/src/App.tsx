@@ -1,21 +1,18 @@
-import { lazy, useEffect, useState } from "react";
+import { loadView } from "./components/loadView";
+import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import WorkspaceHeader from "./components/WorkspaceHeader";
 import { useApiResource } from "./api";
 import { localToday } from "./format";
 import type { DecisionSummary, MarketState, PositionsResponse, SignalsResponse } from "./types";
-import MarketSection from "./today/MarketSection";
-import PositionsSection from "./today/PositionsSection";
-import { ProximitySection, SignalsSection } from "./today/SignalsSection";
-import SummaryBand from "./today/SummaryBand";
-
 import PageBoundary from "./components/PageBoundary";
 
-const HoldingsPage = lazy(() => import("./holdings/HoldingsPage"));
-const SettingsPage = lazy(() => import("./settings/SettingsPage"));
-const RiskPage = lazy(() => import("./risk/RiskPage"));
-const PerformancePage = lazy(() => import("./performance/PerformancePage"));
-const ResearchPage = lazy(() => import("./research/ResearchPage"));
+const TodayPage = loadView(() => import("./today/TodayPage"));
+const HoldingsPage = loadView(() => import("./holdings/HoldingsPage"));
+const SettingsPage = loadView(() => import("./settings/SettingsPage"));
+const RiskPage = loadView(() => import("./risk/RiskPage"));
+const PerformancePage = loadView(() => import("./performance/PerformancePage"));
+const ResearchPage = loadView(() => import("./research/ResearchPage"));
 
 const pages = [
   { path: "/", title: "今日", component: null, dated: true },
@@ -47,7 +44,7 @@ export default function App() {
   const market = useApiResource<MarketState>(!isToday ? null : `/api/v1/market-state?${dateParam}`, refreshKey);
   const signals = useApiResource<SignalsResponse>(!isToday ? null : `/api/v1/signals?${dateParam}`, refreshKey);
   const positions = useApiResource<PositionsResponse>(!isToday ? null : `/api/v1/position-watch?${dateParam}`, refreshKey);
-  const refresh = () => setRefreshKey((current) => current + 1);
+  const refresh = useCallback(() => setRefreshKey(current => current + 1), []);
   useEffect(() => {
     const url = new URL(window.location.href);
     if (targetDate === today) url.searchParams.delete("date");
@@ -71,16 +68,9 @@ export default function App() {
       {Page ? <PageBoundary>
         <Page targetDate={targetDate} refreshKey={refreshKey} onRetry={refresh} />
       </PageBoundary> :
-        <main className="main-content today-content">
-          <h1 className="visually-hidden">今日</h1>
-          <SummaryBand data={summary.data} loading={summary.loading} error={summary.error} onRetry={refresh} />
-          <MarketSection data={market.data} loading={market.loading} error={market.error} onRetry={refresh} />
-          <SignalsSection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
-          <div className="watch-columns">
-            <ProximitySection data={signals.data} loading={signals.loading} error={signals.error} onRetry={refresh} />
-            <PositionsSection data={positions.data} loading={positions.loading} error={positions.error} onRetry={refresh} />
-          </div>
-        </main>}
+        <PageBoundary>
+          <TodayPage summary={summary} market={market} signals={signals} positions={positions} refresh={refresh}/>
+        </PageBoundary>}
     </div>
   );
 }
