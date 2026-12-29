@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
 from api.services import holdings as positions, local_actions
-from data import holdings
+from data import company_prices, holdings
 from data import account_ledger as ledger
 from data.funds import CURRENCIES, replay
 from utils.market_calendar import us_reference_close
@@ -40,18 +40,6 @@ def overview(path):
         return _report(*_read(db))
 
 
-def _cached_close(cache, symbol, day):
-    # Local OHLCV only. Never send account symbols to a quote service.
-    frame = cache.load(symbol, (day - timedelta(days=30)).isoformat(), day.isoformat())
-    if frame.empty or "Close" not in frame:
-        return None
-    for stamp, raw in frame["Close"].dropna().iloc[::-1].items():
-        price = Decimal(str(raw))
-        if price.is_finite() and price > 0 and stamp.date() <= day:
-            return stamp.date().isoformat(), format(price, ".6f")
-    return None
-
-
 def assets(path, config, cache):
     """One account and currency per row, with a shared ledger revision."""
     if not path.exists():
@@ -73,20 +61,30 @@ def assets(path, config, cache):
         if not trade["cancelled"] and trade["day"] <= day.isoformat():
             unit = positions.asset_for(catalog, trade["symbol"], day)["currency"]
             groups[trade["account_id"], unit].append(trade)
-    prices, by_currency = {}, defaultdict(list)
+    open_books = {}
+    requested = set()
     for key in sorted(cash.keys() | groups.keys()):
-        owner, unit = key
         entries = groups.get(key, [])
         symbols = {s: b for s, b in holdings.balances(entries).items() if b["quantity"]}
         if not symbols and key not in cash:
             continue
+        open_books[key] = symbols
+        if key[1] != "XXX":
+            requested.update(symbols)
+
+    # Local OHLCV only. Never send account symbols to a quote service.
+    prices = company_prices.latest_fund_closes(
+        cache.db_path, requested, (day - timedelta(days=30)).isoformat(), day.isoformat(),
+    )
+    by_currency = defaultdict(list)
+    for key, symbols in open_books.items():
+        owner, unit = key
+        entries = groups.get(key, [])
         closes, days = {}, set()
         for symbol, position in symbols.items():
             if unit == "XXX":
                 continue
-            if symbol not in prices:
-                prices[symbol] = _cached_close(cache, symbol, day)
-            quote = prices[symbol]
+            quote = prices.get(symbol)
             # A holiday entry may legitimately follow the last US close.
             # Never carry a pre-split price across a split.
             holiday_close = (quote and unit == "USD" and quote[0] < position["last_day"]

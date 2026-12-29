@@ -1,9 +1,12 @@
+from contextlib import closing
 from datetime import date, timedelta
+import sqlite3
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
-from api.dependencies import get_config, get_provider
+from api.dependencies import get_cache, get_config, get_provider
 from api.services import local_actions
 from utils.env import load_toml
 from .test_accounts import BASE, HEADER, READER, book, connect, preview, register
@@ -112,22 +115,24 @@ def test_missing_extension_only_disables_valuation(portfolio, monkeypatch):
     assert not calls
 
 
-def test_fund_assets_local_only_and_separate_currencies(portfolio):
-    from types import SimpleNamespace
-    from api.dependencies import get_cache
+@pytest.fixture
+def price_cache(portfolio, tmp_path):
+    c, _ = portfolio
+    path = tmp_path / "prices.db"
+    c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(db_path=path)
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        db.execute("CREATE TABLE ohlcv_daily(symbol TEXT,date TEXT,close REAL,source TEXT)")
+        yield db
+
+
+def test_fund_assets_local_only_and_separate_currencies(portfolio, price_cache):
     from .test_accounts import FUNDS, add_fund
 
     c, calls = portfolio
     url = FUNDS + "/assets"
     assert c.get(url, auth=READER).status_code == 403
     assert c.get(url).json()["items"] == []
-    cached = []
-
-    def load(symbol, start, end):
-        cached.append(symbol)
-        return pd.DataFrame({"Close": [110]}, index=pd.to_datetime([end]))
-
-    c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(load=load)
+    price_cache.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL',?,110,'sample')", (date.today().isoformat(),))
     a = add(c, "甲", ["GOOGL,2025-02-03,buy,1,100,1", "GOOGL,2025-02-04,sell,1,90,1",
                      "GOOGL,2025-02-05,buy,2,101,1"])
     b = add(c, "乙", ["GOOGL,2025-02-03,opening,1,100,0"])
@@ -138,7 +143,7 @@ def test_fund_assets_local_only_and_separate_currencies(portfolio):
     assert "no-store" in result.headers["cache-control"]
     data = result.json()
     assert data["revision"] == funds["revision"]
-    assert not calls and cached == ["GOOGL"]
+    assert not calls
     items = {(i["account_id"], i["currency"]): i for i in data["items"]}
     first = items[a.split("/")[-1], "USD"]
     assert first["cash"] == "-15.00" and first["assets"] == "205.00"
@@ -157,9 +162,7 @@ def test_fund_assets_local_only_and_separate_currencies(portfolio):
     assert first in refreshed["items"] and data["totals"] == refreshed["totals"]
 
 
-def test_fund_assets_missing_cash_or_quote(portfolio, monkeypatch):
-    from types import SimpleNamespace
-    from api.dependencies import get_cache
+def test_fund_assets_missing_cash_or_quote(portfolio, price_cache, monkeypatch):
     from api.services import funds
     from .test_accounts import FUNDS, add_fund
 
@@ -168,8 +171,8 @@ def test_fund_assets_missing_cash_or_quote(portfolio, monkeypatch):
     url = FUNDS + "/assets"
 
     def query(day):
-        frame = pd.DataFrame({"Close": [110]}, index=pd.to_datetime([day]))
-        c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(load=lambda *_: frame)
+        price_cache.execute("DELETE FROM ohlcv_daily")
+        price_cache.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL',?,110,'sample')", (day.isoformat(),))
         data = c.get(url).json()
         item, total = data["items"][0], data["totals"][0]
         assert all(item[k] == total[k] for k in ("assets", "cash", "market_value", "holding_pnl", "missing"))
@@ -187,9 +190,7 @@ def test_fund_assets_missing_cash_or_quote(portfolio, monkeypatch):
     assert not calls
 
 
-def test_fund_totals_missing_balance_or_quote_stays_local_to_currency(portfolio):
-    from types import SimpleNamespace
-    from api.dependencies import get_cache
+def test_fund_totals_missing_balance_or_quote_stays_local_to_currency(portfolio, price_cache):
     from .test_accounts import FUNDS, add_fund
 
     c, calls = portfolio
@@ -197,8 +198,7 @@ def test_fund_totals_missing_balance_or_quote_stays_local_to_currency(portfolio)
     b = add(c, "乙", ["GOOGL,2025-02-03,opening,2,90,0"])
     add_fund(c, a, "opening", 10, "usd", debt="0")
     add_fund(c, b, "opening", 50, "eur", debt="0", currency="EUR")
-    frame = pd.DataFrame({"Close": [110]}, index=pd.to_datetime([date.today()]))
-    c.app.dependency_overrides[get_cache] = lambda: SimpleNamespace(load=lambda *_: frame)
+    price_cache.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL',?,110,'sample')", (date.today().isoformat(),))
 
     def totals():
         return {t["currency"]: t for t in c.get(FUNDS + "/assets").json()["totals"]}
@@ -208,21 +208,27 @@ def test_fund_totals_missing_balance_or_quote_stays_local_to_currency(portfolio)
     assert before["USD"]["market_value"] == "330.00" and before["USD"]["holding_pnl"] == "50.00"
     add_fund(c, b, "opening", 0, "usd", debt="4")
     assert totals()["USD"]["assets"] == "336.00"
-    frame = pd.DataFrame()
+    price_cache.execute("DELETE FROM ohlcv_daily")
     after = totals()
     assert after["USD"]["missing"] == ["GOOGL"] and after["USD"]["cash"] == "6.00"
     assert after["USD"]["assets"] is after["USD"]["holding_pnl"] is after["USD"]["market_value"] is None
     assert after["EUR"] == before["EUR"] and after["EUR"]["assets"] == "50.00"
     assert not calls
 
-def test_fund_assets_use_previous_us_close_on_holiday(portfolio, monkeypatch):
+def test_fund_assets_use_previous_us_close_on_holiday(portfolio, price_cache, monkeypatch):
     from api.services import funds
     from .test_accounts import FUNDS, add_fund
 
     c, calls = portfolio
     account = add(c, "假日样本", ["GOOGL,2025-12-25,opening,1,100,0"])
     add_fund(c, account, "opening", 200, "start", debt="0", day="2025-12-25")
-    monkeypatch.setattr(funds, "_cached_close", lambda *_: ("2025-12-24", "110.000000"))
+    class AsOf(date):
+        @classmethod
+        def today(cls):
+            return cls(2025, 12, 25)
+
+    monkeypatch.setattr(funds, "date", AsOf)
+    price_cache.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL','2025-12-24',110,'sample')")
     item = c.get(FUNDS + "/assets").json()["totals"][0]
     assert item["missing"] == [] and item["market_value"] == "110.00"
     assert item["quote_days"] == ["2025-12-24"] and not calls
@@ -240,19 +246,50 @@ def test_reference_close_holiday_and_split(monkeypatch):
     position.update(last_day="2025-12-26", reference_split_days=[])
     assert not service._prices(choices, {"GOOGL": position}, None)
 
-def test_combined_prefers_local_close_cache(tmp_path):
-    import sqlite3
-    from api.services.account_valuation import CachedFirst
+def test_combined_prefers_local_close_cache(portfolio, price_cache, monkeypatch):
+    from .test_accounts import FUNDS
 
-    path = tmp_path / "prices.db"
-    with sqlite3.connect(path) as db:
-        db.execute("CREATE TABLE ohlcv_daily(symbol TEXT,date TEXT,close REAL,source TEXT)")
-        db.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL','2025-12-24',110,'sample')")
+    c, calls = portfolio
+    add(c, "甲", ["GOOGL,2025-02-03,buy,1,100,0", "600519,2025-02-03,buy,2,5,0"])
+    add(c, "乙", ["GOOGL,2025-02-04,buy,1,110,0"])
+    today = date.today()
+    yesterday = (today - timedelta(days=1)).isoformat()
+    price_cache.executemany("INSERT INTO ohlcv_daily VALUES (?,?,?,'sample')", [
+        ("GOOGL", yesterday, 120.1234567), ("GOOGL", today.isoformat(), -1),
+        ("GOOGL", (today + timedelta(days=1)).isoformat(), 999),
+        ("600519", (today - timedelta(days=31)).isoformat(), 15),
+    ])
 
-    class Unavailable:
-        def get_daily(self, *args, **kwargs):
-            raise AssertionError("Unexpected provider request")
+    statements = []
+    connect_db = sqlite3.connect
 
-    frame = CachedFirst(path, Unavailable()).get_daily("GOOGL", "2025-12-01", "2025-12-27")
-    assert frame.index[-1].date().isoformat() == "2025-12-24"
-    assert frame["Close"].iloc[-1] == 110
+    def traced(*args, **kwargs):
+        db = connect_db(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    result = c.get(URL).json()
+    assert result["quotes"] == {"GOOGL": {"day": yesterday, "close": 120.123457}}
+    assert result["missing"] == calls == ["600519"]
+    assert len([s for s in statements if "FROM ohlcv_daily" in s]) == 1
+
+    calls.clear()
+    statements.clear()
+    totals = c.get(FUNDS + "/assets").json()["totals"]
+    assert {t["currency"]: t["missing"] for t in totals} == {"CNY": ["600519"], "USD": []}
+    assert not calls
+    assert len([s for s in statements if "FROM ohlcv_daily" in s]) == 1
+    price_cache.execute("INSERT INTO ohlcv_daily VALUES ('600519',?,5,'sample')", (today.isoformat(),))
+    result = c.get(URL).json()
+    assert not result["missing"] and not calls
+    assert result["quotes"]["600519"]["close"] == 5
+
+
+def test_stale_cached_price_does_not_trigger_provider(portfolio, price_cache):
+    c, calls = portfolio
+    add(c, "甲", [f"GOOGL,{date.today()},buy,1,100,0"])
+    old = (date.today() - timedelta(days=15)).isoformat()
+    price_cache.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL',?,110,'sample')", (old,))
+    assert c.get(URL).json()["missing"] == ["GOOGL"]
+    assert not calls

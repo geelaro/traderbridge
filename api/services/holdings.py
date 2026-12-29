@@ -3,12 +3,13 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from importlib import import_module
+import sqlite3
 
 from fastapi import HTTPException
 
 from api.services import local_actions
 from api.services.market_data import fetch_closes
-from data import holdings
+from data import company_prices, holdings
 from data.asset_catalog import describe, directory
 from utils.env import load_toml
 from utils.market_calendar import us_reference_close
@@ -86,11 +87,29 @@ def quotes(config, cache, provider):
     return _prices(choices, positions, provider)
 
 
-def _prices(choices, positions, provider, *, day=None):
+def _prices(choices, positions, provider, *, day=None, cache_path=None):
     symbols = [s for s, pos in positions.items() if pos["quantity"] and choices.get(s, {}).get("eligible")]
     today = day or date.today()
-    prices, days = fetch_closes(symbols, (today - timedelta(days=30)).isoformat(),
-                                today.isoformat(), provider, min_samples=1)
+    start = today - timedelta(days=30)
+    quotes = {}
+    if cache_path is not None and symbols:
+        dates = {(start + timedelta(days=i)).isoformat() for i in range(31)}
+        try:
+            marks = company_prices.marks_for_symbols(cache_path, symbols, dates)
+        except sqlite3.Error:
+            marks = {}
+        for (symbol, stamp), mark in marks.items():
+            if symbol not in quotes or stamp > quotes[symbol]["day"]:
+                quotes[symbol] = {"day": stamp, "close": float(mark["close"])}
+
+    # A stale local mark still counts as a hit. Apply the position's date
+    # and split rules after fallback, just as for provider-supplied quotes.
+    missing = [s for s in symbols if s not in quotes]
+    if missing:
+        prices, days = fetch_closes(missing, start.isoformat(), today.isoformat(), provider, min_samples=1)
+        for symbol, stamp in days.items():
+            quotes[symbol] = {"day": stamp, "close": prices[symbol].dropna().iloc[-1]}
+
     def usable(symbol, quote_day):
         position = positions[symbol]
         if quote_day >= position["last_day"]:
@@ -99,8 +118,7 @@ def _prices(choices, positions, provider, *, day=None):
         return (splits is not None and choices[symbol]["currency"] == "USD"
                 and not any(d > quote_day for d in splits)
                 and us_reference_close(date.fromisoformat(position["last_day"])) == quote_day)
-    return {s: {"day": day, "close": prices[s].dropna().iloc[-1]}
-            for s, day in days.items() if usable(s, day)}
+    return {s: quotes[s] for s in symbols if s in quotes and usable(s, quotes[s]["day"])}
 
 
 def valuation(config, cache, provider):
