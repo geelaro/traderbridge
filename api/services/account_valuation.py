@@ -12,6 +12,11 @@ from data import account_ledger as ledger, holdings
 
 def current_rows(rows):
     """Select one account's open cycles before aggregation or pagination."""
+    return [row for row, _ in _current_pairs(rows)]
+
+
+def _current_pairs(rows):
+    """Keep the exact native inputs for valuation after selecting open cycles."""
     effective = [row for row in rows if not row["cancelled"]]
     if not effective:
         return []
@@ -22,11 +27,12 @@ def current_rows(rows):
     except (AttributeError, ImportError, OSError) as exc:
         raise HTTPException(503, "分户持仓需要支持周期识别的 pios_core，请检查扩展并重启 API") from exc
     try:
-        cycles = core.holding_cycles(positions.cycle_trades(effective), {})
+        trades = positions.cycle_trades(effective)
+        cycles = core.holding_cycles(trades, {})
         ids = {key for cycle in cycles if not cycle["closed"] for key in cycle["entry_ids"]}
     except (TypeError, ValueError, ArithmeticError, RuntimeError) as exc:
         raise HTTPException(409, "分户周期识别失败，请核对流水") from exc
-    return [row for row in effective if row["id"] in ids]
+    return [(row, trade) for row, trade in zip(effective, trades, strict=True) if row["id"] in ids]
 
 
 def report(path, config, provider, *, cache_path=None):
@@ -55,19 +61,20 @@ def report(path, config, provider, *, cache_path=None):
         for row in history:
             if row["kind"] == "split" and not row["cancelled"]:
                 split_days[row["symbol"]].append(row["day"])
-        rows = current_rows(history)
-        for symbol, balance in holdings.balances(rows).items():
+        pairs = _current_pairs(history)
+        for symbol, balance in holdings.balances(row for row, _ in pairs).items():
             if symbol not in currencies:
                 currencies[symbol] = positions.asset_for(assets, symbol, day)["currency"]
             if balance["quantity"] and currencies[symbol] != "XXX":
                 if symbol not in active or active[symbol]["last_day"] < balance["last_day"]:
                     active[symbol] = balance
         by_currency = defaultdict(list)
-        for row in rows:
-            if currencies[row["symbol"]] != "XXX":
-                by_currency[currencies[row["symbol"]]].append(row)
+        for row, trade in pairs:
+            currency = currencies[row["symbol"]]
+            if currency != "XXX":
+                by_currency[currency].append(trade)
         for currency, entries in by_currency.items():
-            groups[currency].append(positions.cycle_trades(entries))
+            groups[currency].append(entries)
 
     for symbol, balance in active.items():
         balance["reference_split_days"] = split_days.get(symbol, ())

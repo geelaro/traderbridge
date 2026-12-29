@@ -293,3 +293,25 @@ def test_stale_cached_price_does_not_trigger_provider(portfolio, price_cache):
     price_cache.execute("INSERT INTO ohlcv_daily VALUES ('GOOGL',?,110,'sample')", (old,))
     assert c.get(URL).json()["missing"] == ["GOOGL"]
     assert not calls
+
+
+def test_combined_report_converts_each_trade_once(portfolio, monkeypatch):
+    from api.services import holdings
+
+    client, _ = portfolio
+    add(client, "甲", ["GOOGL,2025-02-03,buy,1,100,1", "GOOGL,2025-02-04,sell,1,110,1",
+                      "GOOGL,2025-02-05,buy,2,90,3", "600519,2025-02-05,buy,1,2,0"])
+    original = holdings.cycle_trades
+    converted = []
+
+    def track(rows):
+        trades = original(rows)
+        converted.extend(t[0] for t in trades)
+        return trades
+
+    monkeypatch.setattr(holdings, "cycle_trades", track)
+    report = client.get(URL).json()
+    assert len(converted) == len(set(converted)) == 4
+    usd = report["currencies"]["USD"]["totals"]
+    assert (usd["basis"], usd["fees"], usd["cumulative"]) == ("180.00", "3.00", "37.00")
+    assert report["missing"] == ["600519"]
