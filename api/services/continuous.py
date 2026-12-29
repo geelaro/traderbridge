@@ -1,6 +1,6 @@
 """Read-only continuous exposure review. Never creates an executable instruction."""
 from datetime import datetime, timedelta
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal
 from importlib import import_module
 import json
 from unicodedata import normalize
@@ -89,11 +89,13 @@ def _balances(core, db, body, state, symbol, reservation):
                                  + [_negative(p["amount"]) for p in others])
     if Decimal(available) < 0:
         raise HTTPException(409, "分户现金无法覆盖冻结、生活预留与其他在途占用")
-    held = state["report"]["positions"].get(symbol, {}).get("invested", "0")
-    shares = [format(Decimal(r["quantity"]).quantize(Decimal(".000001"), rounding=ROUND_DOWN), "f")
-              for r in lines if r.get("account_id") == body.account_id and r["kind"] == "security"
-              and r["name"] == symbol and r["eligible"] and r["currency"] == "USD"]
-    return dict(available=available, held=_amount(held), sellable=core.sum_amounts(shares or ["0"]),
+    # Mark actual and simulated shares at the same quote, keeping approved capital fixed.
+    positions = [(r["account_id"], _amount(r["quantity"])) for r in lines
+                 if r["kind"] == "security" and r["name"] == symbol and r["eligible"] and r["currency"] == "USD"]
+    shares = core.sum_amounts([qty for _, qty in positions] or ["0"])
+    held = core.original_value(shares, body.entry)
+    sellable = core.sum_amounts([qty for owner, qty in positions if owner == body.account_id] or ["0"])
+    return dict(available=available, held=_amount(held), sellable=sellable,
                 pending=core.sum_amounts([p["amount"] for p in same] or ["0"]))
 
 
@@ -139,7 +141,7 @@ def review(path, source, body):
             raise HTTPException(503, "连续仓位需要 pios_core 0.27.0 或更新版本") from exc
         except (ArithmeticError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
-    return dict(simulation_only=True, model="R17-v1", engine=core.__version__, observed_at=observed,
+    return dict(simulation_only=True, model="R17-v2", engine=core.__version__, observed_at=observed,
                 at=now, symbol=ctx["symbol"], inputs=body.model_dump(mode="json"), strategy=profile,
                 evidence=refs, commitments=versions, reservation=reservation, capital=capital,
                 revision=ctx["revision"], budget_version=ctx["budget_version"], wealth_version=ctx["wealth_version"],

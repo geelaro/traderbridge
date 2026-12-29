@@ -4,7 +4,7 @@ import pytest
 
 from api.schemas.briefings import SGT
 from api.services import continuous
-from .test_accounts import BUDGET, WEALTH, READER, add_fund, book
+from .test_accounts import BASE, BUDGET, OPEN, WEALTH, READER, add_fund, book
 from .test_decisions import URL, EVIDENCE, FACT, POOL, approve, board, ready, save
 from .test_sim_orders import URL as ORDERS, fill
 from .test_sim_plans import URL as PLANS, observation
@@ -141,3 +141,24 @@ def test_native_reduction_is_capped_by_account_shares():
         entry="10", exit_price="9", cost="0", lot=1, prior=[], scores=["0"]*4,
         maximum="80", buffer="0", slippage="0", held="500", pending="0", available="100", sellable="2")
     assert result["status"] == "reduce_review" and result["quantity"] == 2
+
+
+def test_held_exposure_uses_review_quote_before_limit_check(ready):
+    if not hasattr(pytest.importorskip("pios_core"), "continuous_review"):
+        pytest.skip("needs pios_core 0.27.0")
+    c, item = ready
+    plan = c.get(WEALTH).json()["plan"]
+    account = next(iter(plan["scope"]))
+    save(c, BASE + "/" + account, dict(OPEN, quantity="6", price="10"))
+    plan["prices"]["GOOGL"] = dict(value="10", source="opening", day=plan["day"])
+    save(c, WEALTH, dict(revision=c.get(WEALTH).json()["revision"], plan=plan))
+    state = c.get(BUDGET).json()
+    rules = state["rules"]
+    rules["positions"]["GOOGL"] = dict(bucket="core", industry="平台", factors=["AI"], stress=10)
+    save(c, BUDGET, dict(revision=state["revision"], rules=rules, checked=True))
+
+    body = prepare(c, item)
+    result = c.post(REVIEW, json=body).json()["result"]
+    assert result["status"] == "over_limit"
+    assert result["existing"] == "120.000000"
+    assert result["quantity"] == 0
