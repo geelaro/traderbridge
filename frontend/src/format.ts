@@ -15,10 +15,12 @@ export function currencyCode(symbol: string) {
   return /^(?:(?:sh|sz)?\d{6}|CNY)$/i.test(symbol) ? "CNY" : "USD";
 }
 
+const priceFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+
 export function money(value: number | null | undefined, symbol = ""): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const currency = currencyCode(symbol) === "CNY" ? "¥" : "$";
-  return `${currency}${value.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
+  return `${currency}${priceFormat.format(value)}`;
 }
 
 export function number(value: number | null | undefined, digits = 1): string {

@@ -1,18 +1,28 @@
 import { useState, type ReactNode } from "react";
 import { EmptyState } from "./Shared";
 
-export function Records({ headers, rows, empty = "暂无记录" }: {
-  headers: string[]; rows: ReactNode[][]; empty?: string;
-}) {
+type RecordProps<T> = {headers: string[]; empty?: string} & (
+  | {rows: ReactNode[][]; renderRow?: undefined}
+  | {rows: T[]; renderRow: (row: T) => ReactNode[]}
+);
+
+const pageSize = 12;
+
+export function Records<T>(props: RecordProps<T>) {
+  const {headers, rows, empty = "暂无记录"} = props;
   const [page, setPage] = useState(0);
-  const last = Math.ceil(rows.length / 12) - 1;
+  const last = Math.ceil(rows.length / pageSize) - 1;
   const current = Math.min(page, last);
   if (!rows.length) return <div className="signal-empty"><EmptyState title={empty} /></div>;
+  const start = current * pageSize;
+  const visible = props.renderRow
+    ? props.rows.slice(start, start + pageSize).map(props.renderRow)
+    : props.rows.slice(start, start + pageSize);
   return <>
     <div className="records"><table>
       <thead><tr>{headers.map(label => <th key={label}>{label}</th>)}</tr></thead>
-      <tbody>{rows.slice(current * 12, current * 12 + 12).map((row, i) =>
-        <tr key={current * 12 + i}>{row.map((cell, j) =>
+      <tbody>{visible.map((row, i) =>
+        <tr key={start + i}>{row.map((cell, j) =>
           <td key={headers[j]} data-label={headers[j]}>{cell ?? "—"}</td>)}</tr>)}</tbody>
     </table></div>
     {last > 0 && <div className="table-pagination">

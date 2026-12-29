@@ -1,6 +1,6 @@
 import { loadView } from "../components/loadView";
 import "./breakdown.css";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useApiResource } from "../api";
 import { currencyCode, money, percent, shortDate, signedTone } from "../format";
 import ViewNav from "../components/ViewNav";
@@ -25,16 +25,17 @@ function gain(value: number, symbol: string) {
 
 export function Trades({ trades }: { trades: Trade[] }) {
   const [symbol, setSymbol] = useState("");
-  const filtered = trades.filter(t => !symbol || t.symbol === symbol);
+  const symbols = useMemo(() => [...new Set(trades.map(t => t.symbol))].sort(), [trades]);
+  const filtered = symbol ? trades.filter(t => t.symbol === symbol) : trades;
   return <section className="workspace-section">
     <SectionHeader title="平仓明细" subtitle={filtered.length + " 笔"}>
       <select className="episode-select" aria-label="成交标的" value={symbol} onChange={e => setSymbol(e.target.value)}>
-        <option value="">全部标的</option>{[...new Set(trades.map(t => t.symbol))].sort().map(s => <option key={s}>{s}</option>)}
+        <option value="">全部标的</option>{symbols.map(s => <option key={s}>{s}</option>)}
       </select>
     </SectionHeader>
     <Records key={symbol} headers={["平仓日期","标的","方向","数量","入场价","出场价","已实现","收益率","订单号"]}
-      rows={filtered.map(t => [shortDate(t.exit_date), t.symbol, t.side, t.qty, money(t.entry_price,t.symbol),
-        money(t.exit_price,t.symbol), gain(t.pnl,t.symbol), percent(t.pnl_pct,2,true), t.order_id])} />
+      rows={filtered} renderRow={t => [shortDate(t.exit_date), t.symbol, t.side, t.qty, money(t.entry_price,t.symbol),
+        money(t.exit_price,t.symbol), gain(t.pnl,t.symbol), percent(t.pnl_pct,2,true), t.order_id]} />
   </section>;
 }
 
@@ -45,13 +46,13 @@ function Breakdown({title,currency,values}: {
   return <section className="pnl-breakdown">
     <h3>{title}<small>{currency}</small></h3>
     <Records headers={[title==="月度盈亏"?"月份":"标的","亏损 / 盈利","已实现盈亏"]}
-      rows={values.map(([label,value])=>{
+      rows={values} renderRow={([label,value])=>{
         const width = max ? Math.abs(value)/max*50 : 0;
         return [label, <div className="pnl-track" aria-hidden="true">
           <span className={"tone-text-"+signedTone(value)}
             style={{width:width+"%",left:(value<0?50-width:50)+"%"}}/>
         </div>, gain(value,currency)];
-      })}/>
+      }}/>
   </section>;
 }
 
@@ -79,8 +80,8 @@ function Results({ data }: { data: Pnl }) {
     <section className="workspace-section">
       <SectionHeader title="策略持仓" subtitle={u.n_positions + " 个标的 · 各按 1 股估算，非账户持仓"} />
       <Records headers={["标的","方向","入场日期","入场价","现价","每股浮盈亏","收益率","策略"]}
-        rows={u.by_symbol.map(p => [p.symbol, p.direction === "SHORT" ? "做空" : "做多", shortDate(p.entry_date),
-          money(p.entry_price,p.symbol), money(p.current_price,p.symbol), gain(p.pnl,p.symbol), percent(p.pnl_pct,2,true), p.strategy])} />
+        rows={u.by_symbol} renderRow={p => [p.symbol, p.direction === "SHORT" ? "做空" : "做多", shortDate(p.entry_date),
+          money(p.entry_price,p.symbol), money(p.current_price,p.symbol), gain(p.pnl,p.symbol), percent(p.pnl_pct,2,true), p.strategy]} />
     </section>
   </>;
 }

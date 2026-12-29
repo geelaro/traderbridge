@@ -189,9 +189,9 @@ function Review({book,card,saved}:{book:Book;card:Card;saved:()=>void}) {
     <section className="workspace-section">
       <SectionHeader title="真实持仓流水" subtitle={"周期 #"+card.cycle_id+" · "+rows.length+" 笔"}/>
       {!book.account && !book.archive && <ReviewLedger ids={ids} revision={book.revision} saved={saved}/>}
-      <Records headers={["日期","类型","数量","单价","交易费用","已实现毛盈亏"]} rows={rows.map(row=>[
+      <Records headers={["日期","类型","数量","单价","交易费用","已实现毛盈亏"]} rows={rows} renderRow={row=>[
         row.day,kinds[row.kind as AccountKind],decimal(Number(row.quantity)),decimal(Number(row.price),2),decimal(Number(row.fee),2),sales.get(row.id),
-      ])}/>
+      ]}/>
     </section>
     <section className="workspace-section trip-board">
       <SectionHeader title="做 T 明细" subtitle={"净收益 "+card.intraday.totals.net+" · 仅作归因，已计入交易结果"}/>
@@ -210,13 +210,13 @@ function SummaryView({book,select}:{book:Book;select:(c:Card)=>void}) {
   return <>{currencies.map(currency=><section key={currency} className="workspace-section">
     <SectionHeader title={currency==="XXX"?"币种待核对":currency} subtitle="按原币核算 · 做 T 仅作归因"/>
     <Records headers={["标的","历史净盈亏","当前净盈亏","合计净盈亏","交易费用","做 T 净收益","周期明细"]}
-      rows={book.summaries.filter(s=>s.currency===currency).map(s=>{
+      rows={book.summaries.filter(s=>s.currency===currency)} renderRow={s=>{
         const cycles=book.items.filter(c=>c.symbol===s.symbol);
         return [s.symbol,result(s.historical.cumulative),result(s.current.cumulative),
           result(s.combined.cumulative),<>{s.combined.fees}<small>历史 {s.historical.fees} · 当前 {s.current.fees}</small></>,result(s.intraday.net),
           <div className="cycle-links">{cycles.map(c=><button key={c.cycle_id} className="text-command"
             onClick={()=>select(c)}>{c.opened} · {c.closed_on?"已清仓":"持有中"}</button>)}</div>];
-      })}/>
+      }}/>
   </section>)}</>;
 }
 
@@ -258,8 +258,8 @@ function CycleBook({book,focus,saved}:{book:Book;focus?:number;saved:(id?:number
       </div>
       {tab==="summary"?<SummaryView book={book} select={select}/>:<>
         {tab==="closed" && closed.length>0 && <Records headers={["标的","建仓日","清仓日","持有天数","已实现毛盈亏","费用","最终净盈亏"]}
-          rows={closed.map(c=>[<button className="text-command" aria-pressed={card===c} onClick={()=>select(c)}>
-            {c.symbol} · {c.currency} #{c.cycle_id}</button>,c.opened,c.closed_on,c.holding_days,result(c.realized),c.fees,result(c.cumulative)])}/>}
+          rows={closed} renderRow={c=>[<button className="text-command" aria-pressed={card===c} onClick={()=>select(c)}>
+            {c.symbol} · {c.currency} #{c.cycle_id}</button>,c.opened,c.closed_on,c.holding_days,result(c.realized),c.fees,result(c.cumulative)]}/>}
         {card?<Review key={card.cycle_id} card={card} book={book} saved={()=>saved(card.cycle_id)}/>:
           <p className="ledger-note">{tab==="open"?"当前没有持仓。":"截至该日没有已清仓周期。"}</p>}
       </>}

@@ -20,10 +20,10 @@ const labels:Record<string,string> = {
 };
 
 function Timeline({rows}:{rows:Alert[]}) {
-  return <Records headers={["时间","类型","告警内容"]} empty="该区间暂无告警" rows={rows.map(row=>[
+  return <Records headers={["时间","类型","告警内容"]} empty="该区间暂无告警" rows={rows} renderRow={row=>[
     row.ts.replace("T"," ").slice(0,19),labels[row.alert_type] ?? row.alert_type,
     <details><summary>查看详情</summary><pre>{JSON.stringify(row.payload,null,2)}</pre></details>
-  ])} />;
+  ]} />;
 }
 
 export default function RiskPage(props:ViewProps) {

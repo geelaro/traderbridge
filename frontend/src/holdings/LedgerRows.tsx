@@ -37,7 +37,7 @@ export function LedgerRows({book,rows,sales,saved,onRetry}:{
     </div> : null}
     {error && <ErrorBlock message={error} onRetry={onRetry}/>}
     <Records headers={["标的", "日期", "类型", "数量", "单价", "佣金及费用", "已实现毛盈亏", "操作"]}
-      rows={rows.map(row => {
+      rows={rows} renderRow={row => {
         const balance = balancesBySymbol.get(row.symbol);
         const realized = sales ? sales.get(row.id) : row.realized;
         return [<>{row.symbol}<small>{balance?.currency ?? book.choices.find(a => a.symbol === row.symbol)?.currency}</small></>,
@@ -53,7 +53,7 @@ export function LedgerRows({book,rows,sales,saved,onRetry}:{
             {!!row.edits?.length && <button className="text-command" aria-expanded={historyId===row.id}
               onClick={()=>setHistoryId(historyId===row.id ? undefined : row.id)}>历史 ({row.edits.length})</button>}
           </div>];
-      })}/>
+      }}/>
       {original && balancesBySymbol.has(original.symbol) && <EntryDialog key={original.id} book={book}
         initial={original.symbol} original={original} close={()=>setOriginal(undefined)}
         saved={()=>saved(original.symbol+" 流水 #"+original.id+" 已修改，持仓和盈亏已重新计算")}/>}

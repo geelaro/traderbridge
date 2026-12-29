@@ -61,7 +61,7 @@ function CurrencyGroup({positions, totals, names, signals, loading, edit, accoun
     {totals && <MarkTotals totals={totals} currency={currency}/>}
     {!!missing && <p className="ledger-note">{missing} 项缺少有效收盘价，暂不汇总市值、浮动盈亏和累计盈亏。</p>}
     <Records headers={["标的 / 数量", "摊薄成本", "收盘价", "市值 / 币种内占比", "累计盈亏", "策略持仓", "操作"]}
-      rows={positions.map(p => [
+      rows={positions} renderRow={p => [
         <><SymbolButton symbol={p.symbol} name={names.get(p.symbol)} item={signals.get(p.symbol)}>
           <h3>真实持仓 · {currency}</h3>
           <p>建仓 {p.opened} · 数量 {decimal(Number(p.quantity))}</p>
@@ -84,7 +84,7 @@ function CurrencyGroup({positions, totals, names, signals, loading, edit, accoun
         <div className="holding-actions">{edit?.(p.symbol)}
           <a href={reviewUrl(p.symbol)} aria-label={"复盘 "+p.symbol}>复盘</a>
         </div>,
-      ])}/>
+      ]}/>
   </section>;
 }
 
@@ -181,7 +181,7 @@ export default function HoldingsPage({ refreshKey, onRetry }: ViewProps) {
           <a href="/settings">管理观察列表</a>
         </SectionHeader>
         <Records headers={["标的", "名称", "币种", "策略持仓", "操作"]} empty="暂无可录入的标的，请核对观察列表和资产资格"
-          rows={choices.map(a => [a.symbol, a.name, a.currency, strategy.loading ? "计算中…" : reference(signals.get(a.symbol)), edit(a.symbol)])}/>
+          rows={choices} renderRow={a => [a.symbol, a.name, a.currency, strategy.loading ? "计算中…" : reference(signals.get(a.symbol)), edit(a.symbol)]}/>
       </section>}
       {held && <Intraday key={book.revision} revision={book.revision}/>}
       {!!rows.length && <section className="workspace-section">
