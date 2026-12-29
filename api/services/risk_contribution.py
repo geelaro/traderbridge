@@ -10,7 +10,7 @@ import exchange_calendars as xcals
 from fastapi import HTTPException
 
 from api.services import budget, exposure
-from api.services.portfolio_performance import _amount
+from api.services.native_amounts import fixed
 from data import account_ledger as ledger, company_prices
 from utils.market_calendar import latest_close
 
@@ -37,7 +37,7 @@ def _window(core, capital, values, symbols, days, marks):
 def _underlying(valuation, plan, request, result, amounts):
     # R09 uses household net worth. Here both holdings and denominator must match R15.
     lines = [dict(name=s, value=value, kind="security", eligible=True) for s, value in amounts.items()]
-    subset = dict(valuation, lines=lines, net=_amount(valuation["investable"]))
+    subset = dict(valuation, lines=lines, net=fixed(valuation["investable"]))
     if not 0 < Decimal(request.drop_pct) <= 100:
         raise HTTPException(422, "冲击跌幅须大于 0 且不超过 100%")
     table = exposure.calculate(dict(result=subset, plan=plan), request, drop_pct=request.drop_pct)
@@ -88,7 +88,7 @@ def report(path, cache, *, disclosure=None):
     if not 1 <= len(symbols) <= 256 or Decimal(account["investable"]) <= 0:
         issues.append("需要正可投资净资产和 1 至 256 个可投资标的")
         return result
-    amounts = {s: _amount(positions[s]["invested"]) for s in symbols}
+    amounts = {s: fixed(positions[s]["invested"]) for s in symbols}
     if disclosure:
         amounts = _underlying(valuation, plan, disclosure, result, amounts)
         if issues:
@@ -117,6 +117,6 @@ def report(path, cache, *, disclosure=None):
     result.update(price_revision=revision, symbols=symbols, values=values, engine=core.__version__, sessions=days,
                   valuation_marks={s: plan["prices"][s] for s in symbols if s in plan["prices"]},
                   sources={s: [marks.get((s, d), {}).get("source") for d in days] for s in symbols})
-    result["windows"] = [_window(core, _amount(account["investable"]), values, symbols,
+    result["windows"] = [_window(core, fixed(account["investable"]), values, symbols,
                                  days[-(size+1):], marks) for size in (20, 60)]
     return result

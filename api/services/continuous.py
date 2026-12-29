@@ -8,9 +8,9 @@ from unicodedata import normalize
 from fastapi import HTTPException
 
 from api.schemas.briefings import SGT
-from api.services import budget, decisions, evidence, local_actions, position_size, sim_plans
+from api.services import budget, decisions, evidence, local_actions, sim_plans
 from fastapi.encoders import jsonable_encoder
-from api.services.portfolio_performance import _amount, _negative
+from api.services.native_amounts import budget_amount, fixed, negated
 from data import account_ledger as ledger, continuous_reviews, strategy_studies
 
 DIMENSIONS = ("fundamental", "valuation", "trend", "macro")
@@ -83,19 +83,19 @@ def _balances(core, db, body, state, symbol, reservation):
     others = [p for p in state["pending"] if p["id"] != reservation["id"]]
     same = [p for p in others if p["symbol"] == symbol]
     # Reservations without account assignments are conservatively charged here.
-    cash = [_amount(r["value"]) for r in lines if r.get("account_id") == body.account_id
+    cash = [fixed(r["value"]) for r in lines if r.get("account_id") == body.account_id
             and r["kind"] == "cash" and r["currency"] == "USD"]
-    available = core.sum_amounts(cash + [_negative(plan["reserve"]), _negative(body.frozen)]
-                                 + [_negative(p["amount"]) for p in others])
+    available = core.sum_amounts(cash + [negated(plan["reserve"]), negated(body.frozen)]
+                                 + [negated(p["amount"]) for p in others])
     if Decimal(available) < 0:
         raise HTTPException(409, "分户现金无法覆盖冻结、生活预留与其他在途占用")
     # Mark actual and simulated shares at the same quote, keeping approved capital fixed.
-    positions = [(r["account_id"], _amount(r["quantity"])) for r in lines
+    positions = [(r["account_id"], fixed(r["quantity"])) for r in lines
                  if r["kind"] == "security" and r["name"] == symbol and r["eligible"] and r["currency"] == "USD"]
     shares = core.sum_amounts([qty for _, qty in positions] or ["0"])
     held = core.original_value(shares, body.entry)
     sellable = core.sum_amounts([qty for owner, qty in positions if owner == body.account_id] or ["0"])
-    return dict(available=available, held=_amount(held), sellable=sellable,
+    return dict(available=available, held=fixed(held), sellable=sellable,
                 pending=core.sum_amounts([p["amount"] for p in same] or ["0"]))
 
 
@@ -134,8 +134,8 @@ def review(path, source, body):
             inputs = {k: getattr(body, k) for k in ("entry", "exit_price", "cost", "risk_pct", "lot",
                                                      "maximum", "slippage", "buffer")}
             result = core.continuous_review(
-                **inputs, **balances, capital=position_size._amount(capital),
-                amount=position_size._amount(reservation["amount"]), loss=position_size._amount(reservation["loss"]),
+                **inputs, **balances, capital=budget_amount(capital),
+                amount=budget_amount(reservation["amount"]), loss=budget_amount(reservation["loss"]),
                 scores=[body.ratings[k].score for k in DIMENSIONS], prior=prior)
         except (ImportError, AttributeError, TypeError, OSError) as exc:
             raise HTTPException(503, "连续仓位需要 pios_core 0.27.0 或更新版本") from exc

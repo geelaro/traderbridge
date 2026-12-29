@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.schemas.briefings import SGT
 from api.schemas.sim_plans import Terms
 from api.services import decisions, local_actions, sim_plans
-from api.services.position_size import Amount
+from api.services.native_amounts import Amount
 from data import account_ledger as ledger
 from data.asset_catalog import directory
 from utils.env import load_toml
