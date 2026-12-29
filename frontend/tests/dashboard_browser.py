@@ -1,0 +1,83 @@
+"""Optional smoke test: npm run build, then python tests/dashboard_browser.py.
+
+Requires Python Playwright with Chromium. Serves dist and fixtures in memory.
+"""
+from pathlib import Path
+import shutil
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+DIST = Path(__file__).resolve().parents[1] / "dist"
+DAY = "2026-01-05"
+ROWS = [
+    dict(symbol=f"T{i}", asset_id=f"stock{i}", name=f"标的{i}", group="fixed",
+         kind="stock", listed=True, status="local", active="demo")
+    for i in range(1500)
+]
+
+
+def check(browser, width):
+    page = browser.new_page(viewport={"width": width, "height": 800})
+    errors = []
+    requests = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+    def serve(route):
+        path = urlsplit(route.request.url).path
+        requests.append(path)
+        if path in ("/settings", "/research/catalog"):
+            route.fulfill(path=DIST / "index.html")
+        elif path.startswith("/assets/"):
+            route.fulfill(path=DIST / "assets" / Path(path).name)
+        elif path == "/api/v1/config":
+            route.fulfill(json=dict(watchlist=ROWS, revision="a", strategy_names=["demo"],
+                                    strategy_params={}, settings={}))
+        elif path == "/api/v1/config/watchlist/trends":
+            route.fulfill(json={})
+        elif path == "/api/v1/research/catalog":
+            route.fulfill(json=dict(rows=ROWS, as_of=DAY))
+        else:
+            route.abort()
+
+    page.route("**/*", serve)
+    page.goto(f"http://localhost/settings?date={DAY}")
+    expect(page.locator("tbody tr")).to_have_count(12)
+    for _ in range(2):
+        page.keyboard.press("Control+k")
+        expect(page.locator("#quick-0")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator(".quick-search")).not_to_be_visible()
+    assert requests.count("/api/v1/config") == 1
+    with page.expect_response("**/api/v1/config"):
+        page.get_by_label("刷新全部数据").click()
+    expect(page.locator("tbody tr")).to_have_count(12)
+    assert requests.count("/api/v1/config") == 2
+
+    page.keyboard.press("Control+k")
+    page.keyboard.press("ArrowUp")
+    selected = page.locator('#quick-options [aria-selected="true"]')
+    expect(selected).to_contain_text("T1499")
+    expect(selected).to_be_in_viewport()
+    assert page.locator("#quick-options a").count() < 50
+    page.keyboard.press("Enter")
+    expect(page.locator(".catalog-entry")).to_have_count(1)
+    assert f"date={DAY}" in page.url and "symbol=T1499" in page.url
+    page.locator(".catalog-name").click()
+    expect(page.locator(".catalog-info")).to_be_visible()
+    page.go_back()
+    expect(page.locator("tbody tr")).to_have_count(12)
+    page.go_forward()
+    expect(page.locator(".catalog-entry")).to_have_count(1)
+    assert requests.count("/settings") == 1 and "/research/catalog" not in requests
+    assert not errors, errors
+    page.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+        for width in (1440, 768, 390):
+            check(browser, width)
+            print(f"{width}px passed")
+        browser.close()
