@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from analysis.returns import clean_returns
 from analysis.risk_metrics import (
     calmar_ratio,
     information_ratio,
@@ -14,6 +15,14 @@ from analysis.risk_metrics import (
     risk_adjusted_summary,
     sortino_ratio,
 )
+
+
+def test_clean_returns_preserves_index_and_input():
+    raw = pd.Series(["0.02", None, np.inf, "bad", -np.inf, "-0.01"], index=[8, 7, 6, 5, 4, 3])
+    original = raw.copy()
+    pd.testing.assert_series_equal(clean_returns(raw), pd.Series([0.02, -0.01], index=[8, 3]))
+    pd.testing.assert_series_equal(raw, original)
+    assert clean_returns(None).empty
 
 
 @pytest.fixture

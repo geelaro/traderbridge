@@ -57,6 +57,8 @@ import pandas as pd
 from scipy import optimize, stats
 from scipy.signal import lfilter
 
+from analysis.returns import clean_returns
+
 
 # ---------------------------------------------------------------------------
 # EWMA
@@ -79,7 +81,7 @@ def ewma_volatility(
     """
     if not 0 < lambda_ < 1:
         raise ValueError(f"lambda_ must be in (0, 1), got {lambda_}")
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty:
         return pd.Series(dtype=float)
 
@@ -142,7 +144,7 @@ def fit_gjr_garch(
     On failure (insufficient data or optimisation didn't converge) falls
     back to EWMA σ and sets ``method="ewma_fallback"``.
     """
-    r = _clean(returns)
+    r = clean_returns(returns)
     n = len(r)
 
     def _ewma_fallback():
@@ -337,7 +339,7 @@ def forward_var(
     """
     if not 0 < confidence < 1:
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
-    r = _clean(returns)
+    r = clean_returns(returns)
     if r.empty or r.std() == 0:
         return 0.0
 
@@ -376,7 +378,7 @@ def forward_var_summary(
     """
     if confidences is None:
         confidences = (0.95, 0.99)
-    r = _clean(returns)
+    r = clean_returns(returns)
 
     gjr_model = fit_gjr_garch(r)
     ewma_sigma = ewma_volatility(r)
@@ -419,15 +421,3 @@ def forward_var_summary(
             "gjr":  float(max(-(mu * horizon + z * sigma_gjr), 0.0)),
         }
     return out
-
-
-# ---------------------------------------------------------------------------
-# Internal
-# ---------------------------------------------------------------------------
-
-
-def _clean(returns: pd.Series) -> pd.Series:
-    if returns is None or not isinstance(returns, pd.Series):
-        return pd.Series(dtype=float)
-    r = pd.to_numeric(returns, errors="coerce")
-    return r.replace([np.inf, -np.inf], np.nan).dropna()

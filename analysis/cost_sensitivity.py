@@ -21,8 +21,6 @@ if __name__ == "__main__":
 
 from utils.font import setup_chinese_font
 import matplotlib.pyplot as plt
-import matplotlib.ticker as ticker
-import numpy as np
 import pandas as pd
 
 from engine.trader import run_backtest

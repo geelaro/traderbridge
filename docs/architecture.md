@@ -27,11 +27,13 @@
 以下箭头表示调用或依赖，不代表启动顺序。
 
 ```text
-frontend/src/{today,research,performance,risk,settings}
+frontend/src/{today,holdings,wealth,research,performance,risk,settings}
   -> HTTP /api/v1
-     -> api/routes/ -> api/schemas/ + api/dependencies/
+     -> api/routes/ -> api/schemas/ + api/dependencies.py
                     -> api/services/ -> analysis/ -> engine/ -> strategy/
                                       -> data/ -> utils/
+                                      -> pios_core (PyO3) -> native/crates/
+engine/daily_grid.py -> native/daily_grid/ (TBG1)
 
 scripts/daily_report.py -> api/services/ + utils/notify.py
 scripts/optimize.py -> engine/optimize.py
@@ -41,7 +43,10 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 
 - 页面负责交互与展示。跨页面组件在 `frontend/src/components/`，请求、格式和共享类型在 `api.ts`、`format.ts`、`types.ts`。
 - HTTP 层负责参数验证、错误映射和响应模型。新增功能时，优先在同名页面、路由、模型中扩展，在 `tests/web/` 验证契约。
-- 网页不能依赖交易执行层或券商实现。仅允许显式保存观察列表、推送预览报告、保存分析快照；Kill Switch 网页只读。
+- `api/routes/accounts.py` 组合财富、决策和模拟子路由。固定路径要先于 `/{account}/...` 注册；除首次设置外，分户接口必须依赖 `owner_book`，写操作还需 `local_write`。
+- `api/routes/research.py` 组合回测、研究记录与复盘卡。私人研究记录通过路由依赖统一禁止缓存，公开示例独立提供。
+- 网页不依赖交易执行层或券商实现。手工账本、研究记录和模拟计划与交易状态隔离；报告推送和分析快照需要预览确认，Kill Switch 网页只读。
+- [原生计算](../native/README.md)不写账本。Python 负责数据接入和事务，已有收益率分析共用 `analysis/returns.py` 清洗输入。
 - `analysis/` 不依赖 `live/` 或 `broker/`。交易状态由交易层写入，分析快照单独存放。
 - 边界测试见 [核心分层](../tests/test_layer_boundaries.py) 和 [网页接口](../tests/web/test_boundaries.py)。
 

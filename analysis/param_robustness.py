@@ -10,10 +10,9 @@ Usage:
 """
 
 import argparse
-import itertools
 import sys
 from copy import deepcopy
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Optional
 

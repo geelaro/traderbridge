@@ -44,13 +44,12 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from analysis.returns import clean_returns
 from analysis.garch import (
     RISKMETRICS_LAMBDA,
     ewma_volatility,
     fit_gjr_garch,
-    forecast_volatility,
 )
-from analysis.var import historical_var
 
 
 def coverage_backtest(
@@ -89,7 +88,7 @@ def coverage_backtest(
     if window < 60:
         raise ValueError(f"window too small ({window}); use ≥ 60")
 
-    r = _clean(returns)
+    r = clean_returns(returns)
     if len(r) <= window:
         return _empty_result(confidence, method,
                              reason=f"need > {window} obs, got {len(r)}")
@@ -293,13 +292,6 @@ def _gjr_iterate_forward(model: dict, train: np.ndarray, since_idx: int) -> floa
                 + gamma * leverage * r_prev ** 2
                 + beta * var)
     return float(np.sqrt(max(var_next, 1e-12)))
-
-
-def _clean(returns: pd.Series) -> pd.Series:
-    if returns is None or not isinstance(returns, pd.Series):
-        return pd.Series(dtype=float)
-    r = pd.to_numeric(returns, errors="coerce")
-    return r.replace([np.inf, -np.inf], np.nan).dropna()
 
 
 def _empty_test() -> dict:

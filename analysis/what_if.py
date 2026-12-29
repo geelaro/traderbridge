@@ -22,7 +22,7 @@ from typing import Mapping, Optional
 
 import pandas as pd
 
-from analysis.concentration import concentration_summary, hhi_label
+from analysis.concentration import concentration_summary
 from analysis.risk_decomposition import parametric_portfolio_var
 
 

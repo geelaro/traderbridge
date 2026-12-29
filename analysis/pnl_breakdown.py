@@ -22,9 +22,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timedelta
-from typing import Iterable, Mapping, Optional
-
-import pandas as pd
+from typing import Iterable, Optional
 
 from data.cache import StateStore
 

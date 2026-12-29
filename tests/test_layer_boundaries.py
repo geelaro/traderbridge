@@ -14,16 +14,19 @@ Import/ImportFrom/Attribute nodes, not string literals.
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 
-# Mirrors .coveragerc's omit list — these dirs aren't part of the runtime
-# layer contract (tests/scripts intentionally cross layers for fixtures;
-# archive/htmlcov aren't live code).
-_EXCLUDED_TOP_DIRS = {"tests", "scripts", "archive", "htmlcov", ".venv", ".git"}
+# Tests and scripts intentionally cross layers. Prune generated trees before
+# traversing them: reports/rust-tools also contains a complete Python environment.
+_EXCLUDED_TOP_DIRS = {
+    "tests", "scripts", "archive", "htmlcov", ".venv", ".git", "reports",
+    ".agents", ".claude", ".mypy_cache", ".pytest_cache", ".today-cache",
+}
 
 _BROKER_VALUE_TYPES = {"Order", "OrderSide", "OrderStatus", "OrderType"}
 
@@ -45,12 +48,32 @@ def _iter_py_files(*dirs: str):
             yield from base.rglob("*.py")
 
 
-def _iter_all_py_files():
-    for path in ROOT.rglob("*.py"):
-        rel_parts = path.relative_to(ROOT).parts
-        if rel_parts[0] in _EXCLUDED_TOP_DIRS:
-            continue
-        yield path
+def _iter_all_py_files(root=ROOT):
+    def fail(error):
+        raise error
+
+    for current, dirs, files in os.walk(root, onerror=fail):
+        base = Path(current)
+        if base == root:
+            dirs[:] = [d for d in dirs if d not in _EXCLUDED_TOP_DIRS]
+        elif base == root / "frontend":
+            dirs[:] = [d for d in dirs if d not in {"node_modules", "dist"}]
+        elif root / "native" in (base, *base.parents):
+            dirs[:] = [d for d in dirs if d != "target"]
+        for name in files:
+            if name.endswith(".py"):
+                yield base / name
+
+
+def test_layer_scan_visits_new_packages_but_not_build_outputs(tmp_path):
+    source = {"live_trader.py", "new_package/feature.py", "api/services/reports/sample.py"}
+    generated = {"reports/rust-tools/build/lib/third_party.py", "frontend/node_modules/module.py",
+                 "native/target/build.py", "native/daily_grid/target/generated.py"}
+    for name in source | generated:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    assert {p.relative_to(tmp_path).as_posix() for p in _iter_all_py_files(tmp_path)} == source
 
 
 def _parse(path: Path) -> ast.Module:

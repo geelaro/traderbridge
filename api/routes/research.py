@@ -1,17 +1,14 @@
+"""Catalog, backtests, strategy analysis and signal history."""
+
 from __future__ import annotations
 
 from datetime import date
-from pathlib import Path
 from typing import Literal
 
-from fastapi import Request, Response, APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
-from pydantic import AwareDatetime
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.schemas.opportunities import Opportunity
-from api.services import cycle_reviews, opportunities
-from api.services import company
 from api.dependencies import get_cache, get_config, get_provider
+from api.routes import decision_cards, research_records
 from api.schemas.research import (
     ResearchCatalog,
     SingleBacktestResponse,
@@ -22,13 +19,8 @@ from api.schemas.research import (
     HistoricalAnalogResponse,
     MonteCarloResponse,
     SignalHistoryResponse,
-    DecisionCardsResponse,
-    CardValuationsResponse,
     StrategyComparisonResponse,
 )
-from api.schemas import briefing_reviews as review_schema, briefings as briefs, evidence as evidence_schema
-from api.services import briefing_reviews, briefings, evidence, reviews, local_actions
-from api.schemas.holdings import Review, ReviewBook
 from api.services.audit import build_signal_history
 from api.services.research import (
     BacktestUnavailable,
@@ -49,85 +41,13 @@ from data.research_catalog import research_catalog
 from strategy import STRATEGY_MAP
 
 router = APIRouter()
-
-
-def private_research(response: Response):
-    response.headers["Cache-Control"] = "private, no-store"
-
-
-@router.get("/research/briefings", response_model=briefs.History, dependencies=[Depends(private_research)])
-def briefing_history(request: Request, day: date, cache=Depends(get_cache)):
-    writable = getattr(request.state, "dashboard_role", None) != "reader"
-    return briefings.history(cache.db_path, day, writable)
-
-
-@router.get("/research/briefings/edition", response_model=briefs.Edition, dependencies=[Depends(private_research)])
-def briefing_edition(day: date, slot: briefs.Slot, version: int = Query(ge=1), cache=Depends(get_cache)):
-    return briefings.edition(cache.db_path, day, slot, version)
-
-
-_research_write = [Depends(private_research), Depends(local_actions.require_local)]
-
-
-@router.post("/research/briefings/preview", response_model=briefs.Preview, dependencies=_research_write)
-def preview_briefing(body: briefs.BriefingImport, cache=Depends(get_cache)):
-    return briefings.preview(cache.db_path, body)
-
-
-@router.post("/research/briefings/confirm", response_model=briefs.ImportResult, dependencies=_research_write)
-def confirm_briefing(body: local_actions.Confirmation, cache=Depends(get_cache)):
-    return briefings.confirm(cache.db_path, body.token)
-
-
-@router.get("/research/briefings/review", dependencies=[Depends(private_research)])
-def briefing_review(day: date, slot: briefs.Slot, version: int = Query(ge=1),
-                    revision: int | None = Query(None, ge=1), cache=Depends(get_cache)):
-    return briefing_reviews.report(cache.db_path, day, slot, version, revision)
-
-
-@router.post("/research/briefings/review/preview", dependencies=_research_write)
-def preview_review(body: review_schema.Proposal, cache=Depends(get_cache)):
-    return briefing_reviews.preview(cache.db_path, body)
-
-
-@router.post("/research/briefings/review/confirm", dependencies=_research_write)
-def confirm_review(body: local_actions.Confirmation, cache=Depends(get_cache)):
-    return briefing_reviews.confirm(cache.db_path, body.token)
-
-
-@router.get("/research/evidence", response_model=evidence_schema.EvidenceBoard,
-            dependencies=[Depends(private_research)])
-def evidence_board(request: Request, day: date,
-                   minute: str | None = Query(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$"),
-                   record_id: evidence_schema.RecordId | None = None, cache=Depends(get_cache)):
-    writable = getattr(request.state, "dashboard_role", None) != "reader"
-    return evidence.board(cache.db_path, day, minute, record_id, writable)
-
-
-@router.get("/research/evidence/alerts", dependencies=[Depends(private_research)])
-def evidence_alerts(as_of: AwareDatetime | None = None, since: AwareDatetime | None = None,
-                    cache=Depends(get_cache)):
-    return evidence.alerts(cache.db_path, as_of, since)
-
-
-@router.post("/research/evidence/preview", response_model=evidence_schema.Preview, dependencies=_research_write)
-def preview_evidence(body: evidence_schema.Proposal, cache=Depends(get_cache)):
-    return evidence.preview(cache.db_path, body)
-
-
-@router.post("/research/evidence/confirm", response_model=evidence_schema.Saved, dependencies=_research_write)
-def confirm_evidence(body: local_actions.Confirmation, cache=Depends(get_cache)):
-    return evidence.confirm(cache.db_path, body.token)
+router.include_router(research_records.router)
+router.include_router(decision_cards.router)
 
 
 @router.get("/research/catalog", response_model=ResearchCatalog)
 def catalog(target_date: date | None = Query(None, alias="date"), config: dict = Depends(get_config)):
     return research_catalog(config, target_date or date.today())
-
-
-_CARD_DIR = Path(__file__).resolve().parents[2] / "docs" / "decision-cards"
-_CARD_STEM = "portfolio-decision-cards"
-_CARD_MIME = {"html": "text/html", "pdf": "application/pdf", "zip": "application/zip"}
 
 
 def _check_strategy(name: str) -> None:
@@ -303,108 +223,3 @@ def signal_history(
         _check_strategy(strategy)
     return build_signal_history(cache, days, symbol.upper() if symbol else None,
                                 strategy, action, only_active, limit)
-
-
-@router.get("/examples/decision-cards", response_model=DecisionCardsResponse)
-def decision_cards() -> dict:
-    files = []
-    for suffix in _CARD_MIME:
-        path = _CARD_DIR / f"{_CARD_STEM}.{suffix}"
-        available = path.is_file()
-        files.append({
-            "format": suffix, "name": path.name, "available": available,
-            "size_bytes": path.stat().st_size if available else None,
-            "url": f"/api/v1/examples/decision-cards/{suffix}" if available else None,
-        })
-    return {"files": files}
-
-
-@router.get("/decision-cards/sources", dependencies=[Depends(private_research)])
-def review_sources(request: Request):
-    path = getattr(request.app.state, "accounts_db", None)
-    if path is None or getattr(request.state, "dashboard_role", None) != "owner":
-        return {"enabled": False, "accounts": []}
-    return {"enabled": True, "accounts": cycle_reviews.sources(path)}
-
-
-@router.get("/decision-cards/cycles", dependencies=[Depends(private_research)])
-def cycle_cards(request: Request, target_date: date | None = Query(default=None, alias="date"),
-                config=Depends(get_config), cache=Depends(get_cache), provider=Depends(get_provider)):
-    report = cycle_reviews.book(config, cache, target_date or date.today(), provider)
-    report["writable"] = getattr(request.state, "dashboard_role", None) != "reader"
-    return report
-
-
-@router.get("/decision-cards", response_model=ReviewBook)
-def review_cards(response: Response, target_date: date | None = Query(default=None, alias="date"),
-                 config=Depends(get_config), cache=Depends(get_cache)):
-    response.headers["Cache-Control"] = "private, no-store"
-    return reviews.book(config, cache, target_date or date.today())
-
-
-@router.post("/decision-cards", dependencies=[Depends(local_actions.require_local)])
-def save_review(request: Request, change: Review, cache=Depends(get_cache)):
-    service = reviews if change.cycle_id is None else cycle_reviews
-    service.save(cache, change, accounts_db=getattr(request.app.state, "accounts_db", None))
-    return {"message": "已保存复盘"}
-
-
-@router.get("/decision-cards/valuations", response_model=CardValuationsResponse)
-def valuations(response: Response, target_date: date | None = Query(default=None, alias="date"),
-               config=Depends(get_config),
-               provider: DataProvider = Depends(get_provider), cache=Depends(get_cache)):
-    response.headers["Cache-Control"] = "private, no-store"
-    return reviews.valuations(cache, target_date or date.today(), provider, config)
-
-
-@router.get("/examples/decision-cards/{format}")
-def decision_card_file(format: Literal["html", "pdf", "zip"]) -> FileResponse:
-    path = _CARD_DIR / f"{_CARD_STEM}.{format}"
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="决策卡文件不存在")
-    return FileResponse(
-        path, media_type=_CARD_MIME[format], filename=path.name,
-        content_disposition_type="inline" if format == "html" else "attachment",
-    )
-
-
-@router.get("/research/focus", dependencies=[Depends(private_research)])
-def research_focus(cache=Depends(get_cache)):
-    return opportunities.focus(cache.db_path)
-
-
-@router.get("/research/opportunities", dependencies=[Depends(private_research)])
-def opportunity_board(request: Request, day: date, cache=Depends(get_cache)):
-    writable = getattr(request.state, "dashboard_role", None) != "reader"
-    result = opportunities.board(cache.db_path, day, writable)
-    result["can_decide"] = (result["can_edit"] and getattr(request.state, "dashboard_role", None) == "owner"
-                            and hasattr(request.app.state, "accounts_db"))
-    return result
-
-
-@router.post("/research/opportunities/preview", dependencies=_research_write)
-def preview_opportunity(body: Opportunity, cache=Depends(get_cache)):
-    return opportunities.preview(cache.db_path, body)
-
-
-@router.post("/research/opportunities/confirm", dependencies=_research_write)
-def confirm_opportunity(body: local_actions.Confirmation, cache=Depends(get_cache)):
-    return opportunities.confirm(cache.db_path, body.token)
-
-
-@router.get("/research/coverage", dependencies=[Depends(private_research)])
-def research_coverage(request: Request, day: date,
-                      minute: str | None = Query(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$"),
-                      cache=Depends(get_cache)):
-    writable = getattr(request.state, "dashboard_role", None) != "reader"
-    return evidence.coverage(cache.db_path, day, minute, writable)
-
-
-@router.get("/research/company", dependencies=[Depends(private_research)])
-def company_report(request: Request, day: date, asset_id: str,
-                   benchmark: Literal["SPY", "QQQ", "VGT", "SMH"] = "SPY",
-                   period: str | None = Query(None, min_length=1, max_length=100),
-                   minute: str | None = Query(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$"),
-                   cache=Depends(get_cache)):
-    writable = getattr(request.state, "dashboard_role", None) != "reader"
-    return company.report(cache.db_path, day, minute, asset_id, period, benchmark, writable)
