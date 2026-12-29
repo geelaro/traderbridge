@@ -1,10 +1,10 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { Activity, AlertTriangle, TrendingUp } from "lucide-react";
 import { money, number, percent, regimeText, riskText, riskTone, shortDate, signedTone } from "../format";
 import type { Benchmark, MarketState } from "../types";
 import { EmptyState, ErrorBlock, ErrorsNotice, LoadingBlock, RiskBadge, SectionHeader, SentimentTag, ToneValue } from "../components/Shared";
 
-const TrendChart = lazy(() => import("./TrendChart"));
+import TrendChart from "./TrendChart";
 
 const ratings: Record<string, [string, string]> = {
   "extreme fear": ["极度恐惧", "red"],
@@ -102,8 +102,8 @@ export default function MarketSection({ data, loading, error, onRetry }: {
             <div className="market-chart-area">
               <div className="chart-heading"><TrendingUp size={16} aria-hidden="true" /><span>相对走势</span><small>近 90 根 K 线 · 起点 0%</small></div>
               {data.trend.length > 1 ? (
-                <div className="chart-frame" role="img" aria-label={(solo?.toUpperCase() ?? "SPY 与 QQQ") + " 近 90 根 K 线的相对走势"}>
-                  <Suspense fallback={<div className="chart-loading" />}><TrendChart solo={solo} data={data.trend} /></Suspense>
+                <div className="chart-frame">
+                  <TrendChart solo={solo} data={data.trend} />
                 </div>
               ) : <EmptyState title="走势数据不足" />}
               {latest && data.trend.length > 1 && (

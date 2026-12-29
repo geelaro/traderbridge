@@ -62,3 +62,10 @@ test("secondary panels stay out of their parent page bundles", () => {
     checkRoutes(`src/${folder}/${page}.tsx`, pages.map(name => `src/${folder}/${name}.tsx`));
   }
 });
+
+test("today including its trend chart stays within the initial JS budget", () => {
+  const files = staticFiles(["index.html", "src/today/TodayPage.tsx"]);
+  const bytes = [...files].reduce((sum, file) => sum + statSync(new URL(file, dist)).size, 0);
+  assert.ok(bytes < 320_000, `Today loaded ${bytes} bytes before compression`);
+  assert.ok(!manifest["src/today/TrendChart.tsx"], "The trend chart must not trigger another chunk request");
+});

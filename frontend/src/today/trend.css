@@ -1,0 +1,19 @@
+.trend-plot {
+  position: relative;
+  height: calc(100% - 36px);
+  margin: 12px 8px 24px 48px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+}
+.trend-plot > * { pointer-events: none; }
+.trend-plot svg { width: 100%; height: 100%; overflow: visible; }
+.trend-plot path { vector-effect: non-scaling-stroke; fill: none; stroke-linejoin: round; }
+.trend-tick { position: absolute; right: calc(100% + 7px); transform: translateY(-50%); }
+.trend-dates { display: flex; position: absolute; inset: calc(100% + 6px) 0 auto; justify-content: space-between; }
+.trend-plot i { position: absolute; transform: translate(-50%, -50%); width: 9px; height: 9px; border: 2px solid var(--surface); border-radius: 50%; }
+.trend-tip { position: absolute; top: 5px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--edge); background: var(--surface); }
+.trend-tip strong { display: block; margin-top: 3px; color: var(--ink); }
