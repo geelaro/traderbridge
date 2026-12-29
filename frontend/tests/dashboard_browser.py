@@ -30,6 +30,10 @@ def check(browser, width):
             route.fulfill(path=DIST / "index.html")
         elif path.startswith("/assets/"):
             route.fulfill(path=DIST / "assets" / Path(path).name)
+        elif path == "/api/v1/pnl/realized":
+            route.fulfill(json=dict(until=DAY, since=None, realized=dict(n_trades=0, by_symbol={})))
+        elif path == "/api/v1/pnl/strategy":
+            route.fulfill(json=dict(unrealized=dict(n_positions=0, by_symbol=[])))
         elif path == "/api/v1/config":
             route.fulfill(json=dict(watchlist=ROWS, revision="a", strategy_names=["demo"],
                                     strategy_params={}, settings={}))
@@ -70,6 +74,18 @@ def check(browser, width):
     page.go_forward()
     expect(page.locator(".catalog-entry")).to_have_count(1)
     assert requests.count("/settings") == 1 and "/research/catalog" not in requests
+    page.keyboard.press("Control+k")
+    page.get_by_role("combobox", name="输入代码、名称或页面").fill("绩效")
+    page.keyboard.press("Enter")
+    expect(page.get_by_text("该区间暂无平仓成交")).to_be_visible()
+    expect(page.get_by_text("策略持仓", exact=True)).to_be_visible()
+    with page.expect_response("**/pnl/realized?*period=7d"):
+        page.get_by_label("盈亏区间").select_option("7d")
+    assert requests.count("/api/v1/pnl/strategy") == 1
+    assert requests.count("/api/v1/pnl/realized") == 2
+    with page.expect_response("**/pnl/strategy?*"):
+        page.get_by_label("刷新全部数据").click()
+    assert requests.count("/api/v1/pnl/strategy") == 2
     assert not errors, errors
     page.close()
 

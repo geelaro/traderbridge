@@ -71,3 +71,32 @@ def test_historical_pnl_excludes_later_trades_before_limit(temp_cache, monkeypat
     body = response.json()
     assert body["realized"]["total"] == 5
     assert [row["order_id"] for row in body["realized"]["trades"]] == ["past"]
+
+
+def test_pnl_sections_match_combined_and_skip_unrelated_work(monkeypatch):
+    calls = []
+
+    class Cache:
+        def query_trade_pnl(self, limit):
+            calls.append("ledger")
+            return [dict(symbol="AAPL", side="SELL", qty=1, entry_price=100, exit_price=104,
+                         pnl=4, pnl_pct=4, exit_date="2024-02-20")]
+
+    def positions(*args):
+        calls.append("strategy")
+        return [dict(symbol="AAPL", entry_price=100, current_price=105, direction="LONG",
+                     shares=99, entry_date="2024-02-01")]
+
+    monkeypatch.setattr(performance, "compute_hypothetical_positions", positions)
+    with _client(_Provider(), cache=Cache()) as client:
+        url = "/api/v1/pnl"
+        query = "?date=2024-02-23&period=7d"
+        combined = client.get(url + query).json()
+        calls.clear()
+        realized = client.get(url + "/realized" + query).json()
+        assert realized == {k: combined[k] for k in ("as_of", "period", "since", "until", "realized")}
+        assert calls == ["ledger"]
+        strategy = client.get(url + "/strategy?date=2024-02-23").json()
+        assert strategy == {k: combined[k] for k in ("as_of", "unrealized_basis", "unrealized")}
+        assert calls == ["ledger", "strategy"]
+        assert client.get(url + "/realized?period=bad").status_code == 422

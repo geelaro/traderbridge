@@ -48,14 +48,21 @@ class UnrealizedPnl(BaseModel):
     by_symbol: list[UnrealizedPosition]
 
 
-class PnlResponse(BaseModel):
+class RealizedWindow(BaseModel):
     as_of: str
     period: str
     since: Optional[str] = None
     until: str
-    unrealized_basis: str
     realized: RealizedPnl
+
+
+class StrategyPnl(BaseModel):
+    as_of: str
+    unrealized_basis: str
     unrealized: UnrealizedPnl
+
+
+class PnlResponse(RealizedWindow, StrategyPnl):
     mixed_total: float
 
 

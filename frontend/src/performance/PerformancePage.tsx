@@ -1,6 +1,6 @@
 import { loadView } from "../components/loadView";
 import "./breakdown.css";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useApiResource } from "../api";
 import { currencyCode, money, percent, shortDate, signedTone } from "../format";
 import ViewNav from "../components/ViewNav";
@@ -56,8 +56,8 @@ function Breakdown({title,currency,values}: {
   </section>;
 }
 
-function Results({ data }: { data: Pnl }) {
-  const { realized: r, unrealized: u } = data;
+function Results({ data }: { data: Omit<Pnl, "unrealized"> }) {
+  const r = data.realized;
   const symbols = Object.keys(r.by_symbol);
   const mixed = new Set(symbols.map(currencyCode)).size > 1;
   const amount = (v: number) => mixed ? "未折算" : gain(v, symbols[0] ?? "");
@@ -77,18 +77,30 @@ function Results({ data }: { data: Pnl }) {
       </div>
       <Trades trades={r.trades} />
     </> : <div className="signal-empty"><div className="empty-state">该区间暂无平仓成交</div></div>}
+  </>;
+}
+
+// This estimate depends on the analysis date, never on the realized trade window.
+const StrategyPositions = memo(function StrategyPositions({targetDate, refreshKey, onRetry}: PageProps) {
+  const {data, loading, error} = useApiResource<Pick<Pnl, "unrealized">>(
+    "/api/v1/pnl/strategy?date=" + targetDate, refreshKey,
+  );
+  if (loading) return <LoadingBlock />;
+  if (!data) return <ErrorBlock message={error ?? "策略持仓不可用"} onRetry={onRetry} />;
+  const u = data.unrealized;
+  return (
     <section className="workspace-section">
       <SectionHeader title="策略持仓" subtitle={u.n_positions + " 个标的 · 各按 1 股估算，非账户持仓"} />
       <Records headers={["标的","方向","入场日期","入场价","现价","每股浮盈亏","收益率","策略"]}
         rows={u.by_symbol} renderRow={p => [p.symbol, p.direction === "SHORT" ? "做空" : "做多", shortDate(p.entry_date),
           money(p.entry_price,p.symbol), money(p.current_price,p.symbol), gain(p.pnl,p.symbol), percent(p.pnl_pct,2,true), p.strategy]} />
     </section>
-  </>;
-}
+  );
+});
 
 function Profit({ targetDate, refreshKey, onRetry }: PageProps) {
   const [period, setPeriod] = useState("all");
-  const { data, loading, error } = useApiResource<Pnl>("/api/v1/pnl?date=" + targetDate + "&period=" + period, refreshKey);
+  const { data, loading, error } = useApiResource<Omit<Pnl, "unrealized">>("/api/v1/pnl/realized?date=" + targetDate + "&period=" + period, refreshKey);
   return <>
     <SectionHeader title="已实现盈亏" subtitle={data && data.since ? shortDate(data.since) + " 至 " + shortDate(data.until) : undefined}>
       <select className="episode-select" value={period} aria-label="盈亏区间" onChange={e => setPeriod(e.target.value)}>
@@ -96,6 +108,7 @@ function Profit({ targetDate, refreshKey, onRetry }: PageProps) {
       </select>
     </SectionHeader>
     {loading ? <LoadingBlock /> : data ? <Results data={data} /> : <ErrorBlock message={error ?? "盈亏不可用"} onRetry={onRetry} />}
+    <StrategyPositions key={targetDate} targetDate={targetDate} refreshKey={refreshKey} onRetry={onRetry}/>
   </>;
 }
 

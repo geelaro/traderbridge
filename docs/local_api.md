@@ -584,6 +584,8 @@ pipenv run python scripts/briefing_receipt.py sample.db --destination fixture --
 | `GET /api/v1/research/strategy-comparison?symbol=AAPL&strategy=turtle_trading&strategy=weekly_macd_kdj&years=4` | 多策略 Sharpe、收益、回撤、胜率对照 |
 | `GET /api/v1/backtest/portfolio?strategy=turtle_trading&allocation=dynamic_equal&years=4&date=YYYY-MM-DD` | Watchlist 组合回测、风险、盈亏与回撤归因 |
 | `GET /api/v1/pnl?period=30d&date=YYYY-MM-DD` | 已实现交易盈亏和每股策略持仓浮盈亏 |
+| `GET /api/v1/pnl/realized?period=30d&date=YYYY-MM-DD` | 仅读取区间内的已实现交易盈亏，无需请求行情 |
+| `GET /api/v1/pnl/strategy?date=YYYY-MM-DD` | 计算分析日的每股策略持仓浮盈亏 |
 | `GET /api/v1/risk-report` | 当前日期的结构化风险报告（不推送） |
 | `GET /api/v1/research/forward-returns?symbol=AAPL&strategy=turtle_trading&direction=1&horizon=30&horizon=90&years=4&date=YYYY-MM-DD` | 信号前瞻收益分布、各窗口统计和原始样本 |
 | `GET /api/v1/research/brinson?source=hypothetical&period=180d&date=YYYY-MM-DD` | 行业配置、选股和交互效应的 Brinson 分解 |
@@ -625,7 +627,8 @@ VIX 另给出日线日期及当前值来源。日线日期与 SPY 最后一根�
 
 `pnl` 的已实现部分来自 `trade_pnl`，历史查询不会包含目标日期之后的成交；
 未实现部分来自策略持仓，统一按 **1 股**计算，不代表真实账户规模。
-响应中的 `mixed_total` 仅为两部分的机械相加，不能当作真实组合总盈亏。
+绩效页并行读取两部分。切换盈亏区间只更新已实现部分，变更分析日期或手动刷新会更新两部分。
+原有 `pnl` 响应中的 `mixed_total` 仅为两部分的机械相加，不能当作真实组合总盈亏。
 风险报告返回结构化章节，不生成飞书消息或交易操作；目前只支持当前日期。
 
 `forward-returns` 的 `direction=1` 为买入信号，`-1` 为卖出/做空信号；
@@ -658,7 +661,7 @@ SHV 作为无风险利率代理。`rolling_window` 为 60–750 个交易日（�
 
 页面与接口对应：今日使用 `decision-summary`、`market-state`、
 `signals`、`position-watch`；研究页使用 `backtest/*`、`research/*`、
-`history/signals`、`decision-cards/*`；绩效页使用 `pnl`、
+`history/signals`、`decision-cards/*`；绩效页使用 `pnl/realized`、`pnl/strategy`、
 `history/decisions`、`operations`；风控页使用 `risk/*`、`risk-report`、
 `history/alerts`、`kill-switch/status`；设置页使用 `config`。
 
