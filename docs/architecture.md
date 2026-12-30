@@ -64,6 +64,22 @@ live_trader.py -> strategy/signal_scanner.py + strategy/signal_gate.py
 
 历史路径 `utils.signal_scanner` 和 `utils.signal_gate` 仅保留兼容导出。项目内新代码使用 `strategy` 下的实现。依赖方向和显式模块循环由[分层测试](../tests/test_layer_boundaries.py)检查，覆盖八个 Python 核心包、函数内导入和相对导入，跳过纯类型引用。动态加载、运行时插件和间接的包初始化副作用仍需独立进程测试。
 
+### API 服务之间的调用
+
+路由负责鉴权、请求校验和响应。服务之间使用公开函数，在调用方的事务中读取相关数据。下列对象只在单次请求内使用。确认操作消费一次性令牌后，必须在写事务内重新核对当前依据。
+
+| 业务 | 服务入口 | 需要保持的行为 |
+|---|---|---|
+| 账户估值 | [wealth.read_book](../api/services/wealth.py) | 当前账本与最近确认的估值一起读取。拆股后从当前报价中移除过期价格，保留已确认价格和历史估值 |
+| 风险预算 | [budget.read_snapshot](../api/services/budget.py) | 使用当前账本重算预算。VIX、风险贡献和连续仓位复核从同一快照读取已确认估值。预算接口和预算版本仅使用 `state`，不写入额外账户明细 |
+| 研究记录 | [research_records](../api/services/research_records.py) | 公司研究、证据、策略研究和连续复核共用新加坡时区的微秒时间戳及数据库异常处理 |
+| 决策对比 | [decisions.evaluate_opportunities](../api/services/decisions.py) | 每个标的与期限只取最新决策。尚未过期的批准占用对应预算，即使审批标的未出现在本次列表中。复核自身时排除本条审批 |
+| 模拟执行 | [simulation_budget.commitments](../api/services/simulation_budget.py) 和 [simulation_reads](../data/simulation_reads.py) | 按预算跨决策汇总最新回执，同时检查全部历史证伪事件。排除本计划的数量时仍检查其证伪记录 |
+
+[原生扩展入口](../api/services/native_core.py)按需加载 `pios_core`，检查整数接口版本、调用所需的函数及报告需要的版本标识。缺少必需能力时停止计算。可选研究指标沿用各自的缺失提示。扩展加载失败、业务输入错误和计算结果校验由不同环节处理，离线简报也可使用相同的扩展检查。
+
+批量读取的回归检查见[模拟账本测试](../tests/web/test_simulation_reads.py)和[决策测试](../tests/web/test_decisions.py)。对于支持模拟回执的账本，非空决策历史分三次读取计划、检查和订单编号。预算占用先读取计划，再按同一预算的计划编号每 500 个一批读取事件。查询数不含打开账本时的结构检查。预算编号仍位于计划 JSON 中，筛选预算需要解析全部计划。
+
 ### 仍需关注的边界
 
 - **进程扩展**。当前令牌仅在签发进程中有效。若部署多个 API 工作进程，需要先验证跨进程原子消费、过期清理和并发确认，再切换部署方式。
