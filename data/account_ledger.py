@@ -349,8 +349,9 @@ def save_sim_check(db, plan_id, snapshot, stamp):
                       (plan_id, json.dumps(snapshot, ensure_ascii=False), stamp)).lastrowid
 
 
-def sim_checks(db, plan_id):
-    rows = db.execute("SELECT * FROM pios_sim_checks WHERE plan_id=? ORDER BY id DESC", (plan_id,))
+def sim_checks(db, plan_id, *, latest_only=False):
+    query = "SELECT * FROM pios_sim_checks WHERE plan_id=? ORDER BY id DESC"
+    rows = db.execute(query + (" LIMIT 1" if latest_only else ""), (plan_id,))
     return [dict(row, snapshot=json.loads(row["snapshot"])) for row in rows]
 
 

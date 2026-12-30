@@ -8,7 +8,7 @@ from unicodedata import normalize
 from fastapi import HTTPException
 
 from api.schemas.briefings import SGT
-from api.services import budget, decisions, evidence, local_actions, sim_plans
+from api.services import budget, decisions, evidence, local_actions, simulation_budget
 from fastapi.encoders import jsonable_encoder
 from api.services.native_amounts import budget_amount, fixed, negated
 from data import account_ledger as ledger, continuous_reviews, strategy_studies
@@ -117,7 +117,7 @@ def review(path, source, body):
             raise HTTPException(409, "决策期限与预算用途不匹配，短中期使用主动仓，长期使用核心仓")
         if observed < datetime.fromisoformat(ctx["history"][0]["recorded_at"]):
             raise HTTPException(409, "请在审批后重新核对报价")
-        prior, versions = sim_plans._commitments(db, reservation["id"])
+        prior, versions = simulation_budget.commitments(db, reservation["id"])
         if any(Decimal(body.risk_pct) != Decimal(rate) for _, _, rate in versions):
             raise HTTPException(409, "同一笔在途预算的风险比例须与已有计划一致")
         profiles = _profiles(source, now, ctx["symbol"], body.horizon, body.strategy)

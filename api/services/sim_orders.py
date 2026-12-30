@@ -109,9 +109,10 @@ def overview(path):
 
 
 def _open(db, source, plan_id, snap, now):
-    if sim_plans._snapshot(db, source, Terms.model_validate(snap["terms"]), plan_id) != snap:
+    current, _ = sim_plans.evaluate_plan(db, source, Terms.model_validate(snap["terms"]), plan_id)
+    if current != snap:
         raise HTTPException(409, "计划依据已变化")
-    checks = ledger.sim_checks(db, plan_id)
+    checks = ledger.sim_checks(db, plan_id, latest_only=True)
     if not checks or checks[0]["snapshot"]["status"] != "alert":
         raise HTTPException(409, "请先完成一次入场区间内的报价检查")
     latest = checks[0]

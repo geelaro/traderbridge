@@ -8,8 +8,8 @@ from fastapi import HTTPException
 
 from api.schemas.briefings import SGT
 from api.schemas.sim_plans import Terms
-from api.services import decisions, local_actions, position_size
-from data import account_ledger as ledger
+from api.services import decisions, local_actions, position_size, simulation_budget
+from data import account_ledger as ledger, simulation_reads
 
 
 def _in_band(body, price):
@@ -28,35 +28,16 @@ def _in_band(body, price):
         raise HTTPException(503, "模拟计划需要兼容的 pios_core 0.2.0 或更新版本") from exc
 
 
-def _commitments(db, reservation_id, exclude=None):
-    prior, versions = [], []
-    for row in ledger.sim_plans(db):
-        snap = row["snapshot"]
-        if snap["reservation_id"] != reservation_id:
-            continue
-        events = ledger.sim_events(db, plan_id=row["id"])
-        if any(e["snapshot"]["event"].get("reason") == "invalidation" for e in events):
-            raise HTTPException(409, "该预算已记录基本面证伪，请重新研究并申请新预算")
-        if row["id"] == exclude:
-            continue
-        latest = events[-1] if events else None
-        report = latest["snapshot"]["report"] if latest else dict(
-            filled=0, remaining=snap["sizing"]["quantity"], spent="0")
-        terms = snap["terms"]
-        prior.append((terms["entry"], terms["exit_price"], terms["cost"],
-                      report["filled"], report["remaining"], report["spent"]))
-        versions.append((row["id"], latest["id"] if latest else 0, terms["risk_pct"]))
-    return prior, versions
-
-
-def _snapshot(db, source, body, plan_id=None):
+def evaluate_plan(db, source, body, plan_id=None, *, expected_versions=None):
     ctx = decisions._context(db, source, body.asset_id, body.horizon, latest_only=True)
     capital, reservation = decisions.current_budget(ctx, body)
     scope = json.loads(ledger.wealth_version(db)["plan"])["scope"]
     if scope.get(body.account_id) != "invest":
         raise HTTPException(409, "请选择当前估值中的投资账户")
     decision = ctx["history"][0]["snapshot"]
-    prior, versions = _commitments(db, reservation["id"], plan_id)
+    prior, versions = simulation_budget.commitments(db, reservation["id"], plan_id)
+    if expected_versions is not None and versions != expected_versions:
+        raise HTTPException(409, "模拟预算占用已变化，请重新预览")
     if prior and body.planned_quantity is None:
         raise HTTPException(409, "追加计划须指定分配股数")
     sizing = position_size.calculate(body, capital, reservation, prior)
@@ -66,13 +47,12 @@ def _snapshot(db, source, body, plan_id=None):
     return dict(terms=body.model_dump(mode="json", exclude_none=True), sizing=sizing, direction="long",
                 simulation_only=True, symbol=ctx["symbol"], expires=decision["action"]["expires"],
                 valuation_day=ctx["valuation_day"], reservation_id=reservation["id"],
-                budget_version=ctx["budget_version"], wealth_version=ctx["wealth_version"])
+                budget_version=ctx["budget_version"], wealth_version=ctx["wealth_version"]), versions
 
 
 def preview(path, source, body):
     with ledger.transaction(path) as db:
-        snapshot = _snapshot(db, source, body)
-        _, versions = _commitments(db, snapshot["reservation_id"])
+        snapshot, versions = evaluate_plan(db, source, body)
     token = local_actions.remember(("sim_plan", path, source), (snapshot, versions))
     return dict(token=token, **snapshot)
 
@@ -80,9 +60,8 @@ def preview(path, source, body):
 def confirm(path, source, token):
     saved, versions = local_actions.consume(("sim_plan", path, source), token)
     with decisions.guarded_write(path, source) as db:
-        if _commitments(db, saved["reservation_id"])[1] != versions:
-            raise HTTPException(409, "模拟预算占用已变化，请重新预览")
-        current = _snapshot(db, source, Terms.model_validate(saved["terms"]))
+        current, _ = evaluate_plan(db, source, Terms.model_validate(saved["terms"]),
+                                   expected_versions=versions)
         if saved != current:
             raise HTTPException(409, "模拟计划已变化，请重新预览")
         stamp = datetime.now(SGT).isoformat()
@@ -94,12 +73,7 @@ def history(path, decision_id):
     if not path.exists():
         return []
     with ledger.transaction(path) as db:
-        result = []
-        for row in ledger.sim_plans(db, decision_id=decision_id):
-            events = ledger.sim_events(db, plan_id=row["id"])
-            result.append(dict(row, checks=ledger.sim_checks(db, row["id"]),
-                               order_ref=events[0]["ref"] if events else None))
-        return result
+        return simulation_reads.decision_history(db, decision_id)
 
 
 def check(path, source, plan_id, observation):
@@ -113,7 +87,8 @@ def check(path, source, plan_id, observation):
         price_time = observation.observed_at.astimezone(SGT)
         result = dict(simulation_only=True, observation=observation.model_dump(mode="json"))
         try:
-            if _snapshot(db, source, terms, plan_id) != saved:
+            current, _ = evaluate_plan(db, source, terms, plan_id)
+            if current != saved:
                 raise HTTPException(409, "计划依据或仓位已变化")
             if (price_time.date() != now.date() or price_time < datetime.fromisoformat(rows[0]["recorded_at"])
                     or not timedelta(0) <= now - price_time <= timedelta(minutes=15)):
