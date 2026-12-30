@@ -7,7 +7,9 @@ Usage:
 """
 
 import argparse
+import heapq
 import itertools
+import math
 import logging
 import os
 import sys
@@ -130,8 +132,8 @@ def _rank_window(window, bars, strategy_name, grid, initial_capital, metric, top
         return []
     strategy_cls = _STRATEGY_MAP[strategy_name]
     keys = list(grid.keys())
-    combinations = list(itertools.product(*grid.values()))
-    total = len(combinations)
+    combinations = itertools.product(*grid.values())
+    total = math.prod(len(values) for values in grid.values())
     print(f"策略: {strategy_name}  参数组合: {total}")
     print(f"优化指标: {metric}  数据: {len(df)} 根K线\n")
 
@@ -142,7 +144,14 @@ def _rank_window(window, bars, strategy_name, grid, initial_capital, metric, top
     else:
         runs = _python_grid(window, df, strategy_name, strategy_cls, initial_capital,
                             tqdm(params_iter, total=total, desc="搜索中", unit="组"))
-    results = []
+    scored = _scored_results(runs, metric)
+    # Stable ties preserve parameter declaration order, including low-trade scores.
+    if top_n is None or top_n < 0:
+        return sorted(scored, key=lambda row: row.score, reverse=True)[:top_n]
+    return heapq.nlargest(top_n, scored, key=lambda row: row.score)
+
+
+def _scored_results(runs, metric):
     for params, r in runs:
         opt = OptResult(
             params=params,
@@ -154,10 +163,7 @@ def _rank_window(window, bars, strategy_name, grid, initial_capital, metric, top
             trades=r.total_trades,
         )
         opt.score = _compute_score(opt, metric)
-        results.append(opt)
-
-    results.sort(key=lambda x: x.score, reverse=True)
-    return results[:top_n]
+        yield opt
 
 
 def _python_grid(window, df, strategy_name, strategy_cls, initial_capital, combinations):

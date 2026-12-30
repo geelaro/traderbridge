@@ -20,7 +20,11 @@ def measure(frame, backend):
             redirect_stdout(io.StringIO()):
         source.return_value.get_daily.return_value = frame
         start = perf_counter()
-        rows = optimize.grid_search("daily_macd_kdj", "SYNTHETIC", top_n=2187, backend=backend)
+        # Synthetic fixtures may extend past today. Always measure the requested bar count.
+        rows = optimize.grid_search(
+            "daily_macd_kdj", "SYNTHETIC", start=frame.index[0].date().isoformat(),
+            end=frame.index[-1].date().isoformat(), top_n=2187, backend=backend,
+        )
         elapsed = perf_counter() - start
     if len(rows) != 2187:
         raise AssertionError(f"{backend} returned {len(rows)} combinations")
