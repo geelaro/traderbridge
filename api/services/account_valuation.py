@@ -7,6 +7,7 @@ from importlib import import_module
 from fastapi import HTTPException
 
 from api.services import holdings as positions
+from api.services.native_core import CoreUnavailable, require_core
 from data import account_ledger as ledger, holdings
 
 
@@ -15,16 +16,15 @@ def current_rows(rows):
     return [row for row, _ in _current_pairs(rows)]
 
 
-def _current_pairs(rows):
+def _current_pairs(rows, core=None):
     """Keep the exact native inputs for valuation after selecting open cycles."""
     effective = [row for row in rows if not row["cancelled"]]
     if not effective:
         return []
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "holding_cycles", None)):
-            raise ImportError
-    except (AttributeError, ImportError, OSError) as exc:
+        if core is None:
+            core = require_core("holding_cycles", loader=import_module)
+    except CoreUnavailable as exc:
         raise HTTPException(503, "分户持仓需要支持周期识别的 pios_core，请检查扩展并重启 API") from exc
     try:
         trades = positions.cycle_trades(effective)
@@ -46,10 +46,8 @@ def report(path, config, provider, *, cache_path=None):
     if not any(histories.values()):
         return result
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "broker_portfolio", None)):
-            raise ImportError
-    except (AttributeError, ImportError, OSError) as exc:
+        core = require_core("broker_portfolio", "holding_cycles", loader=import_module)
+    except CoreUnavailable as exc:
         raise HTTPException(503, "合并估值需要 pios_core 0.20.0 或更新版本。请运行 pipenv run install-core 并重启 API。") from exc
 
     day = date.today()
@@ -61,7 +59,7 @@ def report(path, config, provider, *, cache_path=None):
         for row in history:
             if row["kind"] == "split" and not row["cancelled"]:
                 split_days[row["symbol"]].append(row["day"])
-        pairs = _current_pairs(history)
+        pairs = _current_pairs(history, core)
         for symbol, balance in holdings.balances(row for row, _ in pairs).items():
             if symbol not in currencies:
                 currencies[symbol] = positions.asset_for(assets, symbol, day)["currency"]

@@ -11,15 +11,14 @@ from api.services import intraday
 from api.services.card_valuations import card_valuations
 from api.services import local_actions
 from api.services.holdings import asset_for, cycle_trades, instruments
+from api.services.native_core import require_core
 from data import account_ledger, account_origins, holdings
 from data.intraday import selections
 
 
 def _report(rows, quote=None):
     try:
-        import pios_core as core
-        if core.API_VERSION != 1 or not callable(getattr(core, "holding_summary", None)):
-            raise ImportError
+        core = require_core("holding_summary")
         closes = {}
         if quote and quote["close"] is not None:
             closes[quote["symbol"]] = format(Decimal(str(quote["close"])), ".6f")

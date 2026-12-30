@@ -9,14 +9,13 @@ from fastapi import HTTPException
 from api.schemas.briefings import SGT
 from api.schemas.sim_plans import Terms
 from api.services import decisions, local_actions, position_size, simulation_budget
+from api.services.native_core import CoreUnavailable, require_core
 from data import account_ledger as ledger, simulation_reads
 
 
 def _in_band(body, price):
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise RuntimeError("unsupported plan API")
+        core = require_core("check_long_band", loader=import_module)
         hit = core.check_long_band(exit_price=body.exit_price, support=body.support, lower=body.lower,
                                    entry=body.entry, resistance=body.resistance, quote=price)
         if type(hit) is not bool:
@@ -107,10 +106,8 @@ def check(path, source, plan_id, observation):
 
 def _notice_core():
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(core.sim_notice_runs):
-            raise AttributeError
-    except (ImportError, AttributeError) as exc:
+        core = require_core("sim_notice_runs", loader=import_module)
+    except CoreUnavailable as exc:
         raise HTTPException(503, "模拟提醒需要 pios_core 0.13.0 或更新版本") from exc
     return core
 

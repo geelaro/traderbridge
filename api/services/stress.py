@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
 from api.services import exposure, local_actions, wealth
+from api.services.native_core import require_core
 from data import account_ledger as ledger
 
 
@@ -41,9 +42,7 @@ def preview(path, request):
     inputs = dict(net=exposure._amount(result["net"]), cash=exposure._amount(result["liquidity"]),
                   adjustable=holdings, target=exposure._amount(request.target), manual=request.manual, shocks=shocks)
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise RuntimeError
+        core = require_core("stress_balance", versioned=True, loader=import_module)
         comparison = core.stress_balance(**inputs)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

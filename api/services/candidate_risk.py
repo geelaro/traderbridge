@@ -8,6 +8,7 @@ from hashlib import sha256
 import exchange_calendars as xcals
 
 from api.services.native_amounts import fixed, negated
+from api.services.native_core import require_core
 from data import company_prices
 from data.cache import default_db_path
 from utils.market_calendar import latest_close
@@ -38,9 +39,7 @@ def compare(value, report, pending, proposal, currencies, cap):
         issues.append("动态风险仅覆盖美元直接持仓和美元计划，无法覆盖账外投资或未知币种")
         return result
     try:
-        import pios_core as core
-        if core.API_VERSION != 1 or not callable(getattr(core, "candidate_risk", None)):
-            raise ImportError
+        core = require_core("candidate_risk", "sum_amounts", versioned=True)
         if proposal:
             loss, cash = report["limits"][0], report["limits"][-1]
             result["balances"] = [

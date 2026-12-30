@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from api.services import local_actions
 from api.services.market_data import fetch_closes
+from api.services.native_core import CoreUnavailable, require_core
 from data import company_prices, holdings
 from data.asset_catalog import describe, directory
 from utils.env import load_toml
@@ -130,10 +131,8 @@ def valuation(config, cache, provider):
     prices = _prices(choices, positions, provider)
     result = dict(revision=holdings.revision(rows), quotes=prices, marks={}, totals={}, fees={}, issues=[])
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "holding_breakdown", None)):
-            raise ImportError
-    except (ImportError, AttributeError, OSError):
+        core = require_core("holding_breakdown", loader=import_module)
+    except CoreUnavailable:
         result["issues"].append("摊薄成本、累计费用和总盈亏需要兼容的 pios_core 0.15.0 或更新版本")
         return result
     trades = {symbol: [] for symbol in positions}
@@ -170,11 +169,9 @@ def cycles(config, cache, provider, day, *, current=False, rows=None):
     if day > date.today():
         raise HTTPException(422, "请选择今天或之前的日期")
     try:
-        core = import_module("pios_core")
         method = "current_holdings" if current else "holding_cycles"
-        if core.API_VERSION != 1 or not callable(getattr(core, method, None)):
-            raise ImportError
-    except (ImportError, AttributeError, OSError) as exc:
+        core = require_core(method, loader=import_module)
+    except CoreUnavailable as exc:
         version = "0.18.0" if current else "0.17.0"
         raise HTTPException(503, f"持仓周期需要兼容的 pios_core {version} 或更新版本。请在项目根目录运行 pipenv run install-core，完成后重启 API。") from exc
 

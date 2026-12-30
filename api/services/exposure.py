@@ -5,6 +5,7 @@ from importlib import import_module
 
 from fastapi import HTTPException
 
+from api.services.native_core import require_core
 from api.services import wealth
 
 
@@ -65,9 +66,7 @@ def calculate(saved, request, *, drop_pct=None):
             for symbol, t in stocks.items()}
     net = result["net"]
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise RuntimeError
+        core = require_core("original_value", "look_through", loader=import_module)
         for line in unpriced:
             line["original"] = line["quantity"] if line["kind"] != "security" else None
             if line["price"]:

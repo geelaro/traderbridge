@@ -5,6 +5,7 @@ from importlib import import_module
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from api.services.native_core import require_core
 from api.services import decisions
 from api.services.native_amounts import Amount, budget_amount
 
@@ -27,14 +28,13 @@ def calculate(body, capital, plan, prior=()):
                   risk_pct=body.risk_pct, entry=body.entry, exit_price=body.exit_price,
                   cost=body.cost, lot=body.lot)
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise RuntimeError("unsupported sizing API")
         try:
             requested = getattr(body, "planned_quantity", None)
             if prior or requested is not None:
+                core = require_core("allocate_long", loader=import_module)
                 result = core.allocate_long(**inputs, requested=requested, prior=list(prior))
             else:
+                core = require_core("size_long", loader=import_module)
                 result = core.size_long(**inputs)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc

@@ -2,7 +2,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
-from importlib import import_module
 import json
 import sqlite3
 
@@ -11,6 +10,7 @@ from fastapi import HTTPException
 
 from api.services import budget, exposure
 from api.services.native_amounts import fixed
+from api.services.native_core import CoreUnavailable, require_core
 from data import account_ledger as ledger, company_prices
 from utils.market_calendar import latest_close
 
@@ -95,10 +95,8 @@ def report(path, cache, *, disclosure=None):
             return result
         symbols = sorted(amounts)
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "risk_contribution", None)):
-            raise ImportError
-    except (ImportError, AttributeError, OSError) as exc:
+        core = require_core("risk_contribution", versioned=True)
+    except CoreUnavailable as exc:
         raise HTTPException(503, "风险贡献需要 pios_core 0.23.0 或更新版本") from exc
 
     cutoff = min(valuation["day"], latest_close(datetime.now(timezone.utc)).isoformat())

@@ -11,6 +11,7 @@ from fastapi.encoders import jsonable_encoder
 
 from analysis.wealth import calculate
 from api.services import local_actions
+from api.services.native_core import require_core
 from data import account_ledger as ledger
 from data import company_prices, funds, holdings, wealth_archive
 from utils.market_calendar import latest_close
@@ -25,9 +26,7 @@ def ledger_digest(accounts, trades, movements):
 def _net_cash(balances):
     """Only automatic valuation needs native netting. Never publish a partial result."""
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "sum_amounts", None)):
-            raise ImportError
+        core = require_core("sum_amounts", loader=import_module)
         for balance in balances:
             amount = core.sum_amounts([format(balance["cash"], "f"), format(balance["debt"].copy_negate(), "f")])
             if not isinstance(amount, str):

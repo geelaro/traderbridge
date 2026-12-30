@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from api.schemas.briefings import SGT
 from api.services import evidence, local_actions
+from api.services.native_core import CoreUnavailable, require_core
 from data import company_prices, strategy_studies as store
 from data.research_catalog import UNIVERSE
 
@@ -120,10 +121,8 @@ def _measure(events, path):
                 symbols.update([row["item"]["symbol"], row["benchmark"]])
     marks = evidence._query(company_prices.marks_for_symbols, path, sorted(symbols), dates)
     try:
-        import pios_core as core
-        if core.API_VERSION != 1 or not callable(core.event_returns):
-            raise ImportError
-    except (ImportError, OSError, AttributeError):
+        core = require_core("event_returns", versioned=True)
+    except CoreUnavailable:
         core = None
     for row in events:
         for start, w in _intervals(row):

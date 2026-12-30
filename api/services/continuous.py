@@ -11,6 +11,7 @@ from api.schemas.briefings import SGT
 from api.services import budget, decisions, evidence, local_actions, simulation_budget
 from fastapi.encoders import jsonable_encoder
 from api.services.native_amounts import budget_amount, fixed, negated
+from api.services.native_core import require_core
 from data import account_ledger as ledger, continuous_reviews, strategy_studies
 
 DIMENSIONS = ("fundamental", "valuation", "trend", "macro")
@@ -127,9 +128,8 @@ def review(path, source, body):
             raise HTTPException(409, "策略版本或标的池变化，请刷新并重新核对")
         refs = _signals(body, snapshot, now)
         try:
-            core = import_module("pios_core")
-            if core.API_VERSION != 1 or not callable(core.continuous_review):
-                raise ImportError
+            core = require_core("continuous_review", "sum_amounts", "original_value",
+                                versioned=True, loader=import_module)
             balances = _balances(core, db, body, state, ctx["symbol"], reservation)
             inputs = {k: getattr(body, k) for k in ("entry", "exit_price", "cost", "risk_pct", "lot",
                                                      "maximum", "slippage", "buffer")}

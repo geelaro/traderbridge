@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from api.services import budget
 from api.services.native_amounts import fixed, negated
+from api.services.native_core import CoreUnavailable, require_core
 from data import account_ledger as ledger, company_prices, vix_history
 from utils.market_calendar import latest_close
 
@@ -18,12 +19,9 @@ RULE = "vix-close-20-16-v1"
 
 def _core():
     try:
-        import pios_core as core
-        if core.API_VERSION == 1 and callable(core.vix_market) and callable(core.vix_simulation):
-            return core
-    except (ImportError, AttributeError, OSError):
-        pass
-    raise HTTPException(503, "VIX 研究需要 pios_core 0.26.0 或更新版本")
+        return require_core("vix_market", "vix_simulation", "sum_amounts")
+    except CoreUnavailable as exc:
+        raise HTTPException(503, "VIX 研究需要 pios_core 0.26.0 或更新版本") from exc
 
 
 def _market(cache, now):

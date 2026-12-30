@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from api.schemas.briefings import SGT
 from api.services import local_actions
+from api.services.native_core import require_core
 from data import account_ledger as ledger
 
 
@@ -84,7 +85,6 @@ def _begin(day, period):
 
 def report(path, period, day):
     from collections import Counter
-    from importlib import import_module
 
     today = _now().date()
     end = day or today
@@ -132,9 +132,7 @@ def report(path, period, day):
     rates, issue = [], None
     if samples:
         try:
-            core = import_module("pios_core")
-            if core.API_VERSION != 1:
-                raise RuntimeError("incompatible API")
+            core = require_core("scenario_calibration")
             rates = core.scenario_calibration(samples)
         except (ImportError, AttributeError, ValueError, RuntimeError, TypeError):
             issue = "无法计算情景频率，请核对概率与 pios_core 0.9.1 扩展"

@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from analysis.budget import _label
 from api.schemas.briefings import SGT
 from api.services import budget, decisions, opportunities
+from api.services.native_core import require_core
 from data import account_ledger as ledger, opportunities as pool, research_evidence
 
 
@@ -18,9 +19,7 @@ def _ratio(model):
     if not model:
         return None, "缺少三情景"
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise ImportError
+        core = require_core("reward_risk", loader=import_module)
         prices = [model["bear"]["target"], model["current"], model["bull"]["target"]]
         return core.reward_risk([format(Decimal(v), "f") for v in prices]), None
     except (ImportError, AttributeError, OSError):

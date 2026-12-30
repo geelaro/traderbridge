@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from api.services.native_amounts import fixed, negated
 from api.services.wealth import ledger_digest
+from api.services.native_core import require_core
 from data import account_ledger as ledger, company_prices, funds, holdings, wealth_archive
 from utils.sectors import get_sector
 
@@ -137,9 +138,7 @@ def report(path, cache, benchmark, start=None, end=None):
     else:
         issues.append("美元基准与估值币种不同，暂停比较")
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise RuntimeError("incompatible API")
+        core = require_core("sum_amounts", "portfolio_returns", "return_attribution", loader=import_module)
         nav = {d: core.sum_amounts([(negated if r["kind"] == "debt" else fixed)(r["value"])
                                     for r in marks[d]]) for d in days}
         flows = {day: core.sum_amounts(legs) for day, legs in external.items()}

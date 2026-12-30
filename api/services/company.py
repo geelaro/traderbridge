@@ -1,12 +1,12 @@
 """Company dossier assembled only from evidence visible at the requested cutoff."""
 from datetime import datetime, timedelta
-from importlib import import_module
 
 import exchange_calendars as xcals
 from fastapi import HTTPException
 
 from api.services import evidence
 from api.services.card_valuations import implied_growth
+from api.services.native_core import CoreUnavailable, require_core
 from data import company_prices, research_evidence
 
 HORIZONS = (5, 20, 60)
@@ -82,11 +82,8 @@ def report(path, day, minute, asset, period, benchmark, writable):
         if obs["event_key"] == period:
             sections[obs["section"]].append(row)
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not all(callable(getattr(core, k, None))
-                                            for k in ("pe_rank", "event_returns", "earnings_gap")):
-            core = None
-    except (ImportError, OSError, AttributeError):
+        core = require_core("pe_rank", "event_returns", "earnings_gap", versioned=True)
+    except CoreUnavailable:
         core = None
     data.update(periods=periods, period=period, sections=sections, benchmark=benchmark,
                 engine=core.__version__ if core else None, valuation=None, reaction=None, gaps=[])
