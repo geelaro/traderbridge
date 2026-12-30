@@ -238,3 +238,29 @@ def test_unresolved_partial_gap_is_throttled(temp_cache):
         assert len(provider.get_daily("AAPL", "2025-01-06", "2025-01-08")) == 2
     src.fetch.assert_called_once()
     backup.fetch.assert_called_once_with("AAPL", "2025-01-07", "2025-01-07")
+
+
+def test_fragmented_cache_batches_internal_holes_without_replacing_neighbors(temp_cache):
+    days = pd.date_range("2025-01-13", "2025-01-17")
+    temp_cache.save("AAPL", bars(*days[::2]), source="seed")
+    src = source("sina_us", bars(*days, price=101))
+    backup = source("tencent", None)
+    provider = DataProvider(cache=temp_cache, sources=[src, backup])
+    result = provider.get_daily("AAPL", "2025-01-13", "2025-01-17")
+    assert result["Close"].tolist() == [100, 101, 100, 101, 100]
+    src.fetch.assert_called_once_with("AAPL", "2025-01-14", "2025-01-16")
+    backup.fetch.assert_not_called()
+
+
+def test_empty_batch_throttles_individual_gaps_and_respects_force_refresh(temp_cache):
+    days = pd.date_range("2025-01-13", "2025-01-17")
+    temp_cache.save("AAPL", bars(*days[::2]))
+    src = source("sina_us", pd.DataFrame())
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    assert len(provider.get_daily("AAPL", "2025-01-13", "2025-01-17")) == 3
+    assert len(provider.get_daily("AAPL", "2025-01-13", "2025-01-15")) == 2
+    src.fetch.assert_called_once_with("AAPL", "2025-01-14", "2025-01-16")
+    src.fetch.return_value = bars(*days)
+    provider.get_daily("AAPL", "2025-01-14", "2025-01-14", True)
+    assert len(provider.get_daily("AAPL", "2025-01-13", "2025-01-17")) == 4
+    assert src.fetch.call_count == 2

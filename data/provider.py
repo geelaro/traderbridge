@@ -195,21 +195,36 @@ class DataProvider:
                         del self._misses[key]
 
         changed = False
-        for gap_start, gap_end in gaps:
-            key = (sym, gap_start, gap_end)
-            if not force_refresh and self._recent_miss(key):
-                continue
-            if self._fill_gap(sym, gap_start, gap_end, force_refresh):
+        for batch in self._gap_batches(sym, gaps, start, end, force_refresh):
+            if self._fill_gaps(sym, batch, cached, force_refresh):
                 changed = True
         if changed or cached is None:
             return self._load_from_cache(sym, start, end)
         return cached
 
-    def _fill_gap(self, sym, start, end, force_refresh):
-        """Try each adapter at most once per gap. Earlier sources win ties."""
+    def _gap_batches(self, sym, gaps, start, end, force_refresh):
+        """Batch interior holes. Keep pre-listing history and fresh tails independent."""
+        interior = []
+        for left, right in gaps:
+            skip = not force_refresh and self._recent_miss((sym, left, right))
+            if not skip and left != start and right != end:
+                interior.append((left, right))
+                continue
+            # Do not span a throttled gap with another request.
+            if interior:
+                yield interior
+                interior = []
+            if not skip:
+                yield [(left, right)]
+        if interior:
+            yield interior
+
+    def _fill_gaps(self, sym, pending, cached, force_refresh):
+        """Try each adapter at most once per batch. Earlier sources win ties."""
         calendar = _get_calendar(classify_symbol(sym))
-        pending = [(start, end)]
-        covered = pd.DatetimeIndex([])
+        start, end = pending[0][0], pending[-1][1]
+        covered = cached.loc[start:end].index if len(pending) > 1 else pd.DatetimeIndex([])
+        initial_size = len(covered)
         priorities = iter(self.list_sources(sym))
         while pending:
             # One bounding request even if many isolated bars failed validation.
@@ -236,7 +251,7 @@ class DataProvider:
                     self._misses.move_to_end(key)
                     if len(self._misses) > _MAX_GAP_MISSES:
                         self._misses.popitem(last=False)
-        return bool(len(covered))
+        return len(covered) > initial_size
 
     def _recent_miss(self, key):
         with self._miss_lock:
