@@ -13,7 +13,7 @@ import time
 from collections import OrderedDict
 from datetime import datetime
 from threading import Lock
-from typing import List, Optional, Tuple
+from typing import Iterator, List, Optional, Tuple
 
 import pandas as pd
 
@@ -319,7 +319,7 @@ class DataProvider:
         return uncovered(cached.index, start, end, calendar, allow_tail_lag=True)
 
     def _fetch_from_sources(
-        self, symbol: str, start: str, end: str, *, bypass_cooldown: bool, priorities,
+        self, symbol: str, start: str, end: str, *, bypass_cooldown: bool, priorities: Iterator[str],
     ) -> Tuple[pd.DataFrame, Optional[str]]:
         """Try sources in priority order; return (df, actual_source_name).
 
@@ -335,7 +335,6 @@ class DataProvider:
         swallowed by an unrelated recent failure's cooldown window. Ordinary
         gap-fill/incremental fetches still respect cooldown normally.
         """
-        market = classify_symbol(symbol)
         for source_name in priorities:
             src = self._find_source_by_name(source_name)
             if src is None:
@@ -361,7 +360,7 @@ class DataProvider:
                 detail = df.attrs.get("source_error") if df is not None else None
                 logger.info("[%s] %s 未返回有效日线 (%s 至 %s)", symbol, source_name, start, end)
                 self._record_health(source_name, success=False, detail=detail or "empty result",
-                                    cooldown=market != "us" or bool(detail))
+                                    cooldown=bool(detail))
             except (ConnectionError, TimeoutError, OSError, ValueError, KeyError) as exc:
                 logger.warning("Source %s failed for %s", source_name, symbol)
                 self._record_health(source_name, success=False, detail=str(exc)[:200])

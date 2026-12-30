@@ -364,3 +364,27 @@ def test_yahoo_single_day_uses_exclusive_next_midnight(monkeypatch):
     assert sources.YahooChartSource().fetch("SPCX", "2025-01-15", "2025-01-15").empty
     params = session.get.call_args.kwargs["params"]
     assert params["period2"] - params["period1"] == 86400
+
+
+def test_empty_cn_history_does_not_block_next_symbol(temp_cache):
+    src = _GoodSource("sina")
+    prices = src.fetch("510300", "", "")
+    src.fetch = MagicMock(side_effect=[pd.DataFrame(), prices])
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    assert provider.get_daily("510300", "2025-01-06", "2025-01-07").empty
+    assert not is_in_cooldown(temp_cache, src.name)
+    assert len(provider.get_daily("510050", "2025-01-06", "2025-01-07")) == 2
+
+
+@pytest.mark.parametrize("symbol,adapter", [("510300", "SinaSource"), ("^VIX", "CBOEVixSource")])
+def test_daily_transport_failure_keeps_cooldown(temp_cache, monkeypatch, symbol, adapter):
+    import requests
+    from data import sources
+
+    session = MagicMock()
+    session.get.side_effect = requests.Timeout("timeout")
+    monkeypatch.setattr(sources, "_make_session", lambda: session)
+    src = getattr(sources, adapter)()
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    assert provider.get_daily(symbol, "2025-01-06", "2025-01-07").empty
+    assert is_in_cooldown(temp_cache, src.name)

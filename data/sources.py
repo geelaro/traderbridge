@@ -252,10 +252,11 @@ class SinaSource(DataSource):
         try:
             s = _make_session()
             r = s.get(self.URL, params=params, timeout=30)
+            r.raise_for_status()
             data = json.loads(r.text)
         except (requests.RequestException, json.JSONDecodeError, KeyError) as e:
             logger.warning("Sina fetch error for %s: %s", symbol, e)
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(e)
 
         if not data or not isinstance(data, list):
             return pd.DataFrame(columns=OHLCV_COLUMNS)
@@ -350,8 +351,10 @@ class AKShareSource(DataSource):
 
         except requests.RequestException as exc:
             logger.warning("akshare fetch failed for %s: %s", symbol, exc)
-        except Exception:
+            return _source_error(exc)
+        except Exception as exc:
             logger.exception("akshare fetch failed for %s", symbol)
+            return _source_error(exc)
 
         return pd.DataFrame(columns=OHLCV_COLUMNS)
 
@@ -584,17 +587,17 @@ class CBOEVixSource(DataSource):
             r.raise_for_status()
         except requests.RequestException as e:
             logger.warning("CBOE fetch error for %s: %s", symbol, e)
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(e)
 
         try:
             df = pd.read_csv(io.StringIO(r.text))
         except Exception as e:
             logger.warning("CBOE parse error for %s: %s", symbol, e)
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(e)
 
         if not {"DATE", "OPEN", "HIGH", "LOW", "CLOSE"}.issubset(df.columns):
             logger.warning("CBOE: unexpected columns %s", list(df.columns))
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(ValueError("unexpected CBOE columns"))
 
         df["date"] = pd.to_datetime(df["DATE"], format="%m/%d/%Y", errors="coerce")
         df = df.dropna(subset=["date"]).set_index("date").sort_index()
