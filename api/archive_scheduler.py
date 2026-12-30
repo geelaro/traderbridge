@@ -19,6 +19,7 @@ from utils.market_calendar import latest_close
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 logger = get_logger("daily_archive")
+_RETRY_MINUTES = (1, 5, 15)
 
 
 def due_slot(now):
@@ -27,7 +28,9 @@ def due_slot(now):
     return slot if local >= slot else slot - timedelta(days=1)
 
 
-def run(day, *, replace=False):
+def run(day, *, replace=False) -> bool:
+    """Return False on a valuation exception. Existing or ineligible days are complete."""
+    valuation_ok = True
     with closing(CacheManager()) as cache:
         try:
             result = archive(get_config(), day, cache,
@@ -39,14 +42,16 @@ def run(day, *, replace=False):
                     if archive_close(path, cache.db_path, day):
                         logger.info("%s 已归档分户收盘估值", day)
             except Exception:
+                valuation_ok = False
                 logger.warning("%s 本地财富估值归档失败，请核对账本与行情缓存", day)
         if result is None:
             logger.info("%s 已归档，跳过", day)
-            return
+            return valuation_ok
         count, gaps = result
         logger.info("%s 归档完成，%d 条策略信号，数据库 %s", day, count, cache.db_path)
         if gaps:
             logger.warning("%s 归档存在缺口 %s", day, gaps)
+        return valuation_ok
 
 
 def check_briefings(now, destination, previous):
@@ -65,23 +70,52 @@ def check_briefings(now, destination, previous):
 
 
 def schedule(stop):
-    last = None
+    slot = None
     destination = os.getenv("TRADERBRIDGE_BRIEFING_AUDIT_TARGET")
     previous = None
     while not stop.is_set():
         now = datetime.now(BEIJING)
         if destination:
             previous = check_briefings(now, destination, previous)
-        slot = due_slot(now)
-        upcoming = slot + timedelta(days=1)
-        if slot != last:
+            if stop.is_set():
+                return
+            now = datetime.now(BEIJING)
+
+        current = due_slot(now)
+        if current != slot:
+            slot = current
+            upcoming = slot + timedelta(days=1)
+            next_attempt = now
+            delays = iter(_RETRY_MINUTES)
+
+        if next_attempt is not None and now >= next_attempt:
             try:
-                run(latest_close(slot))
+                day = latest_close(slot)
+                if stop.is_set():
+                    return
+                failed = run(day) is False
             except Exception:
                 logger.exception("%s 归档失败", slot)
-            last = slot
-            logger.info("下次归档 %s", upcoming.isoformat())
-        stop.wait(min(60, max(0, (upcoming - datetime.now(BEIJING)).total_seconds())))
+                failed = True
+            now = datetime.now(BEIJING)
+            next_attempt = None
+            if failed:
+                delay = next(delays, None)
+                if delay is not None:
+                    retry = now + timedelta(minutes=delay)
+                    if retry < upcoming:
+                        next_attempt = retry
+                        logger.warning("%s 归档将在 %s 重试", slot, retry.isoformat())
+                else:
+                    logger.error("%s 归档重试已耗尽，请检查日志并按需手动补录", slot)
+            if next_attempt is None:
+                logger.info("下次归档 %s", upcoming.isoformat())
+        else:
+            now = datetime.now(BEIJING)
+
+        # Keep receipt checks running during backoff. Event.wait wakes on shutdown.
+        wake = next_attempt or upcoming
+        stop.wait(min(60, max(0, (wake - now).total_seconds())))
 
 
 def supervise(stop):
@@ -96,6 +130,9 @@ def supervise(stop):
         except sqlite3.OperationalError as exc:
             if "locked" not in str(exc):
                 logger.exception("无法启动每日归档")
+        except Exception:
+            logger.exception("归档调度异常，释放锁后重新启动")
+        if not stop.is_set():
             stop.wait(15)
 
 
