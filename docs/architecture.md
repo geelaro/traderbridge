@@ -109,6 +109,16 @@ live_trader.py -> strategy/signal_scanner.py + strategy/signal_gate.py
 3. [今日服务](../api/services/today_load.py)复用计算结果和策略回放。正常实例在启动后异步预热，可用 `TRADERBRIDGE_TODAY_WARMUP=0` 关闭。[TodayStore](../api/services/today_store.py) 在主库旁的 `.today-cache/<主库文件名>/` 保存可重建的检查点，不替代账本、风险快照或每日归档。
 4. `live_trader.py` 独立装配交易适配器。正常委托由 `live/order_manager.py` 提交，紧急路径在 `live/kill_switch.py`。本机手动暂停工具使用模拟券商，不提供网页交易入口。
 
+#### 行情缓存与补缺
+
+- 同一 `DataProvider` 实例内，[日线请求协调器](../data/daily_requests.py)按规范化标的、起止日期和刷新模式合并并发请求。每个调用方获得独立的数据副本。同一标的的其他区间等写入完成后重新检查覆盖范围，不同标的可并行。
+- [覆盖检查](../data/market_coverage.py)按交易日历识别缺少的历史前缀、中间交易日和尾部。美股与 A 股日线截至最近已收盘的交易日，包含提前收盘的情况。日历不可用时使用日期间隔和星期规则，无法保证识别单日缺口或当天是否已经收盘。
+- 首尾缺口分开请求，避免上市前空数据影响最新行情。连续待补的内部缺口合并请求，保留已缓存的有效记录。[日线校验](../data/quality.py)排除非有限值、价格越界和负成交量，同日重复记录保留最后一条有效值。主源不完整时按优先级补齐，每行保存实际来源。所有来源都缺失的日期留空，不插值。
+- 空结果按标的和缺口区间在实例内限频 15 分钟，最多记录 1,024 个区间。传输等数据源故障单独记录在 SQLite，冷却状态跨实例生效。`force_refresh=True` 绕过冷却并清除相交的限频记录，失败时仍可读到有效的旧缓存。
+- [实时数据](../data/realtime.py)按信息源合并进程内的并发请求，成功后默认缓存 60 秒。重置缓存前已发出的请求不能回填新缓存。VIX 缺少有效盘中报价时尝试备用接口，仍不可用则返回 `None`，由调用方明确标记日终数据。实时值不写入历史日线。
+
+离线回归覆盖[日线请求与来源](../tests/test_market_requests.py)、[数据源健康状态](../tests/test_source_health.py)和[实时行情](../tests/test_realtime.py)。
+
 ### 组合回测与成交记账
 
 [组合引擎](../engine/portfolio.py)组织交易日、策略、资金分配和信号检查。[撮合模型](../engine/execution.py)决定成交时点、价格和数量。[组合记账](../engine/portfolio_accounting.py)更新现金、持仓和交易记录。加载撮合模型无需启动参数优化或绘图模块。
