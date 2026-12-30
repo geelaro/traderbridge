@@ -119,6 +119,13 @@ live_trader.py -> strategy/signal_scanner.py + strategy/signal_gate.py
 
 离线回归覆盖[日线请求与来源](../tests/test_market_requests.py)、[数据源健康状态](../tests/test_source_health.py)和[实时行情](../tests/test_realtime.py)。
 
+### 回测窗口和参数搜索
+
+- [回测窗口](../engine/windows.py)统一单标的、组合和参数搜索的起止日期。原始日线先裁剪再计算指标，策略输出按日期再次裁剪。例如周三截止时，周五标记的未完成周线不能参与成交、估值或评分。日期必须递增且唯一。
+- [滚动验证](../engine/optimize.py)只读取一次标的日线，截止于最后一个完整测试窗口。每个训练集和样本外测试集单独预热，测试从训练结束后的下一个工作日起取实际行情。相邻测试窗口按最初的日期计算周年边界，避免闰日重复。跨窗口只结转资金，保持原有平仓规则。
+- [MACD/KDJ 网格](../engine/grid_indicators.py)在同一窗口及频率下复用交叉信号和 ATR。SPY 突破策略按均线周期共享预热行情，缺失时暂停该组开仓，下一窗口重试。评分只保留请求的前 N 名，同分按参数声明顺序排列。
+- [可选 Rust 日线后端](../native/daily_grid/README.md)按批传递完整历史，沿用 TBG1 协议。默认训练与样本外回测都使用 Python。日期边界和跨后端差分检查见[窗口测试](../tests/test_backtest_windows.py)及[网格测试](../tests/test_daily_grid.py)。
+
 ### 组合回测与成交记账
 
 [组合引擎](../engine/portfolio.py)组织交易日、策略、资金分配和信号检查。[撮合模型](../engine/execution.py)决定成交时点、价格和数量。[组合记账](../engine/portfolio_accounting.py)更新现金、持仓和交易记录。加载撮合模型无需启动参数优化或绘图模块。
