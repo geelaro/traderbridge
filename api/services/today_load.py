@@ -185,6 +185,14 @@ _active = {}
 _lock = Lock()
 
 
+def discard_history(provider):
+    """Release only the retiring provider's verified frames and replay data."""
+    with _lock:
+        for key, history in list(_histories.items()):
+            if history.provider is provider:
+                del _histories[key]
+
+
 @contextmanager
 def today_load(section, config, day, provider, *, stop=None):
     # Only join different sections launched together. A repeat of the same
