@@ -70,6 +70,11 @@ jobs:
           tests/test_cache_migrations.py tests/web/test_audit_reads.py
           tests/web/test_today_load.py tests/web/test_today_incremental.py
           tests/web/test_today_persistence.py
+      - name: Check archive recovery and dashboard shutdown
+        run: >-
+          pipenv run pytest -q --durations=5
+          tests/test_archive_recovery.py tests/test_daily_archive.py
+          tests/web/test_background_lifecycle.py tests/test_sandbox_api.py
       - name: Check ledger migrations, restore compatibility and SQLite query budgets
         run: >-
           pipenv run pytest -q --durations=5
