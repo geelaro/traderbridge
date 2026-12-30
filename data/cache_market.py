@@ -8,6 +8,7 @@ import pandas as pd
 
 from .cache_base import _CacheBase
 from .protocol import OHLCV_COLUMNS
+from .market_coverage import uncovered
 
 
 class OhlcvCache(_CacheBase):
@@ -143,35 +144,7 @@ class OhlcvCache(_CacheBase):
                 """,
                 [symbol.upper(), req_start, req_end],
             ).fetchall()
-        cached_dates = [pd.Timestamp(row[0]).normalize() for row in rows]
-
-        if not cached_dates:
-            return [(req_start, req_end)]
-
-        gaps: List[Tuple[str, str]] = []
-        first = cached_dates[0]
-        if req_start_ts < first:
-            gap_end = first - pd.Timedelta(days=1)
-            if req_start_ts <= gap_end:
-                gaps.append((str(req_start_ts.date()), str(gap_end.date())))
-
-        prev = first
-        for current in cached_dates[1:]:
-            # 7-day threshold tolerates long-weekend / holiday clusters
-            # (Fri → following Wed = 5 days, Christmas-NYE gap = 6 days).
-            # Anything beyond that is a real missing window worth re-fetching.
-            if (current - prev).days > 7:
-                gap_start = prev + pd.Timedelta(days=1)
-                gap_end = current - pd.Timedelta(days=1)
-                if gap_start <= gap_end:
-                    gaps.append((str(gap_start.date()), str(gap_end.date())))
-            prev = current
-
-        last = cached_dates[-1]
-        if req_end_ts > last:
-            gap_start = last + pd.Timedelta(days=1)
-            if gap_start <= req_end_ts:
-                gaps.append((str(gap_start.date()), str(req_end_ts.date())))
+        gaps = uncovered([row[0] for row in rows], req_start, req_end)
 
         if len(gaps) <= 1:
             return gaps
