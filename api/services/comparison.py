@@ -8,7 +8,7 @@ import sqlite3
 
 from fastapi import HTTPException
 
-from analysis.budget import _label
+from analysis.budget import normalize_label
 from api.schemas.briefings import SGT
 from api.services import budget, decisions, opportunities
 from api.services.native_core import require_core
@@ -36,8 +36,8 @@ def _labels(state, symbol):
         if held:
             items.append(held)
     for item in items:
-        names.add("行业 · " + _label(item["industry"]))
-        names.update("因子 · " + _label(f) for f in item["factors"])
+        names.add("行业 · " + normalize_label(item["industry"]))
+        names.update("因子 · " + normalize_label(f) for f in item["factors"])
     return sorted(names)
 
 
