@@ -115,3 +115,21 @@ def test_query_failure_releases_own_snapshot(temp_cache):
     assert not temp_cache.conn.in_transaction
     temp_cache.record_alert("risk_light", {})
     assert build_alert_history(temp_cache, 3, None, 1)["total"] == 1
+
+
+def test_operations_counts_use_all_recent_events_and_one_snapshot(temp_cache):
+    from api.services.operations import build_operations
+
+    with temp_cache.write_transaction():
+        temp_cache.conn.execute(
+            "INSERT INTO ops_log(ts, event) VALUES(datetime('now','localtime','-2 days'), 'risk_reject')"
+        )
+        for i in range(60):
+            temp_cache.log_ops(("risk_reject", "gate_reject", "started")[i % 3], detail=str(i))
+    with reads(temp_cache) as statements:
+        overview = build_operations({}, date.today(), None, temp_cache, days=7)
+    assert len([q for q in statements if "FROM ops_log" in q]) == 2
+    assert len(overview["ops"]) == 50
+    assert overview["ops"][0]["detail"] == "59"
+    assert overview["total_24h"] == 60
+    assert overview["reject_24h"] == 40

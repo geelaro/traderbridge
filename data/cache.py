@@ -27,6 +27,20 @@ class OpsLogger(_CacheBase):
             )
             self._commit()
 
+    def operations_overview(self, limit: int = 50) -> tuple[list[dict], int, int]:
+        """Return the latest events and independent 24-hour counts on the same snapshot."""
+        with self._read_snapshot() as db:
+            rows = db.execute(
+                """SELECT ts, source, level, event, symbol, detail, value
+                   FROM ops_log ORDER BY ts DESC, rowid DESC LIMIT ?""", (limit,),
+            ).fetchall()
+            total, rejected = db.execute(
+                """SELECT COUNT(*), COUNT(CASE WHEN event IN ('gate_reject','risk_reject') THEN 1 END)
+                   FROM ops_log WHERE ts >= datetime('now','localtime','-24 hours')"""
+            ).fetchone()
+        columns = ("ts", "source", "level", "event", "symbol", "detail", "value")
+        return [dict(zip(columns, row)) for row in rows], total, rejected
+
 
 class MetadataStore(_CacheBase):
     """Application metadata that is not live operational risk state."""
