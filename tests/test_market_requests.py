@@ -86,3 +86,78 @@ def test_cn_alias_and_session_close_are_consistent(temp_cache, monkeypatch):
         call("SH510300", "2025-01-06", "2025-01-06"),
         call("SH510300", "2025-01-07", "2025-01-07"),
     ]
+
+
+def test_concurrent_forced_refresh_shares_fetch_but_not_mutable_frames(temp_cache, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, Future
+    from threading import Event
+    import data.daily_requests as requests
+
+    started, joined = Event(), Event()
+
+    class TrackedFuture(Future):
+        def result(self, timeout=None):
+            if not self.done():
+                joined.set()
+            return super().result(timeout=timeout)
+
+    def load(*args):
+        started.set()
+        assert joined.wait(5)
+        return bars("2025-01-06")
+
+    monkeypatch.setattr(requests, "Future", TrackedFuture)
+    src = source("sina", None)
+    src.fetch.side_effect = load
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(provider.get_daily, "510300", "2025-01-06", "2025-01-06", True)
+        assert started.wait(5)
+        second = pool.submit(provider.get_daily, " sh510300 ", "2025-01-06", "2025-01-06", True)
+        a, b = first.result(5), second.result(5)
+    assert src.fetch.call_count == 1
+    a.loc[:, "Close"] = 0
+    assert b["Close"].iloc[0] == 100
+    assert provider.get_daily("510300", "2025-01-06", "2025-01-06")["Close"].iloc[0] == 100
+
+
+def test_overlapping_windows_recheck_coverage_while_other_symbols_run(temp_cache):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, release = Event(), Event()
+
+    def fetch(symbol, start, end):
+        if symbol == "AAPL" and start == "2025-01-06":
+            started.set()
+            assert release.wait(5)
+        return bars("2025-01-06", "2025-01-07", "2025-01-08")
+
+    src = source("tencent", None)
+    src.fetch.side_effect = fetch
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    with ThreadPoolExecutor(3) as pool:
+        first = pool.submit(provider.get_daily, "AAPL", "2025-01-06", "2025-01-07")
+        assert started.wait(5)
+        overlap = pool.submit(provider.get_daily, "AAPL", "2025-01-06", "2025-01-08")
+        try:
+            other = pool.submit(provider.get_daily, "MSFT", "2025-01-06", "2025-01-07")
+            assert len(other.result(5)) == 2
+        finally:
+            release.set()
+        assert len(first.result(5)) == 2 and len(overlap.result(5)) == 3
+    assert src.fetch.call_args_list[-1] == call("AAPL", "2025-01-08", "2025-01-08")
+    assert src.fetch.call_count == 3
+
+
+def test_failed_cache_write_does_not_poison_next_request(temp_cache, monkeypatch):
+    import pytest
+
+    src = source("tencent", bars("2025-01-06"))
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    with monkeypatch.context() as patch:
+        patch.setattr(temp_cache, "save", MagicMock(side_effect=OSError("disk")))
+        with pytest.raises(OSError, match="disk"):
+            provider.get_daily("AAPL", "2025-01-06", "2025-01-06")
+    assert len(provider.get_daily("AAPL", "2025-01-06", "2025-01-06")) == 1
+    assert src.fetch.call_count == 2

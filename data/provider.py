@@ -18,6 +18,7 @@ from typing import List, Optional, Tuple
 import pandas as pd
 
 from .cache import CacheManager
+from .daily_requests import DailyRequests
 from .market_coverage import uncovered
 from .protocol import (
     OHLCV_COLUMNS,
@@ -127,6 +128,7 @@ class DataProvider:
             AKShareSource(),
         ]
         # Throttle only the exact missing interval, never a whole symbol.
+        self._requests = DailyRequests()
         self._misses = OrderedDict()
         self._miss_lock = Lock()
         # Deduplicate cross-source drift warnings — only warn once per
@@ -178,6 +180,11 @@ class DataProvider:
         if start > end:
             return pd.DataFrame(columns=OHLCV_COLUMNS)
 
+        return self._requests.run(
+            sym, (start, end, force_refresh), lambda: self._daily_window(sym, start, end, force_refresh)
+        )
+
+    def _daily_window(self, sym, start, end, force_refresh):
         cached = None if force_refresh else self._load_from_cache(sym, start, end)
         gaps = self._find_gaps(sym, start, end, force_refresh, cached)
         if force_refresh:
