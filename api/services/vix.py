@@ -66,16 +66,16 @@ def _portfolio(path):
     if not path.exists():
         return dict(issues=["尚未登记账户"], positions=[], accounts=[])
     with ledger.transaction(path) as db:
-        state = budget._state(db)
-        accounts = ledger.accounts(db)
-        saved = ledger.wealth_version(db)
+        snapshot = budget.read_snapshot(db)
+    state = snapshot.state
+    accounts = snapshot.wealth.book["accounts"]
+    value = snapshot.wealth.confirmed_result
     report = state["report"]
     issues = list(report["issues"])
     result = dict(issues=issues, accounts=[], positions=[], budget=state["version"],
                   wealth=state["wealth_version"], limits=report["limits"])
-    if not saved or not report["limits"]:
+    if not value or not report["limits"]:
         return result
-    value = json.loads(saved["snapshot"])["result"]
     lines = [r for r in value["lines"] if r["eligible"]]
     if value["base"] != "USD" or any(r["currency"] != "USD" or r["kind"] == "investment" for r in lines):
         issues.append("模拟仅支持美元直接持仓")

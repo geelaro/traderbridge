@@ -1,6 +1,7 @@
 """Value one consistent account snapshot and retain each confirmed household plan."""
 import json
 import sqlite3
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -42,7 +43,18 @@ def _net_cash(balances):
         raise HTTPException(503, "自动估值需要兼容的 pios_core 和有效的资金余额") from exc
 
 
-def _book(db, *, automatic=False):
+@dataclass(frozen=True)
+class BookSnapshot:
+    """Current book and its last confirmation, read in the same transaction."""
+    book: dict
+    confirmed_plan: dict | None
+    confirmed_result: dict | None
+
+    def current_value(self):
+        return _value(self.book, self.book["plan"])
+
+
+def read_book(db, *, automatic=False) -> BookSnapshot:
     accounts = ledger.accounts(db) if db else []
     ids = [a["id"] for a in accounts]
     movements = ledger.fund_rows(db) if db else []
@@ -109,17 +121,22 @@ def _book(db, *, automatic=False):
         if row["kind"] == "split":
             splits.setdefault(row["symbol"], []).append([row["id"], row["cancelled"]])
     saved = json.loads(latest["snapshot"]) if latest else {}
-    plan = json.loads(latest["plan"]) if latest else None
-    if plan:
+    confirmed = json.loads(latest["plan"]) if latest else None
+    plan = confirmed
+    if confirmed:
+        # Split adjustments invalidate current marks only. Historical reports
+        # must retain the exact prices the owner confirmed.
+        plan = dict(confirmed, prices=confirmed.get("prices", {}).copy())
         previous = saved.get("splits", {})
         for symbol in previous.keys() | splits.keys():
             if previous.get(symbol) != splits.get(symbol):
                 plan["prices"].pop(symbol, None)
-    return dict(trade_days=trade_days, accounts=accounts, items=items, issues=issues, last_day=last_day,
+    book = dict(trade_days=trade_days, accounts=accounts, items=items, issues=issues, last_day=last_day,
                 revision=digest, version=version, currencies=funds.CURRENCIES,
                 plan=plan, splits=splits, ledger_revision=ledger_revision,
                 valuation_current=saved.get("ledger_revision") == ledger_revision,
                 saved_at=latest["created_at"] if latest else None)
+    return BookSnapshot(book, confirmed, saved.get("result"))
 
 
 def _value(book, plan, *, close_day=None):
@@ -137,17 +154,17 @@ def overview(path, version=None):
         raise HTTPException(404, "没有该财富战略版本")
     if path.exists():
         with ledger.transaction(path) as db:
-            book = _book(db)
+            snapshot = read_book(db)
     else:
-        book = _book(None)
-    return dict(**book, result=_value(book, book["plan"]))
+        snapshot = read_book(None)
+    return dict(**snapshot.book, result=snapshot.current_value())
 
 
 def preview(path, proposal):
     if not path.exists():
         raise HTTPException(409, "请先登记账户")
     with ledger.transaction(path) as db:
-        book = _book(db)
+        book = read_book(db).book
     if proposal.revision != book["revision"]:
         raise HTTPException(409, "账本或设置已变化，请刷新")
     plan = proposal.plan.model_dump(mode="json")
@@ -165,7 +182,7 @@ def preview(path, proposal):
 def confirm(path, token):
     revision, plan, snapshot = local_actions.consume(("wealth", path), token)
     with ledger.transaction(path, write=True) as db:
-        book = _book(db)
+        book = read_book(db).book
         if revision != book["revision"] or snapshot["result"] != _value(book, plan):
             raise HTTPException(409, "账本或设置已变化，请重新预览")
         version = ledger.save_wealth(db, json.dumps(plan, ensure_ascii=False),
@@ -178,9 +195,9 @@ def automatic(path, cache, session=None):
     close = (session or latest_close(datetime.now(timezone.utc))).isoformat()
     if path.exists():
         with ledger.transaction(path) as db:
-            book = _book(db, automatic=True)
+            book = read_book(db, automatic=True).book
     else:
-        book = _book(None)
+        book = read_book(None).book
     saved = book["plan"] or {}
     base = saved.get("base", "USD")
     day = max(close, book["last_day"], saved.get("day", ""))
@@ -222,6 +239,6 @@ def archive_close(path, cache, session):
             or not any(use == "invest" for use in snapshot["plan"]["scope"].values())):
         return False
     with ledger.transaction(path) as db:
-        if _book(db)["revision"] != snapshot["revision"]:
+        if read_book(db).book["revision"] != snapshot["revision"]:
             return False
         return wealth_archive.record(path, snapshot)

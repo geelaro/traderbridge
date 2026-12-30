@@ -11,16 +11,21 @@ from api.services import budget, local_actions, opportunities
 from data import account_ledger as ledger, opportunities as pool, research_evidence
 
 
-def _context(db, source, asset, horizon, *, latest_only=False, state=None):
+def decision_context(db, source, asset, horizon, *, latest_only=False, state=None):
     now = datetime.now(SGT)
     cutoff = now.isoformat(timespec="microseconds")
     matches = pool.history(source, cutoff, latest_for=(asset, horizon))
     opportunity = matches[0] if matches else None
     if not opportunity or asset not in opportunities.ASSETS:
         raise HTTPException(404, "请先保存该期限的研究机会")
-    return _assemble(db, now, opportunity, state if state is not None else budget._state(db),
+    return _assemble(db, now, opportunity, state if state is not None else budget.read_snapshot(db).state,
                      research_evidence.read(source, cutoff),
                      latest_only=latest_only)
+
+
+def evaluate_opportunity(db, now, opportunity, state, refs):
+    """Use the comparison board's shared research and budget snapshot."""
+    return _effective(_assemble(db, now, opportunity, state, refs, latest_only=True))
 
 
 def _assemble(db, now, opportunity, state, refs, *, latest_only):
@@ -85,12 +90,19 @@ def _read(path, source, asset, horizon, *, latest_only=False):
     if not path.exists():
         raise HTTPException(409, "请先在真实持仓登记券商账户")
     with ledger.transaction(path) as db:
-        return _context(db, source, asset, horizon, latest_only=latest_only)
+        return decision_context(db, source, asset, horizon, latest_only=latest_only)
 
 
 def board(path, source, asset, horizon):
     ctx = _effective(_read(path, source, asset, horizon))
     del ctx["sizing"]
+    return ctx
+
+
+def approved_decision(db, source, asset, horizon, state):
+    ctx = decision_context(db, source, asset, horizon, latest_only=True, state=state)
+    if _effective(ctx)["effective"] != "approved":
+        raise HTTPException(409, "请先完成有效的六关审批")
     return ctx
 
 
@@ -136,7 +148,7 @@ def confirm(path, source, body):
     if approving != body.approve:
         raise HTTPException(409, "批准须由本人明确确认")
     with guarded_write(path, source) as db:
-        ctx = _context(db, source, action["asset_id"], action["horizon"], latest_only=True)
+        ctx = decision_context(db, source, action["asset_id"], action["horizon"], latest_only=True)
         current = _review(ctx, action)
         if current != saved:
             raise HTTPException(409, "关联数据已变化，请重新预览")

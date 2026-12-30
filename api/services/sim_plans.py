@@ -2,13 +2,12 @@
 from decimal import Decimal
 from datetime import datetime, timedelta
 from importlib import import_module
-import json
 
 from fastapi import HTTPException
 
 from api.schemas.briefings import SGT
 from api.schemas.sim_plans import Terms
-from api.services import decisions, local_actions, position_size, simulation_budget
+from api.services import budget, decisions, local_actions, position_size, simulation_budget
 from api.services.native_core import CoreUnavailable, require_core
 from data import account_ledger as ledger, simulation_reads
 
@@ -28,9 +27,11 @@ def _in_band(body, price):
 
 
 def evaluate_plan(db, source, body, plan_id=None, *, expected_versions=None):
-    ctx = decisions._context(db, source, body.asset_id, body.horizon, latest_only=True)
+    snapshot = budget.read_snapshot(db)
+    ctx = decisions.decision_context(db, source, body.asset_id, body.horizon,
+                                     latest_only=True, state=snapshot.state)
     capital, reservation = decisions.current_budget(ctx, body)
-    scope = json.loads(ledger.wealth_version(db)["plan"])["scope"]
+    scope = snapshot.wealth.confirmed_plan["scope"]
     if scope.get(body.account_id) != "invest":
         raise HTTPException(409, "请选择当前估值中的投资账户")
     decision = ctx["history"][0]["snapshot"]

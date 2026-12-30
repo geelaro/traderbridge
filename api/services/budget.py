@@ -1,5 +1,6 @@
 """Versioned budget snapshots and manual reservations in the owner's separate book."""
 import json
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
@@ -14,9 +15,21 @@ from data.asset_catalog import directory
 from utils.env import load_toml
 
 
-def _state(db, change=None):
-    book = wealth._book(db)
-    value = wealth._value(book, book["plan"])
+@dataclass(frozen=True)
+class BudgetSnapshot:
+    """Transaction-local inputs. Only state may enter a response or a saved budget."""
+    state: dict
+    wealth: wealth.BookSnapshot
+
+
+def read_snapshot(db, change=None) -> BudgetSnapshot:
+    assets = wealth.read_book(db)
+    return BudgetSnapshot(_evaluate(db, assets, change), assets)
+
+
+def _evaluate(db, assets, change):
+    book = assets.book
+    value = assets.current_value()
     last = ledger.budget_version(db) if db else None
     prior = json.loads(last["snapshot"]) if last else {}
     version = last["id"] if last else 0
@@ -52,8 +65,8 @@ def _state(db, change=None):
         if change and not release and not proposal:
             raise HTTPException(409, message)
         value = dict(value, issues=[*value["issues"], message], investable=None)
-    assets = directory(load_toml(local_actions.WATCHLIST), date.today())
-    symbols = {s: a["currency"] for s, a in assets.items() if a["eligible"] and a["currency"] != "XXX"}
+    watchlist = directory(load_toml(local_actions.WATCHLIST), date.today())
+    symbols = {s: a["currency"] for s, a in watchlist.items() if a["eligible"] and a["currency"] != "XXX"}
     report = evaluate(value, rules, pending, proposal, today, checked)
     cap = (rules or {}).get("volatility_cap")
     previous_cap = (prior.get("rules") or {}).get("volatility_cap")
@@ -80,11 +93,11 @@ def _state(db, change=None):
 
 def overview(path, version=None):
     if not path.exists() and version is None:
-        return _state(None)
+        return read_snapshot(None).state
     if path.exists():
         with ledger.transaction(path) as db:
             if version is None:
-                return _state(db)
+                return read_snapshot(db).state
             row = ledger.budget_version(db, version)
             if row:
                 return dict(json.loads(row["snapshot"]), saved_at=row["created_at"])
@@ -95,7 +108,7 @@ def preview(path, change):
     if not path.exists():
         raise HTTPException(409, "请先登记账户与估值")
     with ledger.transaction(path) as db:
-        state = _state(db, change)
+        state = read_snapshot(db, change).state
     token = local_actions.remember(("budget", path), (change, state))
     return dict(state, token=token)
 
@@ -103,7 +116,7 @@ def preview(path, change):
 def confirm(path, token):
     change, previewed = local_actions.consume(("budget", path), token)
     with ledger.transaction(path, write=True) as db:
-        state = _state(db, change)
+        state = read_snapshot(db, change).state
         if state != previewed:
             raise HTTPException(409, "预算结果已变化，请重新核对")
         if change.proposal and not state["report"]["allowed"]:

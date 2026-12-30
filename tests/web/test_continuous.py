@@ -162,3 +162,31 @@ def test_held_exposure_uses_review_quote_before_limit_check(ready):
     assert result["status"] == "over_limit"
     assert result["existing"] == "120.000000"
     assert result["quantity"] == 0
+
+
+def test_requests_read_one_valuation_each_and_confirm_on_writer(scenario, monkeypatch):
+    c, body = scenario
+    reads = []
+    original = continuous.ledger.wealth_version
+
+    def tracked(db, *args):
+        reads.append(db)
+        return original(db, *args)
+
+    monkeypatch.setattr(continuous.ledger, "wealth_version", tracked)
+    assert c.get(REVIEW, params=dict(asset_id=body["asset_id"], horizon="core")).is_success
+    assert len(reads) == 1
+    preview = c.post(REVIEW, json=body).json()
+    assert len(reads) == 2
+    transaction = continuous.ledger.transaction
+    writes = []
+
+    def tracked_transaction(path, **options):
+        writes.append(options.get("write", False))
+        return transaction(path, **options)
+
+    monkeypatch.setattr(continuous.ledger, "transaction", tracked_transaction)
+    response = c.post(REVIEW + "/confirm", json=dict(token=preview["token"]))
+    assert response.is_success, response.text
+    assert writes == [True]
+    assert len(reads) == len(set(reads)) == 3

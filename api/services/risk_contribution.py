@@ -59,15 +59,15 @@ def report(path, cache, *, disclosure=None):
     if not path.exists():
         raise HTTPException(409, "请先登记账户并确认财富估值")
     with ledger.transaction(path) as db:
-        state = budget._state(db)
-        saved = ledger.wealth_version(db)
-    if not saved:
+        snapshot = budget.read_snapshot(db)
+    state = snapshot.state
+    valuation = snapshot.wealth.confirmed_result
+    plan = snapshot.wealth.confirmed_plan
+    if not valuation:
         raise HTTPException(409, "请先确认财富估值")
     if disclosure and (disclosure.version != state["wealth_version"]
                        or disclosure.budget_version != state["version"]):
         raise HTTPException(409, "财富估值或风险预算版本已变化，请刷新分析")
-    valuation = json.loads(saved["snapshot"])["result"]
-    plan = json.loads(saved["plan"])
     account = state["report"]
     result = dict(wealth_version=state["wealth_version"], budget_version=state["version"],
                   day=valuation["day"], base=valuation["base"], investable=valuation["investable"],
