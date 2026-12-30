@@ -19,8 +19,6 @@ if __name__ == "__main__":
     from utils.bootstrap import setup_runtime
     setup_runtime()
 
-from utils.font import setup_chinese_font
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
@@ -341,6 +339,9 @@ def print_grid_results(results: list[OptResult], strategy_name: str):
 
 def plot_heatmap(results: list[OptResult], strategy_name: str, x_key: str, y_key: str):
     """2D heatmap for two-parameter interaction."""
+    from utils.font import setup_chinese_font
+    import matplotlib.pyplot as plt
+
     try:
         setup_chinese_font()
     except Exception:

@@ -8,7 +8,7 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("package", ["analysis", "data", "utils", "broker"])
+@pytest.mark.parametrize("package", ["analysis", "data", "utils", "broker", "engine"])
 def test_public_exports_match_type_checking_imports(package):
     module = import_module(package)
     tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
@@ -64,6 +64,21 @@ from strategy.signal_scanner import SignalScanner
 from strategy.signal_gate import SignalGate
 unneeded = {"data.provider", "data.cache", "data.sources", "utils.notify", "broker"}
 assert not unneeded.intersection(sys.modules), sorted(unneeded.intersection(sys.modules))
+"""
+    subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
+                   check=True, timeout=30)
+
+
+def test_execution_import_skips_research_and_plotting_stack():
+    code = """
+import sys
+from engine import ExecutionModel
+from engine.execution import ExecutionModel as Model
+assert ExecutionModel is Model
+unneeded = {"engine.trader", "engine.portfolio", "engine.optimize", "matplotlib", "data.provider"}
+assert not unneeded.intersection(sys.modules), sorted(unneeded.intersection(sys.modules))
+from engine import PortfolioBacktest, BacktestEngine, grid_search
+assert "matplotlib.pyplot" not in sys.modules
 """
     subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
                    check=True, timeout=30)
