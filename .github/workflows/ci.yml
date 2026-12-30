@@ -54,6 +54,11 @@ jobs:
         run: pipenv run check-core
       - name: Check the grid binary
         run: pipenv run python -c "from engine.daily_grid import require_binary; require_binary()"
+      - name: Check market data coverage, fallback and concurrent refreshes
+        run: >-
+          pipenv run pytest -q --durations=5
+          tests/test_market_requests.py tests/test_source_health.py
+          tests/test_provider.py tests/test_realtime.py tests/test_splits.py
       - name: Check ledger migrations, restore compatibility and SQLite query budgets
         run: >-
           pipenv run pytest -q --durations=5
