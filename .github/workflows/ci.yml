@@ -64,6 +64,12 @@ jobs:
           pipenv run pytest -q --durations=5
           tests/test_backtest_windows.py tests/test_optimize.py
           tests/test_daily_grid.py tests/test_golden.py
+      - name: Check dashboard SQLite reads, migrations and overlapping refreshes
+        run: >-
+          pipenv run pytest -q --durations=5
+          tests/test_cache_migrations.py tests/web/test_audit_reads.py
+          tests/web/test_today_load.py tests/web/test_today_incremental.py
+          tests/web/test_today_persistence.py
       - name: Check ledger migrations, restore compatibility and SQLite query budgets
         run: >-
           pipenv run pytest -q --durations=5

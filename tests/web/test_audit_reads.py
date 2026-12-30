@@ -133,3 +133,31 @@ def test_operations_counts_use_all_recent_events_and_one_snapshot(temp_cache):
     assert overview["ops"][0]["detail"] == "59"
     assert overview["total_24h"] == 60
     assert overview["reject_24h"] == 40
+
+
+def test_switch_query_work_does_not_grow_with_unrelated_alerts(temp_cache):
+    stamp = datetime.now().isoformat()
+    temp_cache.record_alert("kill_switch", {"reason": "manual"}, stamp)
+
+    def query_steps():
+        steps = 0
+
+        def progress():
+            nonlocal steps
+            steps += 1
+            return 0
+
+        temp_cache.conn.set_progress_handler(progress, 100)
+        try:
+            status = build_kill_switch_status(temp_cache)
+            assert len(status["history"]) == 1
+        finally:
+            temp_cache.conn.set_progress_handler(None, 0)
+        return steps
+
+    before = query_steps()
+    with temp_cache.conn as db:
+        db.executemany("INSERT INTO alert_history(ts,alert_type,payload) VALUES(?, 'other', '{}')",
+                       [(stamp,)] * 5000)
+    # Allow small differences between SQLite builds, but no scan of all 5,000 rows.
+    assert query_steps() <= before + 10
