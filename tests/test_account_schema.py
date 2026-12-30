@@ -1,5 +1,6 @@
 """Migration and logical restore checks using only disposable books."""
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -111,3 +112,38 @@ def test_mismatched_reservation_blocks_backup_and_restore(tmp_path):
     assert not vault.exists()
     with pytest.raises(ValueError, match="批准预算"):
         ledger_backup._verify_account_snapshot(snapshot)
+
+
+def test_unknown_target_cannot_advance_schema(tmp_path):
+    with ledger.transaction(tmp_path / "test.pios.db", create=True) as db:
+        with pytest.raises(ValueError, match="兼容"):
+            schema.upgrade(db, schema.LATEST + 1)
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(("corruption", "reason"), [
+    ("UPDATE pios_wealth SET plan='[]'", "财富战略"),
+    ("UPDATE pios_budgets SET snapshot='{}'", "预算引用"),
+])
+def test_validation_catches_corrupt_financial_versions(tmp_path, corruption, reason):
+    with ledger.transaction(tmp_path / "test.pios.db", create=True) as db:
+        _seed_plans(db, 1)
+        db.execute(corruption)
+        with pytest.raises(ValueError, match=reason):
+            validate_book(db)
+
+
+def test_unrelated_broken_foreign_key_rolls_back_table_rebuild(tmp_path):
+    path = tmp_path / "test.pios.db"
+    with ledger.transaction(path, create=True) as db:
+        _seed_plans(db, 1)
+        ledger.enable_stress(db)
+    # Simulate a damaged legacy book written with foreign keys disabled.
+    with closing(sqlite3.connect(path)) as legacy, legacy:
+        legacy.execute("PRAGMA foreign_keys=OFF")
+        legacy.execute("UPDATE pios_budgets SET wealth_id=999")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="引用不完整"):
+        with ledger.transaction(path, write=True) as db:
+            ledger.enable_multi(db)
+    assert path.read_bytes() == before

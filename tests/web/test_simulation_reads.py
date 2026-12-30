@@ -149,3 +149,19 @@ def test_no_json_extension_uses_legacy_filter(db):
     first = plan(legacy, reservation=7)
     plan(legacy, reservation=8)
     assert commitments(legacy, 7)[1] == [(first, 0, "1")]
+
+
+def test_pre_plan_book_has_no_commitments_or_history(db):
+    db.execute("PRAGMA query_only=ON")
+    assert commitments(db, 7) == ([], [])
+    assert simulation_reads.decision_history(db, 1) == []
+
+
+def test_corrupt_legacy_json_cannot_be_mistaken_for_missing_sqlite_support(db):
+    key = plan(db, reservation=7, multi=False)
+    db.execute("DROP INDEX pios_sim_reservation")
+    db.execute("UPDATE pios_sim_plans SET snapshot='broken' WHERE id=?", (key,))
+    with pytest.raises(sqlite3.OperationalError, match="malformed JSON"):
+        commitments(db, 7)
+    with pytest.raises(sqlite3.OperationalError, match="malformed JSON"):
+        ledger.enable_sim_plans(db)
