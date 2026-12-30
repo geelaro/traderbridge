@@ -161,3 +161,80 @@ def test_failed_cache_write_does_not_poison_next_request(temp_cache, monkeypatch
             provider.get_daily("AAPL", "2025-01-06", "2025-01-06")
     assert len(provider.get_daily("AAPL", "2025-01-06", "2025-01-06")) == 1
     assert src.fetch.call_count == 2
+
+
+def test_partial_source_fills_only_missing_dates_and_keeps_provenance(temp_cache):
+    primary = source("sina_us", bars("2025-01-06", "2025-01-08"))
+    backup = source("tencent", bars("2025-01-06", "2025-01-07", "2025-01-08", price=101))
+    last = source("yahoo_chart", None)
+    provider = DataProvider(cache=temp_cache, sources=[primary, backup, last])
+    result = provider.get_daily("AAPL", "2025-01-06", "2025-01-08")
+    assert result["Close"].tolist() == [100, 101, 100]
+    assert provider.get_daily("AAPL", "2025-01-06", "2025-01-08").equals(result)
+    primary.fetch.assert_called_once()
+    backup.fetch.assert_called_once_with("AAPL", "2025-01-07", "2025-01-07")
+    last.fetch.assert_not_called()
+    rows = temp_cache.conn.execute("SELECT source FROM ohlcv_daily WHERE symbol='AAPL' ORDER BY date")
+    assert [row[0] for row in rows] == ["sina_us", "tencent", "sina_us"]
+
+
+def test_disjoint_bad_rows_repaired_without_overwriting_good_rows(temp_cache):
+    frame = bars("2025-01-06", "2025-01-07", "2025-01-08")
+    frame.loc["2025-01-06", "Low"] = 101
+    frame["Volume"] = [1000, 0, float("inf")]
+    primary = source("sina_us", frame)
+    backup = source("tencent", bars("2025-01-06", "2025-01-07", price=101))
+    last = source("yahoo_chart", bars("2025-01-08", price=102))
+    provider = DataProvider(cache=temp_cache, sources=[primary, backup, last])
+    result = provider.get_daily("AAPL", "2025-01-06", "2025-01-08")
+    assert result["Close"].tolist() == [101, 100, 102]
+    assert result["Volume"].tolist() == [1000, 0, 1000]
+    backup.fetch.assert_called_once_with("AAPL", "2025-01-06", "2025-01-08")
+    last.fetch.assert_called_once_with("AAPL", "2025-01-08", "2025-01-08")
+
+
+def test_bad_adapter_and_missing_columns_fall_through(temp_cache):
+    primary = source("sina_us", None)
+    primary.supports.side_effect = ValueError("bad symbol")
+    backup = source("tencent", bars("2025-01-06").drop(columns="High"))
+    last = source("yahoo_chart", bars("2025-01-06"))
+    provider = DataProvider(cache=temp_cache, sources=[primary, backup, last])
+    assert len(provider.get_daily("AAPL", "2025-01-06", "2025-01-06")) == 1
+    primary.fetch.assert_not_called()
+    last.fetch.assert_called_once()
+
+
+def test_repair_corrupt_cache_and_ignore_bad_forced_replacement(temp_cache):
+    temp_cache.save("AAPL", bars("2025-01-06", "2025-01-07"))
+    with temp_cache.conn as db:
+        db.execute("UPDATE ohlcv_daily SET close=0 WHERE date='2025-01-07'")
+    src = source("tencent", bars("2025-01-07", price=101))
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    good = provider.get_daily("AAPL", "2025-01-06", "2025-01-07")
+    assert good["Close"].tolist() == [100, 101]
+    src.fetch.assert_called_once_with("AAPL", "2025-01-07", "2025-01-07")
+    bad = bars("2025-01-06", "2025-01-07")
+    bad["Close"] = ["malformed", "-10"]
+    src.fetch.return_value = bad
+    assert provider.get_daily("AAPL", "2025-01-06", "2025-01-07", True).equals(good)
+
+
+def test_duplicate_session_uses_last_valid_row_without_mutating_source(temp_cache):
+    frame = bars("2025-01-07", "2025-01-06", "2025-01-06", "2025-01-06")
+    frame.index = frame.index.tz_localize("Asia/Shanghai")
+    frame["Close"] = [100, 100, 101, 0]
+    before = frame.copy()
+    provider = DataProvider(cache=temp_cache, sources=[source("sina", frame)])
+    result = provider.get_daily("510300", "2025-01-06", "2025-01-07")
+    assert result["Close"].tolist() == [101, 100]
+    assert frame.equals(before)
+
+
+def test_unresolved_partial_gap_is_throttled(temp_cache):
+    src = source("sina_us", bars("2025-01-06", "2025-01-08"))
+    backup = source("tencent", pd.DataFrame())
+    provider = DataProvider(cache=temp_cache, sources=[src, backup])
+    for _ in range(2):
+        assert len(provider.get_daily("AAPL", "2025-01-06", "2025-01-08")) == 2
+    src.fetch.assert_called_once()
+    backup.fetch.assert_called_once_with("AAPL", "2025-01-07", "2025-01-07")

@@ -20,6 +20,7 @@ import pandas as pd
 from .cache import CacheManager
 from .daily_requests import DailyRequests
 from .market_coverage import uncovered
+from .quality import usable_daily
 from .protocol import (
     OHLCV_COLUMNS,
     SOURCE_PRIORITY,
@@ -198,22 +199,44 @@ class DataProvider:
             key = (sym, gap_start, gap_end)
             if not force_refresh and self._recent_miss(key):
                 continue
-            fetched, actual_source = self._fetch_from_sources(
-                sym, gap_start, gap_end, bypass_cooldown=force_refresh,
+            if self._fill_gap(sym, gap_start, gap_end, force_refresh):
+                changed = True
+        if changed or cached is None:
+            return self._load_from_cache(sym, start, end)
+        return cached
+
+    def _fill_gap(self, sym, start, end, force_refresh):
+        """Try each adapter at most once per gap. Earlier sources win ties."""
+        calendar = _get_calendar(classify_symbol(sym))
+        pending = [(start, end)]
+        covered = pd.DatetimeIndex([])
+        priorities = iter(self.list_sources(sym))
+        while pending:
+            # One bounding request even if many isolated bars failed validation.
+            fetched, source = self._fetch_from_sources(
+                sym, pending[0][0], pending[-1][1],
+                bypass_cooldown=force_refresh, priorities=priorities,
             )
             if fetched is None or fetched.empty:
-                with self._miss_lock:
+                break
+            if len(covered):
+                fetched = fetched.loc[~fetched.index.isin(covered)]
+                if fetched.empty:
+                    continue
+            self._check_cross_source_drift(sym, fetched, source)
+            self.cache.save(sym, fetched, source=source or "unknown")
+            covered = covered.union(fetched.index)
+            pending = uncovered(covered, start, end, calendar, allow_tail_lag=True)
+
+        if pending:
+            with self._miss_lock:
+                for left, right in pending:
+                    key = (sym, left, right)
                     self._misses[key] = time.monotonic()
                     self._misses.move_to_end(key)
                     if len(self._misses) > _MAX_GAP_MISSES:
                         self._misses.popitem(last=False)
-                continue
-            self._check_cross_source_drift(sym, fetched, actual_source)
-            self.cache.save(sym, fetched, source=actual_source or "unknown")
-            changed = True
-        if changed or cached is None:
-            return self._load_from_cache(sym, start, end)
-        return cached
+        return bool(len(covered))
 
     def _recent_miss(self, key):
         with self._miss_lock:
@@ -285,7 +308,7 @@ class DataProvider:
     def _load_from_cache(
         self, symbol: str, start: str, end: str
     ) -> pd.DataFrame:
-        return self.cache.load(symbol, start, end)
+        return usable_daily(self.cache.load(symbol, start, end))
 
     def _find_gaps(self, symbol, start, end, force, cached=None):
         if force:
@@ -296,7 +319,7 @@ class DataProvider:
         return uncovered(cached.index, start, end, calendar, allow_tail_lag=True)
 
     def _fetch_from_sources(
-        self, symbol: str, start: str, end: str, bypass_cooldown: bool = False,
+        self, symbol: str, start: str, end: str, *, bypass_cooldown: bool, priorities,
     ) -> Tuple[pd.DataFrame, Optional[str]]:
         """Try sources in priority order; return (df, actual_source_name).
 
@@ -313,19 +336,20 @@ class DataProvider:
         gap-fill/incremental fetches still respect cooldown normally.
         """
         market = classify_symbol(symbol)
-        priorities = SOURCE_PRIORITY.get(market, SOURCE_PRIORITY["default"])
-
         for source_name in priorities:
+            src = self._find_source_by_name(source_name)
+            if src is None:
+                continue
             if not bypass_cooldown and self._is_source_cooling_down(source_name):
                 logger.info("[%s] 数据源 %s 冷却中，跳过", symbol, source_name)
                 continue
-            src = self._find_source_by_name(source_name)
-            if src is None or not src.supports(symbol):
-                continue
-            logger.info("Fetching %s from %s (%s → %s)", symbol, source_name, start, end)
             try:
+                if not src.supports(symbol):
+                    continue
+                logger.info("Fetching %s from %s (%s → %s)", symbol, source_name, start, end)
                 df = src.fetch(symbol, start, end)
                 if df is not None and not df.empty:
+                    df = usable_daily(df)
                     df = df.loc[(df.index >= pd.Timestamp(start)) & (df.index <= pd.Timestamp(end))]
                 if df is not None and not df.empty:
                     logger.info("[%s] 从 %s 获取 %d 根日线，截至 %s", symbol, source_name,

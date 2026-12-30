@@ -5,6 +5,36 @@ from typing import Tuple
 import numpy as np
 import pandas as pd
 
+from .protocol import OHLCV_COLUMNS
+
+
+def usable_daily(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep valid daily bars without changing prices or shifting local dates."""
+    if df.empty:
+        return df
+    if not df.columns.equals(pd.Index(OHLCV_COLUMNS)):
+        df = df[OHLCV_COLUMNS]
+    if not isinstance(df.index, pd.DatetimeIndex):
+        raise ValueError("Expected dates in daily price index")
+    if df.index.tz is not None or not df.index.is_normalized or df.index.name != "date":
+        df = df.set_axis(df.index.tz_localize(None).normalize().rename("date"))
+    if not all(dtype.kind in "iuf" for dtype in df.dtypes):
+        df = df.apply(pd.to_numeric, errors="coerce")
+    values = df.to_numpy(dtype=float, na_value=np.nan)
+    opening, high, low, close, volume = values.T
+    valid = (
+        df.index.notna() & np.isfinite(values).all(axis=1)
+        & (volume >= 0) & (low > 0)
+        & (low <= opening) & (opening <= high)
+        & (low <= close) & (close <= high)
+    )
+    if not valid.all():
+        df = df.loc[valid]
+    if not df.index.is_unique:
+        df = df.loc[~df.index.duplicated(keep="last")]
+    return df if df.index.is_monotonic_increasing else df.sort_index()
+
+
 
 def flag_missing(df: pd.DataFrame) -> pd.DataFrame:
     """Add ``_missing`` column: True where any OHLCV column is NaN."""
