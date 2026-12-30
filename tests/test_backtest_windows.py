@@ -103,3 +103,16 @@ def test_spy_grid_shares_each_warmup_and_retries_failed_history_next_window(monk
             assert requests == [("2019-09-03", "2020-12-16"), ("2019-05-06", "2020-12-16")] * i
             if i == 1:
                 assert all(row.trades == 0 for row in rows if row.params["ma_period"] == 60)
+
+
+@pytest.mark.parametrize("name", sorted(optimize._STRATEGY_MAP))
+def test_appending_future_prices_never_rewrites_completed_signals(name, ohlcv):
+    """Check all registered default strategies at midweek and week close."""
+    strategy_cls = optimize._STRATEGY_MAP[name]
+    with patch.object(DataProvider, "get_daily", return_value=ohlcv):
+        full = strategy_cls().calculate_indicators(ohlcv.copy())
+        for cutoff in ("2020-12-16", "2020-12-18"):
+            prefix = strategy_cls().calculate_indicators(ohlcv.loc[:cutoff].copy())
+            closed = prefix.loc[:cutoff]
+            assert len(closed) > strategy_cls().min_bars
+            pd.testing.assert_frame_equal(closed, full.loc[:cutoff], check_exact=True)
