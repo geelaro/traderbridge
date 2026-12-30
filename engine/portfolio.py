@@ -567,8 +567,9 @@ class PortfolioBacktest:
                 return
 
         if self.max_gross_exposure > 0 and current_equity > 0:
+            # Gross exposure adds long and short notionals. Equity above stays signed.
             existing_exposure = sum(
-                s["position"] * s.get("last_price", 0) for s in state.leg_state.values()
+                abs(s["position"] * s.get("last_price", 0)) for s in state.leg_state.values()
             )
             if (existing_exposure + notional) / current_equity > self.max_gross_exposure:
                 self._reject(date_idx, sym, "总敞口上限",

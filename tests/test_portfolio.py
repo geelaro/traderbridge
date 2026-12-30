@@ -802,3 +802,28 @@ def test_repeated_runs_do_not_share_rejections_or_cooldowns(ohlcv):
     assert "AAA" not in bt._stop_dates
     assert first.rejections is not second.rejections
     assert first.rejections == second.rejections == previous
+
+
+def test_gross_limit_counts_short_holdings_at_absolute_value(monkeypatch):
+    from types import SimpleNamespace
+
+    dates = pd.bdate_range("2025-01-06", periods=5)
+    frame = pd.DataFrame(100., index=dates, columns=["Open", "High", "Low", "Close"])
+    provider = SimpleNamespace(get_daily=lambda *args, **kwargs: frame)
+    legs = [Leg("SHORT"), Leg("LONG")]
+    for leg, side, day in zip(legs, (-1, 1), (0, 2)):
+        strategy = SimpleNamespace(min_bars=0, long_only=False, calculate_indicators=lambda df: df,
+                                   entry_signal=lambda df, i, d=day, s=side: s if i == d else 0,
+                                   position_size=lambda *args: 20, check_exit=lambda *args, **kwargs: (False, ""))
+        monkeypatch.setattr(leg, "create_strategy", lambda strategy=strategy, **kwargs: strategy)
+
+    # NAV is 10,000. A short of 2,000 plus a long of 2,000 is 40% gross, 0% net.
+    def run(limit):
+        bt = PortfolioBacktest(legs, initial_capital=10000, commission_rate=0, slippage_pct=0,
+                               max_gross_exposure=limit)
+        return bt.run("2025-01-06", "2025-01-10", provider=provider)
+
+    assert [t.symbol for t in run(0.4).trades] == ["SHORT", "LONG"]
+    limited = run(0.3)
+    assert [t.symbol for t in limited.trades] == ["SHORT"]
+    assert limited.rejections[0]["reason"] == "总敞口上限"
