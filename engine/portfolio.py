@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from data import DataProvider
+from engine.windows import BacktestWindow
 from broker import OrderSide, OrderStatus
 from strategy import BaseStrategy, STRATEGY_MAP as _STRATEGY_MAP
 from engine.portfolio_accounting import PortfolioState, PortfolioTrade
@@ -251,8 +252,7 @@ class PortfolioBacktest:
         self._stop_dates = {}
         if end is None:
             end = date.today().isoformat()
-        start_ts = pd.Timestamp(start)
-        end_ts = pd.Timestamp(end)
+        window = BacktestWindow(start, end)
 
         # Warn if max_position_pct × num_legs leaves cash idle. Below 4 legs
         # at the 0.30 default, the portfolio cannot reach full deployment —
@@ -277,7 +277,7 @@ class PortfolioBacktest:
         if has_ensemble:
             proxy_df = provider.get_daily("SPY", start=start, end=end)
             if proxy_df is not None and not proxy_df.empty:
-                proxy_df = proxy_df.loc[(proxy_df.index >= start_ts) & (proxy_df.index <= end_ts)]
+                proxy_df = window.clip(proxy_df)
             if proxy_df is None or proxy_df.empty:
                 print("  ! SPY 无数据，集成代理不可用")
                 proxy_df = None
@@ -289,14 +289,12 @@ class PortfolioBacktest:
             if df is None or df.empty:
                 print(f"  ! {leg.symbol} 无数据，跳过")
                 continue
-            df = df.loc[(df.index >= start_ts) & (df.index <= end_ts)]
-            df = df.dropna(subset=["Open", "High", "Low", "Close"])
+            df = window.daily(df)
             if df.empty:
                 print(f"  ! {leg.symbol} 请求区间内无数据，跳过")
                 continue
             strategy = leg.create_strategy(proxy_df=proxy_df)
-            df_sig = strategy.calculate_indicators(df)
-            df_sig = df_sig.loc[(df_sig.index >= start_ts) & (df_sig.index <= end_ts)]
+            df_sig = window.clip(strategy.calculate_indicators(df))
             if df_sig.empty:
                 print(f"  ! {leg.symbol} 请求区间内无已完成策略K线，跳过")
                 continue

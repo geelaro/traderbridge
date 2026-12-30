@@ -24,6 +24,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from data import DataProvider
+from engine.windows import BacktestWindow
 from strategy import STRATEGY_MAP as _STRATEGY_MAP
 from engine.trader import BacktestEngine
 
@@ -92,6 +93,16 @@ def grid_search(
 ) -> list[OptResult]:
     """Exhaustive grid search over the strategy's declared param grid."""
 
+    grid = _validated_grid(strategy_name, backend)
+    window = BacktestWindow(start, end or date.today().isoformat())
+    print(f"获取 {symbol} 数据 ...")
+    bars = DataProvider().get_daily(symbol, start=window.start, end=window.end)
+    if bars is None or bars.empty:
+        raise RuntimeError(f"无法获取 {symbol} 数据")
+    return _rank_window(window, bars, strategy_name, grid, initial_capital, metric, top_n, backend)
+
+
+def _validated_grid(strategy_name, backend):
     if strategy_name not in _STRATEGY_MAP:
         raise ValueError(f"Unknown strategy: {strategy_name}")
 
@@ -99,7 +110,7 @@ def grid_search(
     if backend not in ("python", "rust"):
         raise ValueError(f"Unknown grid backend: {backend}")
     if backend == "rust":
-        from engine.daily_grid import daily_grid, require_binary
+        from engine.daily_grid import require_binary
         from strategy.macd_kdj import DailyMACD_KDJ
         if strategy_name != "daily_macd_kdj" or strategy_cls is not DailyMACD_KDJ:
             raise ValueError("Rust grid only supports daily_macd_kdj")
@@ -108,27 +119,26 @@ def grid_search(
     if not grid:
         raise ValueError(f"No param grid defined for {strategy_name}")
 
-    if end is None:
-        end = date.today().isoformat()
+    return grid
 
-    print(f"获取 {symbol} 数据 ...")
-    provider = DataProvider()
-    df = provider.get_daily(symbol, start=start, end=end)
-    if df is None or df.empty:
-        raise RuntimeError(f"无法获取 {symbol} 数据")
-    df = df.dropna(subset=["Open", "High", "Low", "Close"])
 
+def _rank_window(window, bars, strategy_name, grid, initial_capital, metric, top_n, backend):
+    df = window.daily(bars)
+    if df.empty:
+        return []
+    strategy_cls = _STRATEGY_MAP[strategy_name]
     keys = list(grid.keys())
     combinations = list(itertools.product(*grid.values()))
     total = len(combinations)
-    print(f"策略: {strategy_name}  标的: {symbol}  参数组合: {total}")
+    print(f"策略: {strategy_name}  参数组合: {total}")
     print(f"优化指标: {metric}  数据: {len(df)} 根K线\n")
 
     params_iter = (dict(zip(keys, combo)) for combo in combinations)
     if backend == "rust":
+        from engine.daily_grid import daily_grid
         runs = daily_grid(df, params_iter, initial_capital)
     else:
-        runs = _python_grid(df, strategy_name, strategy_cls, initial_capital,
+        runs = _python_grid(window, df, strategy_name, strategy_cls, initial_capital,
                             tqdm(params_iter, total=total, desc="搜索中", unit="组"))
     results = []
     for params, r in runs:
@@ -148,7 +158,7 @@ def grid_search(
     return results[:top_n]
 
 
-def _python_grid(df, strategy_name, strategy_cls, initial_capital, combinations):
+def _python_grid(window, df, strategy_name, strategy_cls, initial_capital, combinations):
     for params in combinations:
         # Skip invalid combos
         if "short_ma" in params and "long_ma" in params:
@@ -157,7 +167,7 @@ def _python_grid(df, strategy_name, strategy_cls, initial_capital, combinations)
 
         try:
             strategy = strategy_cls(**params)
-            df_sig = strategy.calculate_indicators(df)
+            df_sig = window.clip(strategy.calculate_indicators(df))
             engine = BacktestEngine(initial_capital=initial_capital)
             bench = engine.run(strategy, df_sig)
             r = engine.get_result(bench)
@@ -190,6 +200,23 @@ def _compute_score(r: OptResult, metric: str) -> float:
 # ---------------------------------------------------------------------------
 
 
+def _rolling_windows(start, end, train_years, test_years):
+    if any(type(years) is not int or years < 1 for years in (train_years, test_years)):
+        raise ValueError("train_years and test_years must be positive integers")
+    # Anchor all anniversaries to the original date, including leap-day starts.
+    origin = pd.Timestamp(start)
+    boundary = pd.Timestamp(end)
+    for offset in itertools.count(0, test_years):
+        test_end = origin + pd.DateOffset(years=offset + train_years + test_years)
+        if test_end > boundary:
+            return
+        train_start = origin + pd.DateOffset(years=offset)
+        train_end = origin + pd.DateOffset(years=offset + train_years)
+        train = BacktestWindow(train_start.date().isoformat(), train_end.date().isoformat())
+        test = BacktestWindow(_next_trading_day(train.end), test_end.date().isoformat())
+        yield train, test
+
+
 def walk_forward(
     strategy_name: str,
     symbol: str,
@@ -214,33 +241,30 @@ def walk_forward(
     if end is None:
         end = date.today().isoformat()
 
-    end_dt = pd.Timestamp(end)
-    window_start = pd.Timestamp(start)
+    schedule = list(_rolling_windows(start, end, train_years, test_years))
+    if not schedule:
+        return {"windows": []}
+    grid = _validated_grid(strategy_name, backend)
+    bars = DataProvider().get_daily(symbol, start=start, end=schedule[-1][1].end)
+    if bars is None or bars.empty:
+        raise RuntimeError(f"无法获取 {symbol} 数据")
     all_oos_trades = []
     all_oos_equity = []
     windows = []
     current_capital = initial_capital
 
-    while window_start + pd.DateOffset(years=train_years + test_years) <= end_dt:
-        train_start = window_start.strftime("%Y-%m-%d")
-        train_end = (window_start + pd.DateOffset(years=train_years)).strftime("%Y-%m-%d")
-        test_start = _next_trading_day(train_end)
-        test_end = (window_start + pd.DateOffset(years=train_years + test_years)).strftime("%Y-%m-%d")
+    for train, test in schedule:
+        train_start, train_end = train.start, train.end
+        test_start, test_end = test.start, test.end
 
         print(f"\n{'=' * 60}")
         print(f"  训练: {train_start} ~ {train_end}  测试: {test_start} ~ {test_end}")
         print(f"{'=' * 60}")
 
         # Optimize on training window
-        best = grid_search(
-            strategy_name, symbol,
-            start=train_start, end=train_end,
-            initial_capital=current_capital,
-            metric=metric, top_n=1, backend=backend,
-        )
+        best = _rank_window(train, bars, strategy_name, grid, current_capital, metric, 1, backend)
         if not best:
             print("  ! 训练窗口无有效结果，跳过")
-            window_start += pd.DateOffset(years=test_years)
             continue
 
         best_params = best[0].params
@@ -251,13 +275,10 @@ def walk_forward(
         strategy_cls = _STRATEGY_MAP[strategy_name]
         try:
             strategy = strategy_cls(**best_params)
-            provider = DataProvider()
-            df = provider.get_daily(symbol, start=test_start, end=test_end)
-            if df is None or df.empty:
-                window_start += pd.DateOffset(years=test_years)
+            df = test.daily(bars)
+            if df.empty:
                 continue
-            df = df.dropna(subset=["Open", "High", "Low", "Close"])
-            df_sig = strategy.calculate_indicators(df)
+            df_sig = test.clip(strategy.calculate_indicators(df))
             engine = BacktestEngine(initial_capital=current_capital)
             bench = engine.run(strategy, df_sig)
             r = engine.get_result(bench)
@@ -266,7 +287,6 @@ def walk_forward(
                 "Skipping walk-forward test window %s %s-%s for %s: %s",
                 symbol, test_start, test_end, strategy_name, exc,
             )
-            window_start += pd.DateOffset(years=test_years)
             continue
 
         print(f"  测试集: 收益 {r.total_return_pct:+.1f}%  Sharpe {r.sharpe_ratio:.2f}  "
@@ -281,7 +301,6 @@ def walk_forward(
             "test_dd": r.max_drawdown_pct, "trades": r.total_trades,
         })
         current_capital = r.final_equity
-        window_start += pd.DateOffset(years=test_years)
 
     # Aggregate OOS performance
     if not windows:

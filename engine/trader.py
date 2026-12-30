@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from data import DataProvider
+from engine.windows import BacktestWindow
 from broker import OrderSide, OrderStatus
 from engine.execution import ExecutionConfig, ExecutionModel, ExecutionTiming
 from utils.sizing import calc_risk_budget_qty
@@ -619,12 +620,14 @@ def run_backtest(symbol="QQQ", start="2020-01-01", end=None,
     df = provider.get_daily(symbol, start=start, end=end)
     if df is None or df.empty:
         raise RuntimeError(f"无法获取 {symbol} 数据 ({start} ~ {end})，数据管线全部失败")
+    window = BacktestWindow(start, end)
+    df = window.daily(df)
+    if df.empty:
+        raise RuntimeError(f"{symbol} 请求区间内无有效日线")
     print(f"  OK: {len(df)} 根K线")
 
-    df = df.dropna(subset=['Open', 'High', 'Low', 'Close'])
-
     strategy = strategy_cls(**strategy_params)
-    df = strategy.calculate_indicators(df)
+    df = window.clip(strategy.calculate_indicators(df))
     engine = BacktestEngine(initial_capital=initial_capital,
                             commission_rate=commission_rate,
                             slippage_pct=slippage_pct,
