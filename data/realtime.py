@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future, TimeoutError
 import logging
-import math
+import sys
 import threading
 import time
 from typing import Optional
@@ -113,7 +113,7 @@ def _cached_quote(key, ttl, timeout, fetch):
 
 
 def _price(value):
-    if type(value) in (int, float) and 0 < value < math.inf:
+    if type(value) in (int, float) and 0 < value <= sys.float_info.max:
         return float(value)
     return None
 

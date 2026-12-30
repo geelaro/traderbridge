@@ -334,7 +334,7 @@ def test_previous_close_is_not_an_intraday_vix(monkeypatch):
     assert session.get.call_count == 2
 
 
-@pytest.mark.parametrize("bad", [True, float("inf"), float("nan"), -1, 0, "17"])
+@pytest.mark.parametrize("bad", [True, float("inf"), float("nan"), 10**400, -1, 0, "17"])
 def test_invalid_intraday_quotes_are_never_cached(monkeypatch, bad):
     import data.realtime as rt
 
