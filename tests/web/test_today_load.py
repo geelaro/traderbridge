@@ -81,3 +81,26 @@ def test_frame_isolation_and_retry_after_failure():
         frame.iloc[0, 0] = 10
         assert load.get_daily(*args).iloc[0, 0] == 5
     assert source.get_daily.call_count == 2
+
+
+def test_sections_share_one_dependency_snapshot_but_never_their_mutable_results():
+    source = _Provider()
+
+    def calculate(load):
+        frame = load.get_daily("AAPL", "2023-01-01", "2024-03-01")
+        value = frame.Close.iloc[-1]
+        frame.iloc[-1, 3] = -1
+        return {"value": value}
+
+    for expected_calls in (1, 2):
+        with today_load("summary", {}, DAY, source) as load:
+            a = load.calculated("signals", lambda: calculate(load), bool)
+            b = load.calculated("positions", lambda: calculate(load), bool)
+            assert a == b and a["value"] > 0
+            assert len(source.calls) == expected_calls
+            signals = next(iter(load.history.results["signals"][1].values()))
+            positions = next(iter(load.history.results["positions"][1].values()))
+            assert signals is positions
+            assert signals.Close.iloc[-1] == a["value"]
+    source.frames["AAPL"].iloc[-1, 3] += 2
+    assert signals.Close.iloc[-1] == a["value"]

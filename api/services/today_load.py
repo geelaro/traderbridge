@@ -4,6 +4,7 @@ from concurrent.futures import Future
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import date
+from itertools import count
 import logging
 from threading import Lock, local
 from time import monotonic
@@ -22,6 +23,9 @@ class _History:
         self.loaded = set()
         self.replay = ReplayCache()
         self.results = {}
+        self.generations = count()
+        self.latest = {}
+        self.section_locks = {}
         self.lock = Lock()
 
 
@@ -44,9 +48,11 @@ class TodayLoad:
         self.source = provider
         self.day = day
         self.history = history
+        self.generation = next(history.generations)
         self._tracking = local()
         self._lock = Lock()
         self._work = {}
+        self._dependencies = {}
         self.started = monotonic()
         self.users = 0
         self.sections = set()
@@ -71,16 +77,22 @@ class TodayLoad:
         return self.once((symbol, start, end),
                          lambda: self.source.get_daily(symbol, start=start, end=end))
 
+    def _dependency(self, key, frame):
+        # Called under self._lock. A private snapshot may be shared by the
+        # section caches, but must never be exposed to strategy callbacks.
+        if key not in self._dependencies:
+            self._dependencies[key] = frame.copy()
+        return self._dependencies[key]
+
     def get_daily(self, symbol, start, end):
         key = (symbol, start, end)
         deps = getattr(self._tracking, "frames", None)
         if deps is not None:
             deps[key] = None  # a caught fetch failure must prevent caching
         frame = self._read(*key)
-        # Strategies and pandas callers must not share mutable frames.
         with self._lock:
             if deps is not None and frame is not None and not frame.empty:
-                deps[key] = frame.copy()
+                deps[key] = self._dependency(key, frame)
             return frame.copy() if frame is not None else None
 
     def signals(self, config, compute):
@@ -105,6 +117,9 @@ class TodayLoad:
         store = self.history.store
         persistent = isinstance(store, TodayStore) and self.day == date.today()
         with self.history.lock:
+            section_lock = self.history.section_locks.setdefault(name, Lock())
+        with section_lock:
+            self.history.latest[name] = max(self.generation, self.history.latest.get(name, -1))
             if persistent and name not in self.history.loaded:
                 self.history.loaded.add(name)
                 restored = store.read(name, self.history.config, self.history.replay)
@@ -123,13 +138,15 @@ class TodayLoad:
                 if isinstance(old, str):
                     if frame_digest(current) != old:
                         break
-                    verified[key] = current.copy()
+                    with self._lock:
+                        verified[key] = self._dependency(key, current)
                 elif not old.equals(current):
                     break
             else:
                 if verified:
-                    with self.history.lock:
-                        self.history.results[name] = (self.day, verified, previous[2])
+                    with section_lock:
+                        if self.history.latest[name] == self.generation:
+                            self.history.results[name] = (self.day, verified, previous[2])
                     logger.info("Today restored %s from disk, verified %d ranges", name, len(verified))
                 return deepcopy(previous[2])
 
@@ -139,10 +156,13 @@ class TodayLoad:
         finally:
             del self._tracking.frames
         if frames and all(f is not None for f in frames.values()) and complete(value):
-            with self.history.lock:
-                self.history.results[name] = (self.day, frames, deepcopy(value))
-            if persistent:
-                store.write(name, self.history.config, self.day, frames, value, self.history.replay)
+            # A refresh that finished late may answer its caller, but must not
+            # overwrite a newer in-memory result or its atomic disk checkpoint.
+            with section_lock:
+                if self.history.latest[name] == self.generation:
+                    self.history.results[name] = (self.day, frames, deepcopy(value))
+                    if persistent:
+                        store.write(name, self.history.config, self.day, frames, value, self.history.replay)
         return value
 
 
