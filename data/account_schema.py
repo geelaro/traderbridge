@@ -2,6 +2,8 @@
 
 All DDL runs on the caller's connection. Never advance a book on a read.
 """
+import sqlite3
+
 from data import account_origins
 from data.holdings import LedgerConflict
 
@@ -177,6 +179,20 @@ def columns(version, *, origins=False):
     return result
 
 
+# SQLite requires the indexed expression and the WHERE expression to match.
+RESERVATION_KEY = "json_extract(snapshot, '$.reservation_id')"
+
+
+def _index_reservations(db):
+    try:
+        db.execute(f"""CREATE INDEX IF NOT EXISTS pios_sim_reservation
+                       ON pios_sim_plans({RESERVATION_KEY})""")
+    except sqlite3.OperationalError as exc:
+        # JSON1 was optional before SQLite 3.38. Keep the legacy read path there.
+        if "no such function: json_extract" not in str(exc):
+            raise
+
+
 def upgrade(db, target):
     """Apply missing steps in order, leaving commit and rollback to the caller."""
     current = db.execute("PRAGMA user_version").fetchone()[0]
@@ -186,6 +202,10 @@ def upgrade(db, target):
         migrate, _ = _STEPS[step]
         migrate(db)
         db.execute(f"PRAGMA user_version={step + 1}")
+    if target >= 6:
+        # Also cover pre-index books and the v10 table rebuild, after old_plans
+        # and any index with the same name have been dropped.
+        _index_reservations(db)
 
 
 def prepare_restore(db, snapshot):

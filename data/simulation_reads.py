@@ -1,7 +1,33 @@
 """Read simulated activity within the caller's account-ledger transaction."""
 import json
+import sqlite3
 
 from data import account_ledger as ledger
+from data.account_schema import RESERVATION_KEY
+from data.holdings import LedgerConflict
+
+
+def reservation_plans(db, reservation_id):
+    """Read only matching snapshots, in the same newest-first order as the ledger."""
+    if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+        return []
+    try:
+        # Keep unassigned plans visible so a broken snapshot cannot free budget.
+        rows = db.execute(f"""SELECT id,snapshot FROM pios_sim_plans
+                              WHERE {RESERVATION_KEY}=? OR {RESERVATION_KEY} IS NULL
+                              ORDER BY id DESC""", (reservation_id,))
+    except sqlite3.OperationalError as exc:
+        if "no such function: json_extract" not in str(exc):
+            raise
+        rows = db.execute("SELECT id,snapshot FROM pios_sim_plans ORDER BY id DESC")
+    plans = []
+    for row in rows:
+        snapshot = json.loads(row["snapshot"])
+        if snapshot.get("reservation_id") is None:
+            raise LedgerConflict("模拟计划缺少预算编号，请核对账本")
+        if snapshot["reservation_id"] == reservation_id:
+            plans.append(dict(id=row["id"], snapshot=snapshot))
+    return plans
 
 
 def plan_events(db, plan_ids):

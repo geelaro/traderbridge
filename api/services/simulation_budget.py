@@ -1,13 +1,13 @@
 """Shared budget occupancy for simulated plans and continuous reviews."""
 from fastapi import HTTPException
 
-from data import account_ledger as ledger, simulation_reads
+from data import simulation_reads
 
 
 def commitments(db, reservation_id, exclude=None):
     # A reservation may span multiple decisions. Even the plan under review
     # can have invalidated the entire reservation before its latest event.
-    plans = [p for p in ledger.sim_plans(db) if p["snapshot"]["reservation_id"] == reservation_id]
+    plans = simulation_reads.reservation_plans(db, reservation_id)
     last = {}
     for event in simulation_reads.plan_events(db, [p["id"] for p in plans]):
         if event["snapshot"]["event"].get("reason") == "invalidation":
