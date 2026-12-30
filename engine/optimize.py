@@ -25,6 +25,9 @@ from tqdm import tqdm
 
 from data import DataProvider
 from engine.windows import BacktestWindow
+from engine.grid_indicators import MACDKDJInputs
+from strategy.base import resample_weekly
+from strategy.macd_kdj import DailyMACD_KDJ, MACDKDJStrategy, WeeklyMACD_KDJ
 from strategy import STRATEGY_MAP as _STRATEGY_MAP
 from engine.trader import BacktestEngine
 
@@ -111,7 +114,6 @@ def _validated_grid(strategy_name, backend):
         raise ValueError(f"Unknown grid backend: {backend}")
     if backend == "rust":
         from engine.daily_grid import require_binary
-        from strategy.macd_kdj import DailyMACD_KDJ
         if strategy_name != "daily_macd_kdj" or strategy_cls is not DailyMACD_KDJ:
             raise ValueError("Rust grid only supports daily_macd_kdj")
         require_binary()
@@ -159,6 +161,7 @@ def _rank_window(window, bars, strategy_name, grid, initial_capital, metric, top
 
 
 def _python_grid(window, df, strategy_name, strategy_cls, initial_capital, combinations):
+    by_frequency = {}
     for params in combinations:
         # Skip invalid combos
         if "short_ma" in params and "long_ma" in params:
@@ -167,7 +170,14 @@ def _python_grid(window, df, strategy_name, strategy_cls, initial_capital, combi
 
         try:
             strategy = strategy_cls(**params)
-            df_sig = window.clip(strategy.calculate_indicators(df))
+            if strategy_cls in (DailyMACD_KDJ, WeeklyMACD_KDJ, MACDKDJStrategy):
+                freq = strategy.params.freq
+                if freq not in by_frequency:
+                    prices = window.clip(resample_weekly(df)) if freq == "W" else df
+                    by_frequency[freq] = MACDKDJInputs(prices)
+                df_sig = by_frequency[freq].execution_frame(strategy.params)
+            else:
+                df_sig = window.clip(strategy.calculate_indicators(df))
             engine = BacktestEngine(initial_capital=initial_capital)
             bench = engine.run(strategy, df_sig)
             r = engine.get_result(bench)

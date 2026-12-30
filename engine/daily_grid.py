@@ -1,5 +1,4 @@
 """Optional offline Rust backend for the default daily MACD/KDJ grid only."""
-from functools import lru_cache
 import math
 from pathlib import Path
 import struct
@@ -10,8 +9,8 @@ import numpy as np
 import pandas as pd
 
 from engine.trader import BacktestEngine, Trade
-from strategy.base import compute_atr, compute_kdj, compute_macd
-from strategy.macd_kdj import DailyMACD_KDJ, kdj_cross_up, macd_cross_down
+from engine.grid_indicators import MACDKDJInputs
+from strategy.macd_kdj import DailyMACD_KDJ
 
 
 BINARY = (Path(__file__).resolve().parents[1] / "native" / "target"
@@ -37,16 +36,8 @@ def daily_grid(df, combinations, capital):
     if not np.isfinite(values).all() or (values <= 0).any():
         raise ValueError("Rust grid requires positive finite OHLC prices")
 
-    # Cache only within this window. Indicator functions add columns in place.
-    @lru_cache(maxsize=None)
-    def entries(n, k, d):
-        return kdj_cross_up(compute_kdj(prices.copy(), n, k, d)).to_numpy(dtype=np.uint8)
-
-    @lru_cache(maxsize=None)
-    def exits(fast, slow, signal):
-        return macd_cross_down(compute_macd(prices.copy(), fast, slow, signal)).to_numpy()
-
-    atr = compute_atr(prices, DailyMACD_KDJ().params.atr_period)
+    indicators = MACDKDJInputs(prices)
+    atr = indicators.atr(DailyMACD_KDJ().params.atr_period)
     cases = []
     payload = bytearray()
     for params in combinations:
@@ -58,8 +49,7 @@ def daily_grid(df, combinations, capital):
         if start >= len(df):
             continue  # Python skips combinations with no equity history.
         p = strategy.params
-        signal = entries(p.kdj_n, p.kdj_k, p.kdj_d).copy()
-        signal[exits(p.macd_fast, p.macd_slow, p.macd_signal)] = 2
+        signal = indicators.signals(p, exit_code=2)
         payload.extend(struct.pack("<Iddd", start, p.risk_per_trade,
                                    p.max_position_pct, p.trail_atr_mult))
         payload.extend(signal.tobytes())

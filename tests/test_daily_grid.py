@@ -92,3 +92,46 @@ def test_window_index_and_independent_curves():
     pd.testing.assert_series_equal(first, expected, check_exact=True)
     first.iloc[0] = -1
     pd.testing.assert_series_equal(last, expected, check_exact=True)
+
+
+@pytest.mark.parametrize("name", ["daily_macd_kdj", "weekly_macd_kdj", "macd_kdj"])
+def test_cached_execution_matches_public_strategy_on_every_fill_and_date(name):
+    from engine import optimize
+    from engine.windows import BacktestWindow
+    from strategy import STRATEGY_MAP
+
+    bars = make_ohlcv(750, 18)
+    original = bars.copy()
+    window = BacktestWindow("2020-01-01", "2022-11-09")
+    bars_in_window = window.daily(bars)
+    strategy_cls = STRATEGY_MAP[name]
+    cases = [{}, {"kdj_n": 7, "macd_fast": 8}, {"atr_period": 9, "trail_atr_mult": 2.0}, {}]
+    if name == "macd_kdj":
+        cases.insert(1, {"freq": "D", "use_atr_stop": True})
+    runs = list(optimize._python_grid(window, bars_in_window, name, strategy_cls, 10000, cases))
+    assert [params for params, _ in runs] == cases
+    for params, actual in runs:
+        strategy = strategy_cls(**params)
+        engine = BacktestEngine()
+        signals = window.clip(strategy.calculate_indicators(bars_in_window))
+        expected = engine.get_result(engine.run(strategy, signals))
+        a, b = asdict(actual), asdict(expected)
+        pd.testing.assert_series_equal(a.pop("equity_curve"), b.pop("equity_curve"), check_exact=True)
+        assert a == b
+    pd.testing.assert_frame_equal(bars, original)
+
+
+def test_indicator_cache_counts_and_window_isolation(monkeypatch):
+    from engine import grid_indicators as helpers
+
+    monkeypatch.setattr(DailyMACDKDJParams, "grid", {
+        "macd_slow": [21, 31], "kdj_d": [2, 3], "trail_atr_mult": [2., 3.],
+    })
+    with patch.object(helpers, "compute_atr", wraps=helpers.compute_atr) as atr, \
+            patch.object(helpers, "compute_kdj", wraps=helpers.compute_kdj) as kdj, \
+            patch.object(helpers, "compute_macd", wraps=helpers.compute_macd) as macd, \
+            patch("engine.optimize.DataProvider") as provider:
+        for i in (1, 2):
+            provider.return_value.get_daily.return_value = make_ohlcv(120, i)
+            assert len(grid_search("daily_macd_kdj", "TEST")) == 8
+            assert (atr.call_count, kdj.call_count, macd.call_count) == (i, 2*i, 2*i)
