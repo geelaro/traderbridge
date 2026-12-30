@@ -396,7 +396,7 @@ result, _ = run_backtest(
 
 ## 风控
 
-组合回测支持完整的风控层级，所有被拦截信号记录 `rejections`：
+组合回测在生成开仓计划时检查风控条件，拒单原因记录在 `rejections`。总敞口按已有多空持仓的绝对市值与本次拟开仓金额计算。分批退出按完整交易周期统计盈亏，详见[组合回测与成交记账](docs/architecture.md#组合回测与成交记账)。
 
 ```python
 from engine.portfolio import PortfolioBacktest, Leg

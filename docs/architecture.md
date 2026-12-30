@@ -67,7 +67,6 @@ live_trader.py -> strategy/signal_scanner.py + strategy/signal_gate.py
 ### 仍需关注的边界
 
 - **进程扩展**。当前令牌仅在签发进程中有效。若部署多个 API 工作进程，需要先验证跨进程原子消费、过期清理和并发确认，再切换部署方式。
-- **数据访问**。[CacheManager](../data/cache.py)组合行情、风控、快照及元数据能力。新增只读任务应优先使用所需的查询接口。后续拆分存储实现时，须保持原有连接、批量提交和回滚范围，尤其是交易状态和归档。
 - **脚本与 HTTP 服务**。日报和工作台共同使用今日分析服务。新增共享计算应接收明确的输入，不依赖 FastAPI 请求或路由。若引入独立执行进程，先核对同日、同配置和同一行情快照下的结果一致性。
 
 ## 三、数据流(从市场到决策)
@@ -84,6 +83,14 @@ live_trader.py -> strategy/signal_scanner.py + strategy/signal_gate.py
 2. 策略生成指标和信号，`engine/` 执行回测，`analysis/` 提供风险和绩效计算。日常扫描、日报和参数优化分别由独立脚本触发，不是启动交易守护进程的前置服务。
 3. [今日服务](../api/services/today_load.py)复用计算结果和策略回放。正常实例在启动后异步预热，可用 `TRADERBRIDGE_TODAY_WARMUP=0` 关闭。[TodayStore](../api/services/today_store.py) 在主库旁的 `.today-cache/<主库文件名>/` 保存可重建的检查点，不替代账本、风险快照或每日归档。
 4. `live_trader.py` 独立装配交易适配器。正常委托由 `live/order_manager.py` 提交，紧急路径在 `live/kill_switch.py`。本机手动暂停工具使用模拟券商，不提供网页交易入口。
+
+### 组合回测与成交记账
+
+[组合引擎](../engine/portfolio.py)组织交易日、策略、资金分配和信号检查。[撮合模型](../engine/execution.py)决定成交时点、价格和数量。[组合记账](../engine/portfolio_accounting.py)更新现金、持仓和交易记录。加载撮合模型无需启动参数优化或绘图模块。
+
+- 每次 `run()` 独立记录止损冷却和拒单原因，复用引擎不会修改前一次的结果。
+- 组合权益计入带方向的持仓市值。检查 `max_gross_exposure` 时，已有多空持仓均按市值绝对值计入，再加本次拟开仓金额。检查发生在产生开仓计划时，未成交委托不计入持仓，成交价变化也可能改变实际敞口。
+- 分批卖出或回补时，每笔成交立即影响现金和剩余仓位。最后一次平仓完成后，交易记录保留完整数量、按成交量加权的退出价和所有分批盈亏。期末清仓共用相同路径。[回归测试](../tests/test_portfolio.py)核对多空、成交量限制和期末清仓。
 
 ### 分户、估值与绩效
 
@@ -154,7 +161,7 @@ live_trader.py -> strategy/signal_scanner.py + strategy/signal_gate.py
 | Risk Light(SPY MA200 + ADX + VIX) | ✅ | `analysis/risk_monitor.py` |
 | Realtime VIX(Yahoo spark/chart) | ✅ | `data/realtime.py` |
 | 风险告警状态机(3 类) | ✅ | `live/risk_alerts.py` |
-| Alert History 审计 | ✅ | `data/cache.py` StateStore |
+| Alert History 审计 | ✅ | [StateStore](../data/cache_state.py) |
 | Kill Switch(手动 + 双确认) | ✅ | `live/kill_switch.py` |
 | 风险报告自动生成(9 section) | ✅ | `analysis/risk_report.py` |
 | Realized vs Unrealized PnL 拆分 | ✅ | `analysis/pnl_breakdown.py` |
@@ -217,6 +224,19 @@ VIX 和回撤用于观测与告警，不触发自动清仓。Kill Switch 由人�
 - [依赖提供器](../api/dependencies.py)在进程内复用 `DataProvider` 和 `CacheManager`。提供器首次创建用锁保护；不同进程不共享内存。服务器每次调用 `get_config()` 从 `watchlist.toml` 读取配置。
 - 正常 API 启动时运行[每日归档](../README.md#每日收盘归档)，可设 `TRADERBRIDGE_DAILY_ARCHIVE=0` 关闭。该开关与今日预热相互独立。
 - 预览令牌保存在服务进程中，本机使用单进程 API。分户接口仅供所有者访问，权限、备份和恢复详见[本机操作说明](local_api.md#本机权限与演练环境)。
+
+### 主库缓存与事务
+
+[CacheManager](../data/cache.py)保留原有导入和调用方式，组合各存储类与运维日志、元数据访问。同一实例共用一个 SQLite 连接和一把可重入锁。需要一起提交的操作应使用同一实例。
+
+| 模块 | 职责 |
+|---|---|
+| [cache_base.py](../data/cache_base.py) | 连接、锁、建表、版本迁移和事务。每次打开连接只在首次使用时初始化，失败后允许重试 |
+| [cache_market.py](../data/cache_market.py) | 行情查询、缺口检测和分批替换。一次写入分多条 SQL 执行，任一批失败均撤销本次替换 |
+| [cache_state.py](../data/cache_state.py) | 风控状态、行情源健康度、告警、决策历史和已实现盈亏 |
+| [cache_archive.py](../data/cache_archive.py) | 分析快照、信号历史及每日归档。查询上次快照时按日期倒序读到首个有效结果即停止 |
+
+`write_transaction()` 在成功退出时提交，异常时回滚。`enable_batch()` 仅延后提交，调用方用 `commit_batch()` 提交。批次中的行情替换和多项风控状态更新各有保存点，失败时保留该操作之前的批内写入。独立归档仍禁止嵌入批次。见[缓存测试](../tests/test_cache.py)和[迁移测试](../tests/test_cache_migrations.py)。
 
 ### 分析快照持久化
 
