@@ -13,19 +13,11 @@ from tempfile import TemporaryDirectory
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
 
-from data import account_ledger, account_origins, funds, holdings, intraday, ledger_imports, wealth_archive
+from data import account_ledger, account_origins, account_schema, funds, holdings, intraday, ledger_imports, wealth_archive
 
 MAGIC = b"TBLEDGER\x01"
 ACCOUNT_MAGIC = b"TBACCOUNTS\x01"
 ARCHIVE_MAGIC = b"TBVALUATIONS\x01"
-ACCOUNT_COLUMNS = {
-    "pios_accounts": ("id", "broker", "alias", "created_at"),
-    "pios_entries": ("id", "account_id", "external_id", "batch", "source_line", "symbol",
-                     "day", "kind", "quantity", "price", "fee", "created_at", "undone_at"),
-}
-ACCOUNT_TABLES = tuple(ACCOUNT_COLUMNS)
-FUND_COLUMNS = ("id", "account_id", "external_id", "day", "kind", "currency", "amount",
-                "debt", "peer", "target_currency", "received", "created_at", "undone_at")
 TABLES = ("manual_entries", "manual_reviews")
 OPTIONAL_MANUAL = {
     "manual_imports": ledger_imports.init_imports,
@@ -54,47 +46,32 @@ def _snapshot(db, tables):
 
 
 def _check_accounts(db):
-    columns_by_table = ACCOUNT_COLUMNS.copy()
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version >= 2:
-        columns_by_table["pios_funds"] = FUND_COLUMNS
-    if version >= 3:
-        columns_by_table["pios_wealth"] = ("id", "plan", "snapshot", "created_at")
-        for plan, snapshot in db.execute("SELECT plan, snapshot FROM pios_wealth"):
-            if not isinstance(json.loads(plan), dict) or not isinstance(json.loads(snapshot), dict):
-                raise ValueError("财富战略版本损坏")
-    if version >= 4:
-        columns_by_table["pios_budgets"] = ("id", "wealth_id", "snapshot", "created_at")
-        for wealth_id, snapshot in db.execute("SELECT wealth_id, snapshot FROM pios_budgets"):
-            if json.loads(snapshot).get("wealth_version") != wealth_id:
-                raise ValueError("预算引用的估值版本不一致")
-    if version >= 5:
-        columns_by_table["pios_decisions"] = ("id", "asset", "horizon", "version", "snapshot", "recorded_at")
-        account_ledger.check_decisions(db)
-    if version >= 6:
-        columns_by_table["pios_sim_plans"] = ("id", "decision_id", "account_id", "snapshot", "recorded_at")
-        columns_by_table["pios_sim_checks"] = ("id", "plan_id", "snapshot", "recorded_at")
-        account_ledger.check_sim_plans(db)
-    if version >= 7:
-        columns_by_table["pios_sim_events"] = ("id", "account_id", "plan_id", "ref", "kind", "snapshot", "recorded_at")
-        account_ledger.check_sim_events(db)
-    if version >= 8:
-        columns_by_table["pios_opportunity_reviews"] = ("id", "asset", "horizon", "opportunity_version", "version", "snapshot", "recorded_at")
-        account_ledger.check_opportunity_reviews(db)
-    if version >= 9:
-        columns_by_table["pios_stress"] = ("id", "wealth_id", "snapshot", "recorded_at")
-        account_ledger.check_stress(db)
-    if version >= 10:
-        columns_by_table["pios_sim_plans"] += ("batch",)
-    if version >= 11:
-        columns_by_table["pios_journal"] = ("id", "kind", "subject", "version", "review_id", "snapshot", "recorded_at")
-        account_ledger.check_journal(db)
-    if account_origins.enabled(db):
-        columns_by_table.update(account_origins.COLUMNS)
+    columns_by_table = account_schema.columns(version, origins=account_origins.enabled(db))
     for table, expected in columns_by_table.items():
         columns = db.execute(f"SELECT * FROM {table} LIMIT 0").description
         if tuple(col[0] for col in columns) != expected:
             raise ValueError("分户账本结构不兼容")
+    if version >= 3:
+        for plan, snapshot in db.execute("SELECT plan, snapshot FROM pios_wealth"):
+            if not isinstance(json.loads(plan), dict) or not isinstance(json.loads(snapshot), dict):
+                raise ValueError("财富战略版本损坏")
+    if version >= 4:
+        for wealth_id, snapshot in db.execute("SELECT wealth_id, snapshot FROM pios_budgets"):
+            if json.loads(snapshot).get("wealth_version") != wealth_id:
+                raise ValueError("预算引用的估值版本不一致")
+    if version >= 5:
+        account_ledger.check_decisions(db)
+    if version >= 6:
+        account_ledger.check_sim_plans(db)
+    if version >= 7:
+        account_ledger.check_sim_events(db)
+    if version >= 8:
+        account_ledger.check_opportunity_reviews(db)
+    if version >= 9:
+        account_ledger.check_stress(db)
+    if version >= 11:
+        account_ledger.check_journal(db)
     if db.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("分户流水缺少所属账户")
     if db.execute("""SELECT 1 FROM pios_entries GROUP BY batch
@@ -202,40 +179,10 @@ def _publish(tmp, target):
 
 
 def _restore_snapshot(db, snapshot, accounts):
-    tables = ACCOUNT_TABLES if accounts else TABLES
-    if accounts and "pios_funds" in snapshot:
-        account_ledger.enable_funds(db)
-        tables += ("pios_funds",)
-        if "pios_wealth" in snapshot:
-            account_ledger.enable_wealth(db)
-            tables += ("pios_wealth",)
-            if "pios_budgets" in snapshot:
-                account_ledger.enable_budgets(db)
-                tables += ("pios_budgets",)
-                if "pios_decisions" in snapshot:
-                    account_ledger.enable_decisions(db)
-                    tables += ("pios_decisions",)
-                    if "pios_sim_plans" in snapshot:
-                        account_ledger.enable_sim_plans(db)
-                        tables += ("pios_sim_plans", "pios_sim_checks")
-                        if "pios_sim_events" in snapshot:
-                            account_ledger.enable_sim_events(db)
-                            tables += ("pios_sim_events",)
-                            if "pios_opportunity_reviews" in snapshot:
-                                account_ledger.enable_opportunity_reviews(db)
-                                tables += ("pios_opportunity_reviews",)
-                                if "pios_stress" in snapshot:
-                                    account_ledger.enable_stress(db)
-                                    tables += ("pios_stress",)
-    if accounts and "batch" in snapshot.get("pios_sim_plans", {}).get("columns", []):
-        account_ledger.enable_multi(db)
-    if accounts and "pios_journal" in snapshot:
-        account_ledger.enable_journal(db)
-        tables += ("pios_journal",)
-    if accounts and "pios_origins" in snapshot:
-        account_origins.initialize(db)
-        tables += tuple(account_origins.COLUMNS)
-    if not accounts:
+    if accounts:
+        tables = account_schema.prepare_restore(db, snapshot)
+    else:
+        tables = TABLES
         for table, initialize in OPTIONAL_MANUAL.items():
             if table in snapshot:
                 initialize(db)

@@ -5,26 +5,12 @@ import sqlite3
 from contextlib import closing, contextmanager
 from uuid import uuid4
 
-from data import account_origins
+from data import account_origins, account_schema
 from data.holdings import LedgerConflict
 
 
 def initialize(db):
-    db.execute("""CREATE TABLE pios_accounts (
-        id TEXT PRIMARY KEY, broker TEXT NOT NULL, alias TEXT NOT NULL COLLATE NOCASE UNIQUE,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )""")
-    db.execute("""CREATE TABLE pios_entries (
-        id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES pios_accounts(id),
-        external_id TEXT NOT NULL, batch TEXT NOT NULL, source_line INTEGER NOT NULL,
-        symbol TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
-        quantity TEXT NOT NULL, price TEXT NOT NULL, fee TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, undone_at TEXT
-    )""")
-    db.execute("""CREATE UNIQUE INDEX pios_active_ref ON pios_entries(account_id, external_id)
-                  WHERE undone_at IS NULL""")
-    db.execute("CREATE INDEX pios_history ON pios_entries(account_id, id)")
-    db.execute("PRAGMA user_version=1")
+    account_schema.upgrade(db, 1)
 
 
 @contextmanager
@@ -42,45 +28,14 @@ def transaction(path, *, write=False, create=False):
         if create and not tables and not version:
             initialize(db)
         else:
-            expected = {"pios_accounts", "pios_entries"}
-            if version >= 2:
-                expected.add("pios_funds")
-            if version >= 3:
-                expected.add("pios_wealth")
-            if version >= 4:
-                expected.add("pios_budgets")
-            if version >= 5:
-                expected.add("pios_decisions")
-            if version >= 6:
-                expected.update(("pios_sim_plans", "pios_sim_checks"))
-            if version >= 7:
-                expected.add("pios_sim_events")
-            if version >= 8:
-                expected.add("pios_opportunity_reviews")
-            if version >= 9:
-                expected.add("pios_stress")
-            if version >= 11:
-                expected.add("pios_journal")
-            if "pios_origins" in tables:
-                expected.update(account_origins.COLUMNS)
-            if version not in range(1, 12) or tables != expected:
+            expected = account_schema.columns(version, origins="pios_origins" in tables)
+            if tables != set(expected):
                 raise LedgerConflict("文件不是兼容的独立分户账本")
         yield db
 
 
 def enable_funds(db):
-    """Upgrade only on a confirmed write or restoration, in the caller's transaction."""
-    if db.execute("PRAGMA user_version").fetchone()[0] == 1:
-        db.execute("""CREATE TABLE pios_funds (
-            id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES pios_accounts(id),
-            external_id TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
-            currency TEXT NOT NULL, amount TEXT NOT NULL, debt TEXT,
-            peer TEXT REFERENCES pios_accounts(id), target_currency TEXT, received TEXT,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, undone_at TEXT
-        )""")
-        db.execute("""CREATE UNIQUE INDEX pios_fund_ref ON pios_funds(account_id, external_id)
-                      WHERE undone_at IS NULL""")
-        db.execute("PRAGMA user_version=2")
+    account_schema.upgrade(db, 2)
 
 
 def fund_rows(db):
@@ -90,13 +45,7 @@ def fund_rows(db):
 
 
 def enable_wealth(db):
-    enable_funds(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] == 2:
-        db.execute("""CREATE TABLE pios_wealth (
-            id INTEGER PRIMARY KEY, plan TEXT NOT NULL, snapshot TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )""")
-        db.execute("PRAGMA user_version=3")
+    account_schema.upgrade(db, 3)
 
 
 def wealth_version(db, version=None):
@@ -113,13 +62,7 @@ def save_wealth(db, plan, snapshot):
 
 
 def enable_budgets(db):
-    enable_wealth(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] == 3:
-        db.execute("""CREATE TABLE pios_budgets (
-            id INTEGER PRIMARY KEY, wealth_id INTEGER NOT NULL REFERENCES pios_wealth(id),
-            snapshot TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )""")
-        db.execute("PRAGMA user_version=4")
+    account_schema.upgrade(db, 4)
 
 
 def budget_version(db, version=None):
@@ -232,13 +175,7 @@ def undo(db, account, batch):
 
 
 def enable_decisions(db):
-    enable_budgets(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] == 4:
-        db.execute("""CREATE TABLE pios_decisions (
-            id INTEGER PRIMARY KEY, asset TEXT NOT NULL, horizon TEXT NOT NULL,
-            version INTEGER NOT NULL, snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
-            UNIQUE(asset,horizon,version))""")
-        db.execute("PRAGMA user_version=5")
+    account_schema.upgrade(db, 5)
 
 
 def decisions(db, asset=None, horizon=None, *, latest_only=False):
@@ -295,20 +232,7 @@ def check_decisions(db):
 
 
 def enable_sim_plans(db):
-    enable_decisions(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] == 5:
-        db.execute("""CREATE TABLE pios_sim_plans (
-            id INTEGER PRIMARY KEY, decision_id INTEGER NOT NULL UNIQUE REFERENCES pios_decisions(id),
-            account_id TEXT NOT NULL REFERENCES pios_accounts(id),
-            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL)""")
-        _create_checks(db)
-        db.execute("PRAGMA user_version=6")
-
-def _create_checks(db):
-    db.execute("""CREATE TABLE pios_sim_checks (
-        id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES pios_sim_plans(id),
-        snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL)""")
-    db.execute("CREATE INDEX pios_sim_history ON pios_sim_checks(plan_id, id)")
+    account_schema.upgrade(db, 6)
 
 
 def sim_plans(db, plan_id=None, *, decision_id=None):
@@ -326,10 +250,11 @@ def sim_plans(db, plan_id=None, *, decision_id=None):
 
 
 def save_sim_plan(db, snapshot, stamp):
-    enable_sim_plans(db)
     terms = snapshot["terms"]
     if terms.get("planned_quantity") is not None:
         enable_multi(db)
+    else:
+        enable_sim_plans(db)
     if db.execute("PRAGMA user_version").fetchone()[0] >= 10:
         return db.execute("""INSERT INTO pios_sim_plans(decision_id,account_id,snapshot,recorded_at,batch)
             SELECT ?,?,?,?,coalesce(max(batch),0)+1 FROM pios_sim_plans WHERE decision_id=?""",
@@ -416,24 +341,7 @@ def check_sim_plans(db):
 
 
 def enable_sim_events(db):
-    enable_sim_plans(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] == 6:
-        _create_events(db)
-        db.execute("PRAGMA user_version=7")
-
-def _create_events(db, multi=False):
-    kinds = "'open','fill','cancel','reduce'" if multi else "'open','fill','cancel'"
-    db.execute(f"""CREATE TABLE pios_sim_events (
-        id INTEGER PRIMARY KEY,
-        account_id TEXT NOT NULL REFERENCES pios_accounts(id),
-        plan_id INTEGER REFERENCES pios_sim_plans(id),
-        ref TEXT NOT NULL, kind TEXT NOT NULL,
-        snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
-        UNIQUE(account_id,ref),
-        CHECK ((kind='unmatched' AND plan_id IS NULL)
-            OR (kind IN ({kinds}) AND plan_id IS NOT NULL)))""")
-    db.execute("CREATE UNIQUE INDEX pios_sim_one_order ON pios_sim_events(plan_id) WHERE kind='open'")
-    db.execute("CREATE INDEX pios_sim_by_plan ON pios_sim_events(plan_id,id)")
+    account_schema.upgrade(db, 7)
 
 
 def sim_events(db, *, plan_id=None, key=None):
@@ -451,10 +359,11 @@ def sim_events(db, *, plan_id=None, key=None):
 
 
 def append_sim_event(db, snapshot, stamp):
-    enable_sim_events(db)
     item = snapshot["event"]
     if item["kind"] == "reduce":
         enable_multi(db)
+    else:
+        enable_sim_events(db)
     return db.execute("""INSERT INTO pios_sim_events(account_id,plan_id,ref,kind,snapshot,recorded_at)
         VALUES (?,?,?,?,?,?)""", (item["account_id"], item.get("plan_id"), item["ref"], item["kind"],
                                   json.dumps(snapshot, ensure_ascii=False), stamp)).lastrowid
@@ -499,14 +408,7 @@ def check_sim_events(db):
 
 
 def enable_opportunity_reviews(db):
-    enable_sim_events(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] == 7:
-        db.execute("""CREATE TABLE pios_opportunity_reviews (
-            id INTEGER PRIMARY KEY, asset TEXT NOT NULL, horizon TEXT NOT NULL,
-            opportunity_version INTEGER NOT NULL, version INTEGER NOT NULL,
-            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
-            UNIQUE(asset,horizon,opportunity_version,version))""")
-        db.execute("PRAGMA user_version=8")
+    account_schema.upgrade(db, 8)
 
 
 def opportunity_reviews(db, key=None):
@@ -568,38 +470,11 @@ def check_opportunity_reviews(db):
 
 
 def enable_stress(db):
-    enable_opportunity_reviews(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] == 8:
-        db.execute("""CREATE TABLE pios_stress (
-            id INTEGER PRIMARY KEY, wealth_id INTEGER NOT NULL REFERENCES pios_wealth(id),
-            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-        db.execute("PRAGMA user_version=9")
+    account_schema.upgrade(db, 9)
 
 
 def enable_multi(db):
-    """Rebuild both children with the parent in the caller's write transaction."""
-    enable_stress(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] != 9:
-        return
-    for table in ("checks", "events", "plans"):
-        db.execute(f"ALTER TABLE pios_sim_{table} RENAME TO old_{table}")
-    for index in ("history", "one_order", "by_plan"):
-        db.execute(f"DROP INDEX pios_sim_{index}")
-    db.execute("""CREATE TABLE pios_sim_plans (
-        id INTEGER PRIMARY KEY, decision_id INTEGER NOT NULL REFERENCES pios_decisions(id),
-        account_id TEXT NOT NULL REFERENCES pios_accounts(id),
-        snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
-        batch INTEGER NOT NULL CHECK(batch>0), UNIQUE(decision_id,batch))""")
-    _create_checks(db)
-    _create_events(db, multi=True)
-    db.execute("INSERT INTO pios_sim_plans SELECT *,1 FROM old_plans")
-    for table in ("checks", "events"):
-        db.execute(f"INSERT INTO pios_sim_{table} SELECT * FROM old_{table}")
-        db.execute(f"DROP TABLE old_{table}")
-    db.execute("DROP TABLE old_plans")
-    if db.execute("PRAGMA foreign_key_check").fetchone():
-        raise LedgerConflict("模拟账本升级失败，引用不完整")
-    db.execute("PRAGMA user_version=10")
+    account_schema.upgrade(db, 10)
 
 
 def stress_history(db, version):
@@ -632,15 +507,7 @@ def check_stress(db):
 
 
 def enable_journal(db):
-    enable_multi(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] == 10:
-        db.execute("""CREATE TABLE pios_journal (
-            id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('diary','rule')),
-            subject TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>0),
-            review_id INTEGER REFERENCES pios_opportunity_reviews(id),
-            snapshot TEXT NOT NULL, recorded_at TEXT NOT NULL,
-            UNIQUE(kind,subject,version))""")
-        db.execute("PRAGMA user_version=11")
+    account_schema.upgrade(db, 11)
 
 
 def journal(db):
