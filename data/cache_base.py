@@ -292,6 +292,12 @@ class _CacheBase:
                    SELECT 'splits_hash', value FROM risk_state WHERE key = 'splits_hash'""",
                 "DELETE FROM risk_state WHERE key = 'splits_hash'",
             ]),
+            (7, [
+                """CREATE INDEX IF NOT EXISTS idx_source_failure
+                   ON source_health(source, last_failure_ts) WHERE last_failure_ts IS NOT NULL""",
+                """CREATE INDEX IF NOT EXISTS idx_alert_type_ts
+                   ON alert_history(alert_type, ts)""",
+            ]),
         ]
 
         for version, statements in migrations:

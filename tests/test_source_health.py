@@ -3,7 +3,7 @@
 import json
 import os
 import tempfile
-from datetime import date
+from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -388,3 +388,27 @@ def test_daily_transport_failure_keeps_cooldown(temp_cache, monkeypatch, symbol,
     provider = DataProvider(cache=temp_cache, sources=[src])
     assert provider.get_daily(symbol, "2025-01-06", "2025-01-07").empty
     assert is_in_cooldown(temp_cache, src.name)
+
+
+def test_source_health_one_read_even_with_older_failures(temp_cache):
+    for i in range(12):
+        temp_cache.record_source_health(f"adapter{i}", success=True)
+    old = datetime.now() - timedelta(days=90)
+    with temp_cache.conn as db:
+        db.execute("INSERT INTO source_health VALUES(?,?,0,9,?,?)",
+                   ("adapter0", old.date().isoformat(), old.isoformat(), "old outage"))
+    temp_cache.record_source_health("adapter1", False, "new outage")
+    statements = []
+    temp_cache.conn.set_trace_callback(statements.append)
+    try:
+        report = source_health_report(temp_cache, days=7)
+    finally:
+        temp_cache.conn.set_trace_callback(None)
+    assert len(statements) == 1
+    rows = {row["source"]: row for row in report["sources"]}
+    assert len(rows) == 12
+    assert rows["adapter0"]["failure_count"] == 0
+    assert rows["adapter0"]["last_failure_detail"] == "old outage"
+    assert not rows["adapter0"]["in_cooldown"]
+    assert rows["adapter1"]["in_cooldown"]
+    assert rows["adapter1"]["last_failure_detail"] == "new outage"

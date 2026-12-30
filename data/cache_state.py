@@ -82,7 +82,8 @@ class StateStore(_CacheBase):
         with self._lock:
             self.init_schema()
             row = self.conn.execute(
-                "SELECT MAX(last_failure_ts) FROM source_health WHERE source = ?",
+                """SELECT MAX(last_failure_ts) FROM source_health
+                   WHERE source = ? AND last_failure_ts IS NOT NULL""",
                 [source],
             ).fetchone()
         return row[0] if row and row[0] else None
@@ -95,21 +96,18 @@ class StateStore(_CacheBase):
             self.init_schema()
             since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
             rows = self.conn.execute(
-                """SELECT sh.source,
-                          SUM(sh.success_count) AS success_count,
-                          SUM(sh.failure_count) AS failure_count,
-                          (SELECT MAX(sh2.last_failure_ts) FROM source_health sh2
-                               WHERE sh2.source = sh.source) AS last_failure_ts,
-                          (SELECT sh3.last_failure_detail FROM source_health sh3
-                               WHERE sh3.source = sh.source AND sh3.last_failure_ts = (
-                                   SELECT MAX(sh4.last_failure_ts) FROM source_health sh4
-                                       WHERE sh4.source = sh.source
-                               ) LIMIT 1) AS last_failure_detail
-                   FROM source_health sh
-                   WHERE sh.date >= ?
-                   GROUP BY sh.source
-                   ORDER BY sh.source
-                """,
+                """WITH totals AS (
+                       SELECT source, SUM(success_count) AS successes, SUM(failure_count) AS failures
+                       FROM source_health WHERE date >= ? GROUP BY source
+                   )
+                   SELECT t.source, t.successes, t.failures, last.last_failure_ts, last.last_failure_detail
+                   FROM totals t
+                   LEFT JOIN source_health last ON last.rowid = (
+                       SELECT rowid FROM source_health
+                       WHERE source = t.source AND last_failure_ts IS NOT NULL
+                       ORDER BY last_failure_ts DESC, rowid DESC LIMIT 1
+                   )
+                   ORDER BY t.source""",
                 [since],
             ).fetchall()
         return [
