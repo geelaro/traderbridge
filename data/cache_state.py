@@ -45,6 +45,15 @@ class StateStore(_CacheBase):
             ).fetchone()
         return row[0] if row else None
 
+    def load_risk_state_many(self, keys: tuple[str, ...]) -> dict[str, str]:
+        """Read related current and legacy state keys in a single statement."""
+        if not keys:
+            return {}
+        slots = ",".join("?" for _ in keys)
+        with self._lock:
+            self.init_schema()
+            return dict(self.conn.execute(f"SELECT key, value FROM risk_state WHERE key IN ({slots})", keys))
+
     # -- source health --------------------------------------------------------
 
     def record_source_health(self, source: str, success: bool, detail: str = "",
@@ -191,17 +200,51 @@ class StateStore(_CacheBase):
         Each row is a dict ``{"ts": str, "alert_type": str, "payload": dict}``.
         Pass ``alert_type`` to restrict to one category.
         """
-        import json as _json
-        cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
-        sql = "SELECT ts, alert_type, payload FROM alert_history WHERE ts >= ?"
-        args = [cutoff]
-        if alert_type:
-            sql += " AND alert_type = ?"
-            args.append(alert_type)
-        sql += " ORDER BY ts DESC"
+        where, args = self._alert_filter(days, alert_type)
         with self._lock:
             self.init_schema()
-            rows = self.conn.execute(sql, args).fetchall()
+            rows = self.conn.execute(
+                f"SELECT ts, alert_type, payload FROM alert_history WHERE {where} ORDER BY ts DESC, id DESC",
+                args,
+            ).fetchall()
+        return self._decode_alerts(rows)
+
+    @staticmethod
+    def _alert_filter(days, alert_type):
+        cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        if alert_type:
+            return "ts >= ? AND alert_type = ?", (cutoff, alert_type)
+        return "ts >= ?", (cutoff,)
+
+    def alert_page(self, days: int, alert_type: Optional[str], limit: int):
+        """Return all day/type counts and only the requested payloads."""
+        where, args = self._alert_filter(days, alert_type)
+        with self._read_snapshot() as db:
+            counts = db.execute(
+                f"""SELECT substr(ts, 1, 10), alert_type, COUNT(*) FROM alert_history
+                    WHERE {where} GROUP BY 1, 2 ORDER BY 1, 2""", args,
+            ).fetchall()
+            rows = db.execute(
+                f"""SELECT ts, alert_type, payload FROM alert_history
+                    WHERE {where} ORDER BY ts DESC, id DESC LIMIT ?""", (*args, limit),
+            ).fetchall()
+        return counts, self._decode_alerts(rows)
+
+    def risk_state_with_alerts(self, keys: tuple[str, ...], types: tuple[str, ...], days: int, limit: int):
+        """Read state and recent events together, with one ordered index scan per type."""
+        cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        # UNION ALL lets SQLite merge the per-type index streams and stop at LIMIT.
+        branch = "SELECT ts, alert_type, payload, id FROM alert_history WHERE alert_type = ? AND ts >= ?"
+        sql = " UNION ALL ".join(branch for _ in types) + " ORDER BY ts DESC, id DESC LIMIT ?"
+        args = [value for kind in types for value in (kind, cutoff)]
+        with self._read_snapshot() as db:
+            state = self.load_risk_state_many(keys)
+            rows = db.execute(sql, (*args, limit)).fetchall() if types else []
+        return state, self._decode_alerts(row[:3] for row in rows)
+
+    @staticmethod
+    def _decode_alerts(rows):
+        import json as _json
         out = []
         for ts, atype, payload_str in rows:
             try:

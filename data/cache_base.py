@@ -162,6 +162,21 @@ class _CacheBase:
             self._batch_mode = False
 
     @contextmanager
+    def _read_snapshot(self):
+        """Keep related SELECTs on one SQLite snapshot. Never finish a caller's transaction."""
+        with self._lock:
+            self.init_schema()
+            db = self.conn
+            if db.in_transaction:
+                yield db
+                return
+            db.execute("BEGIN")
+            try:
+                yield db
+            finally:
+                db.rollback()  # release the read snapshot, including on failure
+
+    @contextmanager
     def write_transaction(self):
         """Commit related cache writes together, including nested store calls."""
         with self._lock:

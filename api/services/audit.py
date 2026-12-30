@@ -95,18 +95,22 @@ def build_decision_history(
 
 
 def build_alert_history(cache, days: int, alert_type: str | None, limit: int) -> dict:
-    rows = cache.load_alert_history(days=days, alert_type=alert_type)
+    counts, rows = cache.alert_page(days, alert_type, limit)
+    by_type, by_day = Counter(), Counter()
+    for day, kind, count in counts:
+        by_type[kind] += count
+        by_day[day] += count
     return json_value({
-        "days": days,
-        "total": len(rows),
-        "by_type": dict(Counter(row["alert_type"] for row in rows)),
-        "by_day": dict(sorted(Counter(row["ts"][:10] for row in rows).items())),
-        "items": rows[:limit],
+        "days": days, "total": sum(by_type.values()),
+        "by_type": dict(by_type), "by_day": dict(by_day), "items": rows,
     })
 
 
-def kill_switch_state(cache) -> dict:
-    raw = cache.load_risk_state("kill_switch:state")
+KILL_SWITCH_KEYS = ("kill_switch:state", "kill_switch:active", "kill_switch:reason", "kill_switch:triggered_at")
+
+
+def kill_switch_state(values: dict[str, str]) -> dict:
+    raw = values.get("kill_switch:state")
     state = None
     if raw:
         try:
@@ -117,19 +121,18 @@ def kill_switch_state(cache) -> dict:
             pass
     if state is None:
         state = {
-            "active": cache.load_risk_state("kill_switch:active") == "1",
-            "reason": cache.load_risk_state("kill_switch:reason") or "",
-            "triggered_at": cache.load_risk_state("kill_switch:triggered_at") or "",
+            "active": values.get("kill_switch:active") == "1",
+            "reason": values.get("kill_switch:reason") or "",
+            "triggered_at": values.get("kill_switch:triggered_at") or "",
         }
     return state
 
 
 def build_kill_switch_status(cache) -> dict:
-    state = kill_switch_state(cache)
-    history = [
-        row for row in cache.load_alert_history(days=365)
-        if row["alert_type"] in ("kill_switch", "kill_switch_reset")
-    ][:20]
+    values, history = cache.risk_state_with_alerts(
+        KILL_SWITCH_KEYS, ("kill_switch", "kill_switch_reset"), days=365, limit=20,
+    )
+    state = kill_switch_state(values)
     return {
         "active": bool(state.get("active")),
         "reason": str(state.get("reason") or ""),

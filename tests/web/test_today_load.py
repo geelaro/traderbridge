@@ -20,7 +20,7 @@ def test_concurrent_home_sections_share_only_read_work(monkeypatch):
     source = _Provider()
     config = _config()
     cache = Mock()
-    cache.load_risk_state.return_value = None
+    cache.load_risk_state_many.return_value = {}
     cache.load_previous_risk_snapshot.return_value = None
     # Hold all four handlers inside the same load without timing assumptions.
     entered = Barrier(4, timeout=10)

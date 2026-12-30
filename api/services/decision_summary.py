@@ -7,7 +7,7 @@ import logging
 from datetime import date
 
 from analysis.what_if import compare_portfolios
-from api.services.audit import kill_switch_state
+from api.services.audit import KILL_SWITCH_KEYS, kill_switch_state
 from api.services.json_values import json_value
 from api.services.risk_analytics import RiskDataUnavailable, load_risk_portfolio
 from api.services.today import build_market_state, build_signals
@@ -19,7 +19,10 @@ logger = logging.getLogger(__name__)
 
 
 def _operational_state(cache, target_date: date) -> tuple[dict | None, bool, str]:
-    raw = cache.load_risk_state("risk_operational_snapshot")
+    today = target_date == date.today()
+    keys = ("risk_operational_snapshot", "date", "trading_paused", "pause_reason")
+    values = cache.load_risk_state_many(keys + KILL_SWITCH_KEYS if today else keys)
+    raw = values.get("risk_operational_snapshot")
     snapshot = None
     if raw:
         try:
@@ -28,8 +31,8 @@ def _operational_state(cache, target_date: date) -> tuple[dict | None, bool, str
                 snapshot = value
         except (TypeError, ValueError):
             logger.warning("Operational risk snapshot is malformed")
-    if target_date == date.today():
-        manual = kill_switch_state(cache)
+    if today:
+        manual = kill_switch_state(values)
         if manual.get("active"):
             reason = "Kill Switch: " + str(manual.get("reason") or "")
             if snapshot is not None:
@@ -37,9 +40,9 @@ def _operational_state(cache, target_date: date) -> tuple[dict | None, bool, str
             return snapshot, True, reason
     if snapshot is not None:
         return snapshot, bool(snapshot.get("paused")), str(snapshot.get("pause_reason") or "")
-    if cache.load_risk_state("date") != target_date.isoformat():
+    if values.get("date") != target_date.isoformat():
         return None, False, ""
-    return None, cache.load_risk_state("trading_paused") == "True", cache.load_risk_state("pause_reason") or ""
+    return None, values.get("trading_paused") == "True", values.get("pause_reason") or ""
 
 
 def _gate_state(market: dict) -> MarketState | None:
