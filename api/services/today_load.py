@@ -1,4 +1,5 @@
 """Share overlapping reads and reuse pure calculations on verified daily bars."""
+from asyncio import CancelledError
 from collections import OrderedDict
 from concurrent.futures import Future
 from contextlib import contextmanager
@@ -56,8 +57,21 @@ class TodayLoad:
         self.started = monotonic()
         self.users = 0
         self.sections = set()
+        self._warmup_stop = None
+
+    def stopping(self):
+        return self._warmup_stop is not None and self._warmup_stop.is_set()
+
+    def _check_running(self):
+        # A shared refresh must finish for any interactive readers. Use
+        # CancelledError so price-error handlers cannot turn a stop into a gap.
+        if self._warmup_stop is not None:
+            with _lock:
+                if self.users == 1 and self.stopping():
+                    raise CancelledError
 
     def once(self, key, compute):
+        self._check_running()
         # The first caller does the work outside the lock. Other sections can
         # load unrelated symbols concurrently, including during a slow fetch.
         with self._lock:
@@ -155,6 +169,7 @@ class TodayLoad:
             value = compute()
         finally:
             del self._tracking.frames
+        self._check_running()
         if frames and all(f is not None for f in frames.values()) and complete(value):
             # A refresh that finished late may answer its caller, but must not
             # overwrite a newer in-memory result or its atomic disk checkpoint.
@@ -171,20 +186,24 @@ _lock = Lock()
 
 
 @contextmanager
-def today_load(section, config, day, provider):
+def today_load(section, config, day, provider, *, stop=None):
     # Only join different sections launched together. A repeat of the same
     # section starts a new load even when a preceding refresh is still running.
     key = (id(provider), day, repr(config))
     with _lock:
         load = _active.get(key)
-        if load is None or section in load.sections or monotonic() - load.started > 2:
+        if load is None or load.stopping() or section in load.sections or monotonic() - load.started > 2:
             load = _active[key] = TodayLoad(provider, day, _history(provider, key[2]))
+        if section == "warmup":
+            load._warmup_stop = stop
         load.sections.add(section)
         load.users += 1
     try:
         yield load
     finally:
         with _lock:
+            if section == "warmup":
+                load._warmup_stop = None
             load.users -= 1
             if load.users == 0 and _active.get(key) is load:
                 del _active[key]

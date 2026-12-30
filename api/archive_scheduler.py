@@ -138,14 +138,14 @@ def supervise(stop):
 
 @asynccontextmanager
 async def lifespan(app):
-    if os.getenv("TRADERBRIDGE_DAILY_ARCHIVE", "1") == "0":
-        yield
-        return
     stop = Event()
+    if os.getenv("TRADERBRIDGE_DAILY_ARCHIVE", "1") == "0":
+        yield stop
+        return
     worker = Thread(target=supervise, args=(stop,), name="daily-archive", daemon=True)
     worker.start()
     try:
-        yield
+        yield stop
     finally:
         stop.set()
         await asyncio.to_thread(worker.join)

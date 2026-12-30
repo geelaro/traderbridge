@@ -34,16 +34,22 @@ logging.getLogger("uvicorn.access").addFilter(AccessLogFilter())
 
 @asynccontextmanager
 async def lifespan(application):
-    async with archive_lifespan(application):
+    async with archive_lifespan(application) as stop:
         task = None
         if (os.getenv("TRADERBRIDGE_TODAY_WARMUP", "1") != "0"
                 and os.getenv("TRADERBRIDGE_SANDBOX") != "1"):
-            task = asyncio.create_task(asyncio.to_thread(warm_today))
+            task = asyncio.create_task(asyncio.to_thread(warm_today, stop))
         try:
             yield
         finally:
+            stop.set()
             if task:
-                await task
+                # Cancelling a to_thread task does not stop the underlying thread.
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    await task
+                    raise
 
 
 def health() -> dict[str, str]:
