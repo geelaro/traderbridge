@@ -2,9 +2,12 @@
 import argparse
 from contextlib import redirect_stdout
 import io
+import itertools
 from statistics import median
 from time import perf_counter
 from unittest.mock import patch
+
+import pandas as pd
 
 from tests.conftest import make_ohlcv
 from utils.bootstrap import setup_runtime
@@ -12,6 +15,10 @@ from utils.bootstrap import setup_runtime
 setup_runtime()
 
 from engine import optimize
+from engine.daily_grid import daily_grid
+from engine.trader import BacktestEngine
+from engine.windows import BacktestWindow
+from strategy.macd_kdj import DailyMACD_KDJ, DailyMACDKDJParams
 
 
 def measure(frame, backend):
@@ -31,15 +38,46 @@ def measure(frame, backend):
     return rows, elapsed
 
 
+def verify_paths(frame):
+    """Compare both searches against uncached public strategy calls, one case at a time."""
+    window = BacktestWindow(frame.index[0].date().isoformat(), frame.index[-1].date().isoformat())
+    grid = DailyMACDKDJParams.grid
+
+    def combinations():
+        for values in itertools.product(*grid.values()):
+            yield dict(zip(grid, values))
+
+    cached = optimize._python_grid(window, frame, "daily_macd_kdj", DailyMACD_KDJ, 10000, combinations())
+    native = daily_grid(frame, combinations(), 10000)
+    points = trades = cases = 0
+    for params, py, rs in zip(combinations(), cached, native, strict=True):
+        strategy = DailyMACD_KDJ(**params)
+        engine = BacktestEngine()
+        expected = engine.get_result(engine.run(strategy, strategy.calculate_indicators(frame)))
+        for backend, (actual_params, actual) in [("python", py), ("rust", rs)]:
+            if actual_params != params or actual.trades != expected.trades:
+                raise AssertionError(f"{backend} parameter or fill mismatch for {params}")
+            pd.testing.assert_series_equal(actual.equity_curve, expected.equity_curve,
+                                           check_exact=True, obj=f"{backend} equity for {params}")
+        cases += 1
+        trades += len(expected.trades)
+        points += len(expected.equity_curve)
+    print(f"{cases} cases: {trades} trades and {points} equity points match both backends", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bars", nargs="+", type=int, default=[300, 750, 2000])
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--verify-paths", action="store_true",
+                        help="Also compare all fills and daily equity against the uncached strategy")
     args = parser.parse_args()
     if args.repeat < 1 or min(args.bars) < 37:
         parser.error("Need at least one run and 37 bars for the complete grid")
     for n in args.bars:
         frame = make_ohlcv(n, seed=42)
+        if args.verify_paths:
+            verify_paths(frame)
         times = {"python": [], "rust": []}
         for i in range(args.repeat):
             result = {}
