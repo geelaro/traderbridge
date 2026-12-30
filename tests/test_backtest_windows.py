@@ -79,3 +79,27 @@ def test_out_of_order_dates_cannot_enter_backtest(ohlcv):
     with patch.object(DataProvider, "get_daily", return_value=ohlcv.iloc[::-1]):
         with pytest.raises(ValueError, match="unique and increasing"):
             run_backtest("TEST")
+
+
+def test_spy_grid_shares_each_warmup_and_retries_failed_history_next_window(monkeypatch, ohlcv):
+    from strategy.spy_ma_breakout import SPYMABreakoutParams
+
+    monkeypatch.setattr(SPYMABreakoutParams, "grid", {
+        "ma_period": [60, 120], "high_period": [10, 20], "take_profit_atr_mult": [2., 3.],
+    })
+    requests = []
+
+    def fetch(symbol, start, end):
+        if symbol == "SPY":
+            requests.append((start, end))
+            if len(requests) == 1:
+                raise RuntimeError("offline")
+        return ohlcv
+
+    with patch.object(DataProvider, "get_daily", side_effect=fetch):
+        for i in (1, 2):
+            rows = optimize.grid_search("spy_ma_breakout", "TEST", "2020-01-01", "2020-12-16")
+            assert len(rows) == 8
+            assert requests == [("2019-09-03", "2020-12-16"), ("2019-05-06", "2020-12-16")] * i
+            if i == 1:
+                assert all(row.trades == 0 for row in rows if row.params["ma_period"] == 60)

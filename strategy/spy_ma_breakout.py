@@ -68,6 +68,18 @@ class SPYMABreakout(BaseStrategy):
         super().__init__(SPYMABreakoutParams(**kwargs))
         self._spy_df = spy_df
 
+    @staticmethod
+    def load_spy_history(index: pd.DatetimeIndex, ma_period: int) -> pd.DataFrame:
+        """Fetch the macro filter's warmup plus the requested sessions."""
+        from data import DataProvider
+        start = index.min() - pd.Timedelta(days=ma_period * 2)
+        try:
+            spy = DataProvider().get_daily("SPY", start=str(start.date()), end=str(index.max().date()))
+        except Exception as exc:
+            _spy_logger.warning("SPY 获取失败，暂停开仓：%s", exc)
+            return pd.DataFrame()
+        return spy if spy is not None else pd.DataFrame()
+
     def _macro_gate(self, index: pd.DatetimeIndex) -> pd.Series:
         """Missing SPY sessions cannot authorize new entries, even after a bullish day."""
         unknown = pd.Series(pd.NA, index=index, dtype="boolean")
@@ -75,16 +87,8 @@ class SPYMABreakout(BaseStrategy):
             return unknown
         spy = self._spy_df
         if spy is None:
-            from data import DataProvider
-            start = index.min() - pd.Timedelta(days=self.params.ma_period * 2)
-            try:
-                spy = DataProvider().get_daily(
-                    "SPY", start=str(start.date()), end=str(index.max().date())
-                )
-            except Exception as exc:
-                _spy_logger.warning("SPY 获取失败，暂停开仓：%s", exc)
-                return unknown
-        if spy is None or spy.empty or "Close" not in spy:
+            spy = self.load_spy_history(index, self.params.ma_period)
+        if spy.empty or "Close" not in spy:
             return unknown
         close = pd.to_numeric(spy["Close"], errors="coerce").sort_index()
         close = close[~close.index.duplicated(keep="last")]

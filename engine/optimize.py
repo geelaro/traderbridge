@@ -9,8 +9,8 @@ Usage:
 import argparse
 import heapq
 import itertools
-import math
 import logging
+import math
 import os
 import sys
 from dataclasses import dataclass, field
@@ -29,6 +29,7 @@ from data import DataProvider
 from engine.windows import BacktestWindow
 from engine.grid_indicators import MACDKDJInputs
 from strategy.base import resample_weekly
+from strategy.spy_ma_breakout import SPYMABreakout, SPYMABreakoutParams
 from strategy.macd_kdj import DailyMACD_KDJ, MACDKDJStrategy, WeeklyMACD_KDJ
 from strategy import STRATEGY_MAP as _STRATEGY_MAP
 from engine.trader import BacktestEngine
@@ -168,6 +169,7 @@ def _scored_results(runs, metric):
 
 def _python_grid(window, df, strategy_name, strategy_cls, initial_capital, combinations):
     by_frequency = {}
+    spy_histories = {}
     for params in combinations:
         # Skip invalid combos
         if "short_ma" in params and "long_ma" in params:
@@ -175,7 +177,14 @@ def _python_grid(window, df, strategy_name, strategy_cls, initial_capital, combi
                 continue
 
         try:
-            strategy = strategy_cls(**params)
+            if strategy_cls is SPYMABreakout:
+                # A failed lookup must also be consistent across the same warmup.
+                period = params.get("ma_period", SPYMABreakoutParams.ma_period)
+                if period not in spy_histories:
+                    spy_histories[period] = SPYMABreakout.load_spy_history(df.index, period)
+                strategy = strategy_cls(spy_df=spy_histories[period], **params)
+            else:
+                strategy = strategy_cls(**params)
             if strategy_cls in (DailyMACD_KDJ, WeeklyMACD_KDJ, MACDKDJStrategy):
                 freq = strategy.params.freq
                 if freq not in by_frequency:
