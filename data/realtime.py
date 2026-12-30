@@ -5,9 +5,8 @@ decisions need *now* values, especially the VIX-spike alert: a daemon
 tick at 22:00 BJT shouldn't fire on yesterday's stale VIX when SPY is
 clearly crashing intraday.
 
-Currently only VIX is supported, via Yahoo Finance chart v8 with 1-minute
-interval.  Yahoo's quote is delayed ~15 minutes for free users, which is
-still good enough for our 5-minute daemon tick alerts.
+Yahoo Finance supplies delayed intraday VIX quotes. CNN supplies the
+Fear & Greed score. Neither feed writes to the historical OHLCV store.
 
 Failure mode
 ------------
@@ -25,7 +24,9 @@ calling :func:`reset_cache` (mainly for tests).
 
 from __future__ import annotations
 
+from concurrent.futures import Future, TimeoutError
 import logging
+import math
 import threading
 import time
 from typing import Optional
@@ -72,6 +73,58 @@ _DEFAULT_TIMEOUT = 5.0
 # multi-threaded daemons that may call from notify worker + main tick.
 _cache: dict = {}
 _cache_lock = threading.Lock()
+_pending: dict[str, Future] = {}
+
+
+def _cached_quote(key, ttl, timeout, fetch):
+    """Share in-flight work per feed. A reset detaches any unfinished requests."""
+    with _cache_lock:
+        cached = _cache.get(key)
+        if cached and time.monotonic() - cached[0] < ttl:
+            _incr_metric(f"realtime_{key}_cache_hits_total")
+            return cached[1]
+        request = _pending.get(key)
+        owner = request is None
+        if owner:
+            request = _pending[key] = Future()
+
+    if not owner:
+        _incr_metric(f"realtime_{key}_coalesced_total")
+        try:
+            return request.result(timeout=timeout)
+        except TimeoutError:
+            return None
+
+    try:
+        _incr_metric(f"realtime_{key}_cache_misses_total")
+        value = fetch()
+        with _cache_lock:
+            if value is not None and _pending.get(key) is request:
+                _cache[key] = (time.monotonic(), value)
+        request.set_result(value)
+        return value
+    except BaseException as exc:
+        request.set_exception(exc)
+        raise
+    finally:
+        with _cache_lock:
+            if _pending.get(key) is request:
+                del _pending[key]
+
+
+def _price(value):
+    if type(value) in (int, float) and 0 < value < math.inf:
+        return float(value)
+    return None
+
+
+def _last_close(closes):
+    if isinstance(closes, list):
+        for value in reversed(closes):
+            price = _price(value)
+            if price is not None:
+                return price
+    return None
 
 
 def get_realtime_vix(
@@ -92,19 +145,7 @@ def get_realtime_vix(
     falling back to the CBOE EOD value with a honest "yesterday's close"
     label is preferable.
     """
-    now = time.time()
-    with _cache_lock:
-        cached = _cache.get("vix")
-        if cached and (now - cached[0]) < ttl:
-            _incr_metric("realtime_vix_cache_hits_total")
-            return cached[1]
-
-    _incr_metric("realtime_vix_cache_misses_total")
-    value = _try_spark(timeout) or _try_chart(timeout)
-    if value is not None:
-        with _cache_lock:
-            _cache["vix"] = (now, value)
-    return value
+    return _cached_quote("vix", ttl, timeout * 2, lambda: _try_spark(timeout) or _try_chart(timeout))
 
 
 def _incr_metric(name: str) -> None:
@@ -133,20 +174,11 @@ def _try_spark(timeout: float = _DEFAULT_TIMEOUT) -> Optional[float]:
     except (requests.RequestException, ValueError) as e:
         logger.debug("Realtime VIX spark fetch failed: %s", e)
         return None
-    try:
-        block = data.get("^VIX") or {}
-        closes = block.get("close") or []
-    except AttributeError:
+    block = data.get("^VIX") if isinstance(data, dict) else None
+    if not isinstance(block, dict):
         return None
-    for c in reversed(closes):
-        if isinstance(c, (int, float)) and c > 0:
-            return float(c)
-    # Fall back to previousClose / chartPreviousClose if intraday is empty
-    for key in ("regularMarketPrice", "previousClose", "chartPreviousClose"):
-        v = block.get(key)
-        if isinstance(v, (int, float)) and v > 0:
-            return float(v)
-    return None
+    # Previous close is EOD data. Let chart try for an intraday quote first.
+    return _last_close(block.get("close")) or _price(block.get("regularMarketPrice"))
 
 
 def _try_chart(timeout: float = _DEFAULT_TIMEOUT) -> Optional[float]:
@@ -195,14 +227,10 @@ def get_fear_greed(
     - 55-75 : greed
     - 75-100: extreme greed
     """
-    now = time.time()
-    with _cache_lock:
-        cached = _cache.get("fear_greed")
-        if cached and (now - cached[0]) < ttl:
-            _incr_metric("realtime_fear_greed_cache_hits_total")
-            return cached[1]
+    return _cached_quote("fear_greed", ttl, timeout, lambda: _fetch_fear_greed(timeout))
 
-    _incr_metric("realtime_fear_greed_cache_misses_total")
+
+def _fetch_fear_greed(timeout):
     url = "https://production.dataviz.cnn.io/index/fearandgreed/graphdata"
     try:
         s = _realtime_session()
@@ -218,19 +246,16 @@ def get_fear_greed(
         return None
     score = fg.get("score")
     rating = fg.get("rating")
-    if not (isinstance(score, (int, float)) and isinstance(rating, str)):
+    if type(score) not in (int, float) or not 0 <= score <= 100 or not isinstance(rating, str):
         return None
-
-    result = (float(score), rating.lower())
-    with _cache_lock:
-        _cache["fear_greed"] = (now, result)
-    return result
+    return float(score), rating.lower()
 
 
 def reset_cache() -> None:
     """Clear the in-process realtime cache.  Used by tests."""
     with _cache_lock:
         _cache.clear()
+        _pending.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -253,16 +278,12 @@ def _extract_latest_quote(data: dict) -> Optional[float]:
     if not isinstance(result, dict):
         return None
 
-    meta = result.get("meta") or {}
-    price = meta.get("regularMarketPrice")
-    if isinstance(price, (int, float)) and price > 0:
-        return float(price)
-
+    meta = result.get("meta")
+    if isinstance(meta, dict):
+        price = _price(meta.get("regularMarketPrice"))
+        if price is not None:
+            return price
     try:
-        closes = result["indicators"]["quote"][0].get("close", [])
+        return _last_close(result["indicators"]["quote"][0]["close"])
     except (KeyError, IndexError, TypeError):
         return None
-    for c in reversed(closes):
-        if isinstance(c, (int, float)) and c > 0:
-            return float(c)
-    return None
