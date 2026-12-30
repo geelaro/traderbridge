@@ -85,10 +85,10 @@ def quotes(config, cache, provider):
     choices = instruments(config)
     with holdings.ledger(cache.db_path) as db:
         positions = holdings.balances(holdings.entries(db))
-    return _prices(choices, positions, provider)
+    return position_quotes(choices, positions, provider)
 
 
-def _prices(choices, positions, provider, *, day=None, cache_path=None):
+def position_quotes(choices, positions, provider, *, day=None, cache_path=None):
     symbols = [s for s, pos in positions.items() if pos["quantity"] and choices.get(s, {}).get("eligible")]
     today = day or date.today()
     start = today - timedelta(days=30)
@@ -128,7 +128,7 @@ def valuation(config, cache, provider):
         db.execute("BEGIN")
         rows = holdings.entries(db)
     positions = holdings.balances(rows)
-    prices = _prices(choices, positions, provider)
+    prices = position_quotes(choices, positions, provider)
     result = dict(revision=holdings.revision(rows), quotes=prices, marks={}, totals={}, fees={}, issues=[])
     try:
         core = require_core("holding_breakdown", loader=import_module)
@@ -181,7 +181,7 @@ def cycles(config, cache, provider, day, *, current=False, rows=None):
     assets = instruments(config, day)
     try:
         # Use the existing quote selector only to avoid fetching closed symbols.
-        prices = _prices(assets, holdings.balances(active, separate_fees=True), provider, day=day)
+        prices = position_quotes(assets, holdings.balances(active, separate_fees=True), provider, day=day)
         closes = {s: format(Decimal(str(q["close"])), ".6f") for s, q in prices.items()}
         trades = cycle_trades(active)
         totals = {}

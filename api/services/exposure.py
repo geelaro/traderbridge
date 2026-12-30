@@ -5,8 +5,9 @@ from importlib import import_module
 
 from fastapi import HTTPException
 
-from api.services.native_core import require_core
 from api.services import wealth
+from api.services.native_amounts import exact_amount
+from api.services.native_core import require_core
 
 
 def _edition(symbol, fund, day):
@@ -20,11 +21,6 @@ def _edition(symbol, fund, day):
         seen[key] = row
     return max((r for r in seen.values() if r.available <= day),
                key=lambda r: (r.disclosed, r.revision), default=None)
-
-
-def _amount(value):
-    raw = format(Decimal(value), "f")
-    return raw.rstrip("0").rstrip(".") if "." in raw else raw
 
 
 def preview(path, request):
@@ -53,7 +49,7 @@ def calculate(saved, request, *, drop_pct=None):
                                  quantity=row["quantity"],
                                  price=mark["value"] if mark and mark["day"] == result["day"] else None))
         elif row["kind"] == "security":
-            positions.append((row["name"], _amount(row["value"])))
+            positions.append((row["name"], exact_amount(row["value"])))
     selected, weights = {}, {}
     priced = {symbol for symbol, _ in positions}
     for symbol, fund in sorted(funds.items()):
@@ -70,8 +66,8 @@ def calculate(saved, request, *, drop_pct=None):
         for line in unpriced:
             line["original"] = line["quantity"] if line["kind"] != "security" else None
             if line["price"]:
-                line["original"] = core.original_value(_amount(line["quantity"]), _amount(line["price"]))
-        report = core.look_through(net=_amount(net) if net and Decimal(net) > 0 else None,
+                line["original"] = core.original_value(exact_amount(line["quantity"]), exact_amount(line["price"]))
+        report = core.look_through(net=exact_amount(net) if net and Decimal(net) > 0 else None,
                                    positions=positions, funds=weights, tags=tags,
                                    **({"drop_pct": drop_pct} if drop_pct is not None else {}))
     except ValueError as exc:

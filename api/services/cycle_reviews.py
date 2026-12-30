@@ -16,7 +16,7 @@ from data import account_ledger, account_origins, holdings
 from data.intraday import selections
 
 
-def _report(rows, quote=None):
+def cycle_report(rows, quote=None):
     try:
         core = require_core("holding_summary")
         closes = {}
@@ -55,7 +55,7 @@ def _validate(rows, change, notes):
     if change.revision != holdings.revision(rows):
         raise HTTPException(409, "流水已变化，请刷新")
     active = [r for r in rows if r["symbol"] == change.symbol and not r["cancelled"] and r["day"] <= day]
-    cycle = next((c for c in _report(active)["cycles"] if c["cycle_id"] == change.cycle_id), None)
+    cycle = next((c for c in cycle_report(active)["cycles"] if c["cycle_id"] == change.cycle_id), None)
     if cycle is None:
         raise HTTPException(409, "所选周期不存在，请刷新")
     refs = _refs(cycle, {r["id"]: r for r in active})
@@ -144,7 +144,7 @@ def _build(config, day, provider, rows, notes, legacy, saved):
     items, summaries = [], []
     for symbol, trades in grouped.items():
         asset = asset_for(assets, symbol, day)
-        report = _report(trades, quotes.get(symbol))
+        report = cycle_report(trades, quotes.get(symbol))
         cycles = report.pop("cycles")
         for cycle in cycles:
             history = [by_id[i] for i in cycle["entry_ids"]]

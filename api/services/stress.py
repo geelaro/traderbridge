@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
 from api.services import exposure, local_actions, wealth
+from api.services.native_amounts import exact_amount
 from api.services.native_core import require_core
 from data import account_ledger as ledger
 
@@ -26,7 +27,7 @@ def preview(path, request):
         raise HTTPException(409, "请先补全估值并确认净值为正")
     report = exposure.calculate(saved, request.exposure)
     symbol = request.symbol
-    holdings = [exposure._amount(r["value"]) for r in result["lines"]
+    holdings = [exact_amount(r["value"]) for r in result["lines"]
                 if r["kind"] == "security" and r["eligible"] and r["name"] == symbol]
     if not holdings or symbol not in request.exposure.stocks:
         raise HTTPException(422, "请选择可投资账户中直接持有的股票")
@@ -39,8 +40,8 @@ def preview(path, request):
               (amounts.get(request.rates_factor, "0"), request.rates, request.rates_factor in factors),
               (amounts.get(request.tech_factor, "0"), request.tech, request.tech_factor in factors),
               (total, request.liquidity, True)]
-    inputs = dict(net=exposure._amount(result["net"]), cash=exposure._amount(result["liquidity"]),
-                  adjustable=holdings, target=exposure._amount(request.target), manual=request.manual, shocks=shocks)
+    inputs = dict(net=exact_amount(result["net"]), cash=exact_amount(result["liquidity"]),
+                  adjustable=holdings, target=exact_amount(request.target), manual=request.manual, shocks=shocks)
     try:
         core = require_core("stress_balance", versioned=True, loader=import_module)
         comparison = core.stress_balance(**inputs)

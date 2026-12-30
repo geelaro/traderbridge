@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
 from api.schemas.briefings import SGT
-from api.services import budget, decisions, evidence, local_actions, simulation_budget
+from api.services import budget, decisions, local_actions, research_records, simulation_budget
 from api.services.native_amounts import budget_amount, fixed, negated
 from api.services.native_core import require_core
 from data import account_ledger as ledger, continuous_reviews, strategy_studies
@@ -29,7 +29,7 @@ REASONS = {
 
 def _profiles(source, now, symbol, horizon, strategy=None):
     latest = {}
-    for row in evidence._query(strategy_studies.read, source, evidence._stamp(now), strategy):
+    for row in research_records.query(strategy_studies.read, source, research_records.timestamp(now), strategy):
         if row["item"]["kind"] == "strategy":
             latest.setdefault(row["id"], row)
     return [r for r in latest.values() if symbol in r["item"]["universe"]
@@ -176,4 +176,4 @@ def confirm(path, source, token):
             current = _stable(_review(accounts, source, body))
             if current != previous:
                 raise HTTPException(409, "审批、账本或研究依据已变化，请重新试算")
-            return continuous_reviews.append(db, body.decision_id, current, evidence._stamp(datetime.now(SGT)))
+            return continuous_reviews.append(db, body.decision_id, current, research_records.timestamp(datetime.now(SGT)))

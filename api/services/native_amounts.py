@@ -13,6 +13,12 @@ Amount = Annotated[str, Field(pattern=r"^[0-9]{1,20}\.[0-9]{6}$")]
 _UNIT = Decimal("0.000001")
 
 
+def exact_amount(value) -> str:
+    """Keep full precision for look-through exposures and stress inputs."""
+    raw = format(Decimal(value), "f")
+    return raw.rstrip("0").rstrip(".") if "." in raw else raw
+
+
 def fixed(value) -> str:
     with localcontext() as ctx:
         ctx.prec = 72

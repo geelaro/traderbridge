@@ -3,12 +3,15 @@ from decimal import localcontext
 import pytest
 from fastapi import HTTPException
 
-from api.services.native_amounts import budget_amount, fixed, negated
+from api.services.native_amounts import budget_amount, exact_amount, fixed, negated
 
 
 def test_mark_rounding_and_budget_floor_are_distinct():
     with localcontext() as ctx:
         ctx.prec = 6
+        assert exact_amount("1234567.0000005000") == "1234567.0000005"
+        assert exact_amount("1E-9") == "0.000000001"
+        assert exact_amount("100.00") == "100"
         assert fixed("1234567.0000005") == "1234567.000001"
         assert negated("1234567.0000005") == "-1234567.000001"
         assert budget_amount("1234567.0000005") == "1234567.000000"

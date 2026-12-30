@@ -76,7 +76,7 @@ def report(path, config, provider, *, cache_path=None):
 
     for symbol, balance in active.items():
         balance["reference_split_days"] = split_days.get(symbol, ())
-    quotes = positions._prices(assets, active, provider, day=day, cache_path=cache_path)
+    quotes = positions.position_quotes(assets, active, provider, day=day, cache_path=cache_path)
     result["unknown"] = sorted(s for s, currency in currencies.items() if currency == "XXX")
     result["missing"] = sorted(active.keys() - quotes.keys())
     result["quotes"] = {s: dict(day=q["day"], close=float(q["close"])) for s, q in quotes.items()}

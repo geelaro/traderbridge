@@ -240,11 +240,11 @@ def test_reference_close_holiday_and_split(monkeypatch):
         {"GOOGL": pd.Series([110])}, {"GOOGL": "2025-12-24"}))
     choices = {"GOOGL": {"eligible": True, "currency": "USD"}}
     position = {"quantity": 1, "last_day": "2025-12-25", "reference_split_days": []}
-    assert "GOOGL" in service._prices(choices, {"GOOGL": position}, None)
+    assert "GOOGL" in service.position_quotes(choices, {"GOOGL": position}, None)
     position["reference_split_days"] = ["2025-12-25"]
-    assert not service._prices(choices, {"GOOGL": position}, None)
+    assert not service.position_quotes(choices, {"GOOGL": position}, None)
     position.update(last_day="2025-12-26", reference_split_days=[])
-    assert not service._prices(choices, {"GOOGL": position}, None)
+    assert not service.position_quotes(choices, {"GOOGL": position}, None)
 
 def test_combined_prefers_local_close_cache(portfolio, price_cache, monkeypatch):
     from .test_accounts import FUNDS
