@@ -196,3 +196,28 @@ def test_latest_other_decision_releases_approval_without_losing_history(ready):
     assert [r["version"] for r in state["history"]] == [2, 1]
     save(c, URL, dict(item, previous=2, status="watch"))
     assert [r["version"] for r in board(c, item)["history"]] == [3, 2, 1]
+
+
+def test_comparison_reads_all_latest_decisions_once_and_respects_hidden_owners(ready, book):
+    from api.services import budget, decisions
+    from data import account_ledger as ledger
+
+    c, item = ready
+    opportunity = board(c, item)["opportunity"]
+    assert approve(c, item).is_success
+    asset = item["asset_id"]
+    views = {(asset, horizon): dict(opportunity, item=dict(opportunity["item"], horizon=horizon))
+             for horizon in ("short", "core")}
+    now = datetime.now(SGT)
+    with ledger.transaction(book) as db:
+        state = budget.read_snapshot(db).state
+        queries = []
+        db.set_trace_callback(queries.append)
+        contexts = decisions.evaluate_opportunities(db, now, views, state, [])
+        assert len([sql for sql in queries if sql.startswith("SELECT")]) == 1
+        assert all(not ctx["reservations"] for ctx in contexts.values())
+
+    save(c, URL, dict(item, previous=1, status="invalid"))
+    with ledger.transaction(book) as db:
+        contexts = decisions.evaluate_opportunities(db, now, views, budget.read_snapshot(db).state, [])
+        assert all(ctx["reservations"][0]["id"] == item["reservation"] for ctx in contexts.values())

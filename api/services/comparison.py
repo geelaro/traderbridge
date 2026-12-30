@@ -74,11 +74,11 @@ def board(path, source):
     rows = []
     with ledger.transaction(path) if path.exists() else nullcontext() as db:
         state = budget.read_snapshot(db).state
+        contexts = decisions.evaluate_opportunities(db, now, latest, state, evidence)
         for (asset, horizon), record in latest.items():
             item = record["item"]
             symbol = opportunities.ASSETS[asset]
-            ctx = decisions.evaluate_opportunity(db, now, record, state, evidence) if db else dict(
-                history=[], effective="watch", invalid_reasons=[])
+            ctx = contexts.get((asset, horizon)) or dict(history=[], effective="watch", invalid_reasons=[])
             action = ctx["history"][0]["snapshot"]["action"] if ctx["history"] else None
             gates = action["gates"] if action and action["opportunity_version"] == record["version"] else {}
             ratio, issue = _ratio(item["estimate"])

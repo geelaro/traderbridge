@@ -18,29 +18,48 @@ def decision_context(db, source, asset, horizon, *, latest_only=False, state=Non
     opportunity = matches[0] if matches else None
     if not opportunity or asset not in opportunities.ASSETS:
         raise HTTPException(404, "请先保存该期限的研究机会")
-    return _assemble(db, now, opportunity, state if state is not None else budget.read_snapshot(db).state,
-                     research_evidence.read(source, cutoff),
-                     latest_only=latest_only)
+    latest = ledger.latest_decisions(db)
+    history = None if latest_only else ledger.decisions(db, asset, horizon)
+    return _assemble(now, opportunity, state if state is not None else budget.read_snapshot(db).state,
+                     research_evidence.read(source, cutoff), latest, _owners(latest, now), history)
 
 
-def evaluate_opportunity(db, now, opportunity, state, refs):
-    """Use the comparison board's shared research and budget snapshot."""
-    return _effective(_assemble(db, now, opportunity, state, refs, latest_only=True))
+def _owners(latest, now):
+    # Include approvals outside the visible comparison list. Only a chain's
+    # own approval is exempt when rechecking its reservation.
+    today = now.date().isoformat()
+    owners = {}
+    for key, row in latest.items():
+        action = row["snapshot"]["action"]
+        if action["status"] == "approved" and action["expires"] >= today:
+            owners.setdefault(action["reservation"], set()).add(key)
+    return owners
 
 
-def _assemble(db, now, opportunity, state, refs, *, latest_only):
+def evaluate_opportunities(db, now, records, state, refs):
+    """Evaluate the board against one shared set of current decisions."""
+    if not db or not records:
+        return {}
+    latest = ledger.latest_decisions(db)
+    owners = _owners(latest, now)
+    return {key: _effective(_assemble(now, record, state, refs, latest, owners))
+            for key, record in records.items()}
+
+
+def _assemble(now, opportunity, state, refs, latest, owners, history=None):
     asset = opportunity["item"]["asset_id"]
-    horizon = opportunity["item"]["horizon"]
+    key = asset, opportunity["item"]["horizon"]
     symbol = opportunities.ASSETS[asset]
-    history = ledger.decisions(db, asset, horizon, latest_only=latest_only)
-    occupied = ledger.occupied_reservations(db, asset, horizon, now.date().isoformat())
+    if history is None:
+        history = [latest[key]] if key in latest else []
     return dict(sizing=(state["report"]["investable"], state["symbols"].get(symbol)),
                 today=now.date().isoformat(), opportunity=opportunity, evidence=refs, gates=GATES,
                 symbol=symbol, history=history, budget_version=state["version"],
                 wealth_version=state["wealth_version"], revision=state["revision"],
                 issues=state["report"]["issues"], listed=symbol in state["symbols"],
                 held=symbol in state["report"]["positions"], valuation_day=state["report"]["day"],
-                reservations=[p for p in state["pending"] if p["symbol"] == symbol and p["id"] not in occupied])
+                reservations=[p for p in state["pending"] if p["symbol"] == symbol
+                              and (p["id"] not in owners or owners[p["id"]] == {key})])
 
 
 def _snapshot(ctx, action):

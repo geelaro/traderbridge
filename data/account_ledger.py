@@ -258,15 +258,14 @@ def decisions(db, asset=None, horizon=None, *, latest_only=False):
     return [dict(row, snapshot=json.loads(row["snapshot"])) for row in db.execute(query, params)]
 
 
-def occupied_reservations(db, asset, horizon, today):
-    """Only the newest decision in each other chain can hold a reservation."""
+def latest_decisions(db):
+    """Read the last committed revision of every asset/horizon chain once."""
     if db.execute("PRAGMA user_version").fetchone()[0] < 5:
-        return set()
-    rows = db.execute("""SELECT snapshot FROM pios_decisions WHERE id IN (
-        SELECT max(id) FROM pios_decisions WHERE NOT (asset=? AND horizon=?)
-        GROUP BY asset, horizon)""", (asset, horizon))
-    actions = (json.loads(row[0])["action"] for row in rows)
-    return {a["reservation"] for a in actions if a["status"] == "approved" and a["expires"] >= today}
+        return {}
+    rows = db.execute("""SELECT * FROM pios_decisions WHERE id IN (
+        SELECT max(id) FROM pios_decisions GROUP BY asset, horizon)""")
+    return {(row["asset"], row["horizon"]): dict(row, snapshot=json.loads(row["snapshot"]))
+            for row in rows}
 
 
 def append_decision(db, snapshot, stamp):
