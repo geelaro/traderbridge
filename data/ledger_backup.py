@@ -6,14 +6,14 @@ import os
 import sqlite3
 import subprocess
 from contextlib import closing
-from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
 
-from data import account_ledger, account_origins, account_schema, funds, holdings, intraday, ledger_imports, wealth_archive
+from data import account_ledger, account_schema, holdings, intraday, ledger_imports, wealth_archive
+from data.account_validation import validate_book
 
 MAGIC = b"TBLEDGER\x01"
 ACCOUNT_MAGIC = b"TBACCOUNTS\x01"
@@ -43,61 +43,6 @@ def _snapshot(db, tables):
         result[table] = dict(columns=[col[0] for col in cursor.description],
                              rows=[list(row) for row in cursor])
     return result
-
-
-def _check_accounts(db):
-    version = db.execute("PRAGMA user_version").fetchone()[0]
-    columns_by_table = account_schema.columns(version, origins=account_origins.enabled(db))
-    for table, expected in columns_by_table.items():
-        columns = db.execute(f"SELECT * FROM {table} LIMIT 0").description
-        if tuple(col[0] for col in columns) != expected:
-            raise ValueError("分户账本结构不兼容")
-    if version >= 3:
-        for plan, snapshot in db.execute("SELECT plan, snapshot FROM pios_wealth"):
-            if not isinstance(json.loads(plan), dict) or not isinstance(json.loads(snapshot), dict):
-                raise ValueError("财富战略版本损坏")
-    if version >= 4:
-        for wealth_id, snapshot in db.execute("SELECT wealth_id, snapshot FROM pios_budgets"):
-            if json.loads(snapshot).get("wealth_version") != wealth_id:
-                raise ValueError("预算引用的估值版本不一致")
-    if version >= 5:
-        account_ledger.check_decisions(db)
-    if version >= 6:
-        account_ledger.check_sim_plans(db)
-    if version >= 7:
-        account_ledger.check_sim_events(db)
-    if version >= 8:
-        account_ledger.check_opportunity_reviews(db)
-    if version >= 9:
-        account_ledger.check_stress(db)
-    if version >= 11:
-        account_ledger.check_journal(db)
-    if db.execute("PRAGMA foreign_key_check").fetchone():
-        raise ValueError("分户流水缺少所属账户")
-    if db.execute("""SELECT 1 FROM pios_entries GROUP BY batch
-                     HAVING count(DISTINCT account_id) != 1
-                     OR count(DISTINCT source_line) != count(*)
-                     OR count(undone_at) NOT IN (0, count(*))
-                     OR count(DISTINCT undone_at) > 1 LIMIT 1""").fetchone():
-        raise ValueError("分户批次归属、行号或撤销状态不一致")
-    accounts = [a["id"] for a in account_ledger.accounts(db)]
-    trades = []
-    for account_id in accounts:
-        rows = account_ledger.history(db, account_id)
-        trades.extend(rows)
-        for row in rows:
-            qty, price, fee = (Decimal(row[k]) for k in ("quantity", "price", "fee"))
-            split = row["kind"] == "split"
-            if (row["kind"] not in ("opening", "buy", "sell", "split")
-                    or not all(v.is_finite() for v in (qty, price, fee))
-                    or qty <= 0 or fee < 0 or (row["kind"] == "opening" and fee
-                    and not account_origins.protected(db, row["batch"]))
-                    or (split and (price or fee or qty == 1 or "pios_funds" not in columns_by_table))
-                    or (not split and price <= 0)):
-                raise ValueError("分户流水无效")
-        holdings.balances(rows)
-    funds.replay(accounts, account_ledger.fund_rows(db), trades)
-    return tuple(columns_by_table)
 
 
 def _ordered_rows(db, tables, table):
@@ -133,7 +78,7 @@ def compare_accounts(restored: Path, current: Path):
     if restored.samefile(current):
         raise ValueError("请使用两个独立的分户账本")
     with account_ledger.transaction(restored.resolve()) as old, account_ledger.transaction(current.resolve()) as new:
-        before, after = _check_accounts(old), _check_accounts(new)
+        before, after = validate_book(old), validate_book(new)
         versions = [db.execute("PRAGMA user_version").fetchone()[0] for db in (old, new)]
         changes = {}
         for table in dict.fromkeys(before + after):
@@ -198,7 +143,7 @@ def _restore_snapshot(db, snapshot, accounts):
     if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
         raise ValueError("恢复文件损坏")
     if accounts:
-        _check_accounts(db)
+        validate_book(db)
     else:
         holdings.balances(holdings.entries(db))
 
@@ -224,7 +169,7 @@ def backup(source: Path, target: Path, password: str, *, accounts=False):
     _check_password(password)
     if accounts:
         with account_ledger.transaction(source.resolve()) as db:
-            snapshot = _snapshot(db, _check_accounts(db))
+            snapshot = _snapshot(db, validate_book(db))
         _verify_account_snapshot(snapshot)
     else:
         with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
@@ -281,7 +226,7 @@ def _archive_context(book):
     if not book.name.endswith(".pios.db") or book.is_symlink():
         raise ValueError("请指定分户账本原路径")
     with account_ledger.transaction(book.resolve()) as db:
-        snapshot = _snapshot(db, _check_accounts(db))
+        snapshot = _snapshot(db, validate_book(db))
         owners = {a["id"] for a in account_ledger.accounts(db)}
     return sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest(), owners
 

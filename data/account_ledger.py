@@ -217,6 +217,10 @@ def append_decision(db, snapshot, stamp):
 
 
 def check_decisions(db):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 5:
+        return
+    wealth_ids = {row[0] for row in db.execute("SELECT id FROM pios_wealth")}
+    budget_ids = {row[0] for row in db.execute("SELECT id FROM pios_budgets")}
     versions = {}
     for row in reversed(decisions(db)):
         snapshot = row["snapshot"]
@@ -226,8 +230,8 @@ def check_decisions(db):
                 or row["version"] != action["previous"] + 1):
             raise ValueError("决策版本链不一致")
         versions[key] = row["version"]
-        for name, lookup in (("wealth_version", wealth_version), ("budget_version", budget_version)):
-            if snapshot[name] and not lookup(db, snapshot[name]):
+        for name, ids in (("wealth_version", wealth_ids), ("budget_version", budget_ids)):
+            if snapshot[name] and snapshot[name] not in ids:
                 raise ValueError("决策引用的估值或预算不存在")
 
 
@@ -327,6 +331,8 @@ def sim_notice_page(db, after, through, limit):
 
 
 def check_sim_plans(db):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+        return
     history = {r["id"]: r for r in decisions(db)}
     for row in sim_plans(db):
         terms = row["snapshot"]["terms"]
@@ -335,9 +341,11 @@ def check_sim_plans(db):
                 or terms["account_id"] != row["account_id"] or terms["decision_id"] != decision["id"]
                 or terms["asset_id"] != decision["asset"] or terms["horizon"] != decision["horizon"]):
             raise ValueError("模拟计划与批准决策不一致")
-        for event in sim_checks(db, row["id"]):
-            if event["snapshot"]["status"] not in ("blocked", "waiting", "alert"):
-                raise ValueError("模拟触发记录状态无效")
+        if row["snapshot"].get("reservation_id") != decision["snapshot"]["action"].get("reservation"):
+            raise ValueError("模拟计划与批准预算不一致")
+    for (raw,) in db.execute("SELECT snapshot FROM pios_sim_checks"):
+        if json.loads(raw)["status"] not in ("blocked", "waiting", "alert"):
+            raise ValueError("模拟触发记录状态无效")
 
 
 def enable_sim_events(db):
