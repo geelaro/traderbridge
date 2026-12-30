@@ -4,10 +4,8 @@ Usage:
     pipenv run python engine/portfolio.py
 """
 
-import os
-import sys
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 from typing import List, Optional, Tuple
 
 if __name__ == "__main__":
@@ -23,7 +21,8 @@ import pandas as pd
 from data import DataProvider
 from broker import OrderSide, OrderStatus
 from strategy import BaseStrategy, STRATEGY_MAP as _STRATEGY_MAP
-from engine.trader import BacktestEngine, BacktestResult
+from engine.portfolio_accounting import PortfolioState, PortfolioTrade
+from utils.sizing import calc_risk_budget_qty
 from engine.execution import ExecutionConfig, ExecutionModel, ExecutionTiming
 
 
@@ -87,23 +86,6 @@ class Leg:
         return cls(**self.params)
 
 
-@dataclass
-class PortfolioTrade:
-    """A single round-trip trade recorded during portfolio backtest."""
-
-    symbol: str
-    entry_time: pd.Timestamp
-    exit_time: Optional[pd.Timestamp] = None
-    qty: int = 0
-    entry_price: float = 0.0
-    exit_price: Optional[float] = None
-    pnl: Optional[float] = None
-    pnl_pct: Optional[float] = None
-    reason: str = ""
-    hold_days: Optional[int] = None
-    direction: str = "LONG"
-
-
 # ---------------------------------------------------------------------------
 # Leg runtime state (replaces dict[str, Any] pattern)
 # ---------------------------------------------------------------------------
@@ -133,25 +115,6 @@ class LegState:
 
     def get(self, key: str, default=None):
         return getattr(self, key, default)
-
-
-@dataclass
-class PortfolioState:
-    """Mutable state threaded through the portfolio backtest loop.
-
-    Replaces the previous pattern where ``cash`` was a local variable in
-    ``run()`` that every helper had to return-and-rebind. Helpers mutate
-    ``state.cash`` directly, which removes a class of "forgot to update cash"
-    bugs and makes the data-flow obvious.
-    """
-
-    cash: float
-    leg_state: dict = field(default_factory=dict)  # int → LegState
-    trades: List["PortfolioTrade"] = field(default_factory=list)
-    open_trade_idx: dict = field(default_factory=dict)  # leg_index → trades index
-    equity_history: List[Tuple[pd.Timestamp, float]] = field(default_factory=list)
-    daily_new_count: int = 0
-    prev_date: Optional[pd.Timestamp] = None
 
 
 # ---------------------------------------------------------------------------
@@ -278,13 +241,7 @@ class PortfolioBacktest:
         """Return position size such that stop_distance loss = risk_per_trade % of capital."""
         if price <= 0:
             return 0
-        if atr is None or np.isnan(atr) or atr <= 0:
-            atr = price * 0.02
-        risk_dollar = capital * self.risk_per_trade
-        stop_distance = atr * self.risk_atr_mult
-        if stop_distance <= 0:
-            return 0
-        shares = int(risk_dollar / stop_distance)
+        shares = calc_risk_budget_qty(capital, price, atr, self.risk_per_trade, self.risk_atr_mult)
         max_shares = int(capital / (price * (1 + self.slippage_pct) * (1 + self.commission_rate)))
         return max(0, min(shares, max_shares))
 
@@ -292,6 +249,9 @@ class PortfolioBacktest:
         self, start: str = "2018-01-01", end: Optional[str] = None,
         provider: Optional[DataProvider] = None,
     ) -> "PortfolioResult":
+        # A previous result owns its rejection list. Cooldowns are local to this replay.
+        self._rejections = []
+        self._stop_dates = {}
         if end is None:
             end = date.today().isoformat()
         start_ts = pd.Timestamp(start)
@@ -454,52 +414,24 @@ class PortfolioBacktest:
         fill = self.execution_model.execute_bar(
             pending, row, date_idx, idx_pos, available_qty=avail,
         )
-        if pending.side == OrderSide.SELL:
-            if st["position"] > 0:
-                # Close / reduce long
-                if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
-                    self._apply_close_fill(state, st, fill, pending.reason, leg_i)
-                    pending.quantity -= fill.filled_qty
-                if fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED) or st["position"] == 0:
-                    st["pending_order"] = None
-                return True, True
+        selling = pending.side == OrderSide.SELL
+        closing = st["position"] > 0 if selling else st["position"] < 0
+        if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
+            if closing:
+                self._reduce(state, st, leg_i, fill.date, fill.fill_price, fill.filled_qty, pending.reason)
+                pending.quantity -= fill.filled_qty
             else:
-                # Open / add to short
-                if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
-                    self._apply_short_entry_fill(state, st, fill, leg_i)
+                spendable = state.cash if selling else self._available_cash(state.cash, state.leg_state)
+                if state.enter(st, fill, leg_i, short=selling, commission_rate=self.commission_rate,
+                               spendable_cash=spendable):
                     pending.quantity -= fill.filled_qty
-                if fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED) or pending.quantity <= 0:
-                    st["pending_order"] = None
-                return True, True
-
-        if pending.side == OrderSide.BUY:
-            if st["position"] < 0:
-                # Cover short
-                if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
-                    self._apply_cover_fill(state, st, fill, pending.reason, leg_i)
-                    pending.quantity -= fill.filled_qty
-                if fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED) or st["position"] >= 0:
-                    st["pending_order"] = None
-                return True, False
-            else:
-                # Open / add to long — must respect available_cash so short
-                # margin already locked elsewhere in the portfolio is not
-                # double-spent.
-                if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
-                    spendable = self._available_cash(state.cash, state.leg_state)
-                    if self._apply_open_fill(state, st, fill, leg_i, spendable):
-                        pending.quantity -= fill.filled_qty
-                    else:
-                        self._reject(date_idx, st["leg"].symbol, "成交时现金不足",
-                                     f"需${fill.gross_value + fill.commission:,.0f} > 可用${spendable:,.0f}")
-                if fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED) or pending.quantity <= 0:
-                    st["pending_order"] = None
-                return True, False
-
-        if fill.status in (OrderStatus.CANCELLED, OrderStatus.REJECTED):
+                else:
+                    self._reject(date_idx, st["leg"].symbol, "成交时现金不足",
+                                 f"需${fill.gross_value + fill.commission:,.0f} > 可用${spendable:,.0f}")
+        if (fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED)
+                or pending.quantity <= 0 or (closing and st["position"] == 0)):
             st["pending_order"] = None
-            return True, False
-        return False, False
+        return True, selling
 
     def _check_leg_exit(self, st, df_sig, idx_pos, price):
         """Check exit signal for a held LONG position."""
@@ -667,224 +599,18 @@ class PortfolioBacktest:
 
     # -- helpers --------------------------------------------------------------
 
-    def _close_trade(
-        self, state: PortfolioState, st, date_idx: pd.Timestamp, price: float,
-        reason: str, leg_index: int,
-    ) -> None:
-        """Close a long position — unified path for signal exits and end-of-period close.
-
-        Applies slippage and commission consistently. Mutates ``state.cash``
-        and ``state.trades`` / ``state.open_trade_idx`` in place.
-        """
-        qty = st["position"]
-        exit_price = price * (1 - self.slippage_pct)
-        exit_proceeds = exit_price * qty * (1 - self.commission_rate)
-        entry_cost = st["capital_allocated"]
-        state.cash += exit_proceeds
-
-        if leg_index in state.open_trade_idx:
-            t = state.trades[state.open_trade_idx[leg_index]]
-            t.exit_time = date_idx
-            t.exit_price = exit_price
-            t.pnl = exit_proceeds - entry_cost
-            t.pnl_pct = (t.pnl / entry_cost * 100) if entry_cost > 0 else 0
-            t.reason = reason
-            t.hold_days = (date_idx - t.entry_time).days
-            del state.open_trade_idx[leg_index]
-
-        st["position"] = 0
-        st["capital_allocated"] = 0
-        st["entry_price"] = 0
-        st["entry_date"] = None
-        st["highest"] = 0
-        st["lowest"] = float('inf')
-        # Track stop-loss exit for cooldown
+    def _reduce(self, state, st, leg_index, date_idx, price, qty, reason):
+        state.reduce(st, leg_index, date_idx, price, qty, self.commission_rate, reason)
         if reason.startswith("止损"):
             self._stop_dates[st["leg"].symbol] = date_idx
 
-    def _close_short_trade(
-        self, state: PortfolioState, st, date_idx: pd.Timestamp, price: float,
-        reason: str, leg_index: int,
-    ) -> None:
-        """Close a short position — cover at market price."""
-        qty = abs(st["position"])
-        cover_price = price * (1 + self.slippage_pct)
-        cost = cover_price * qty * (1 + self.commission_rate)
-        state.cash -= cost
+    def _close_trade(self, state, st, date_idx, price, reason, leg_index):
+        self._reduce(state, st, leg_index, date_idx, price * (1 - self.slippage_pct),
+                     st["position"], reason)
 
-        if leg_index in state.open_trade_idx:
-            t = state.trades[state.open_trade_idx[leg_index]]
-            t.exit_time = date_idx
-            t.exit_price = cover_price
-            # Short PnL: proceeds from entry minus cost to cover
-            entry_proceeds = t.entry_price * qty * (1 - self.commission_rate)
-            t.pnl = entry_proceeds - cost
-            t.pnl_pct = (t.pnl / (t.entry_price * qty) * 100) if t.entry_price > 0 else 0
-            t.reason = reason
-            t.hold_days = (date_idx - t.entry_time).days
-            del state.open_trade_idx[leg_index]
-
-        st["position"] = 0
-        st["capital_allocated"] = 0
-        st["entry_price"] = 0
-        st["entry_date"] = None
-        st["highest"] = 0
-        st["lowest"] = float('inf')
-        if reason.startswith("止损"):
-            self._stop_dates[st["leg"].symbol] = date_idx
-
-    def _apply_open_fill(
-        self, state: PortfolioState, st, fill, leg_index: int, spendable_cash: float,
-    ) -> bool:
-        """Apply a backtest fill to open or add to a long leg.
-
-        ``spendable_cash`` is the available_cash budget at the moment of fill,
-        which is ≤ ``state.cash`` whenever any leg in the portfolio is short
-        (margin is locked). Returns False on insufficient funds.
-        """
-        cost = fill.gross_value + fill.commission
-        if cost > spendable_cash or fill.filled_qty <= 0:
-            return False
-
-        state.cash -= cost
-        old_qty = st["position"]
-        st["position"] += fill.filled_qty
-        st["highest"] = max(st.get("highest", 0), fill.fill_price)
-        st["lowest"] = min(st.get("lowest", float('inf')), fill.fill_price)
-        st["capital_allocated"] += cost
-        if old_qty > 0:
-            st["entry_price"] = (
-                st["entry_price"] * old_qty + fill.fill_price * fill.filled_qty
-            ) / st["position"]
-            if leg_index in state.open_trade_idx:
-                t = state.trades[state.open_trade_idx[leg_index]]
-                t.qty = st["position"]
-                t.entry_price = st["entry_price"]
-        else:
-            st["entry_price"] = fill.fill_price
-            st["entry_date"] = fill.date
-            trade = PortfolioTrade(
-                symbol=st["leg"].symbol,
-                entry_time=fill.date,
-                qty=fill.filled_qty,
-                entry_price=fill.fill_price,
-            )
-            state.trades.append(trade)
-            state.open_trade_idx[leg_index] = len(state.trades) - 1
-        return True
-
-    def _apply_short_entry_fill(
-        self, state: PortfolioState, st, fill, leg_index: int,
-    ) -> None:
-        """SELL fill for opening or adding to a short position.
-
-        Mutates ``state.cash`` (proceeds from short sale added) and
-        ``state.trades`` / ``state.open_trade_idx``.
-        """
-        if fill.filled_qty <= 0:
-            return
-        old_qty = st["position"]
-        st["position"] -= fill.filled_qty  # short: position goes negative
-        st["highest"] = max(st.get("highest", 0), fill.fill_price)
-        st["lowest"] = min(st.get("lowest", float('inf')), fill.fill_price)
-        if old_qty < 0:
-            # Adding to existing short — update avg entry price
-            old_shares = abs(old_qty)
-            st["entry_price"] = (
-                st["entry_price"] * old_shares + fill.fill_price * fill.filled_qty
-            ) / (old_shares + fill.filled_qty)
-            if leg_index in state.open_trade_idx:
-                t = state.trades[state.open_trade_idx[leg_index]]
-                t.qty = abs(st["position"])
-                t.entry_price = st["entry_price"]
-        else:
-            # New short position
-            st["entry_price"] = fill.fill_price
-            st["entry_date"] = fill.date
-            trade = PortfolioTrade(
-                symbol=st["leg"].symbol,
-                entry_time=fill.date,
-                qty=fill.filled_qty,
-                entry_price=fill.fill_price,
-                direction="SHORT",
-            )
-            state.trades.append(trade)
-            state.open_trade_idx[leg_index] = len(state.trades) - 1
-
-        # Short sale proceeds increase cash
-        state.cash += fill.fill_price * fill.filled_qty * (1 - self.commission_rate)
-
-    def _apply_cover_fill(
-        self, state: PortfolioState, st, fill, reason: str, leg_index: int,
-    ) -> None:
-        """BUY fill for covering a short position."""
-        qty = min(fill.filled_qty, abs(st["position"]))
-        if qty <= 0:
-            return
-        cost = fill.fill_price * qty + fill.fill_price * qty * self.commission_rate
-        state.cash -= cost
-        st["position"] += qty  # negative towards zero
-
-        if leg_index in state.open_trade_idx:
-            t = state.trades[state.open_trade_idx[leg_index]]
-            if st["position"] == 0:
-                # Fully covered — record trade (PnL: entry - exit for shorts)
-                t.exit_time = fill.date
-                t.exit_price = fill.fill_price
-                entry_proceeds = t.entry_price * qty * (1 - self.commission_rate)
-                t.pnl = entry_proceeds - cost
-                t.pnl_pct = (t.pnl / (t.entry_price * qty) * 100) if t.entry_price > 0 else 0
-                t.reason = reason
-                t.hold_days = (fill.date - t.entry_time).days
-                del state.open_trade_idx[leg_index]
-            else:
-                # Partial cover — update remaining quantity
-                t.qty = abs(st["position"])
-
-        if st["position"] == 0:
-            st["capital_allocated"] = 0
-            st["entry_price"] = 0
-            st["entry_date"] = None
-            st["highest"] = 0
-            st["lowest"] = float('inf')
-        if reason.startswith("止损"):
-            self._stop_dates[st["leg"].symbol] = fill.date
-
-    def _apply_close_fill(
-        self, state: PortfolioState, st, fill, reason: str, leg_index: int,
-    ) -> None:
-        """Apply a backtest fill to close or reduce a long leg."""
-        qty = min(fill.filled_qty, st["position"])
-        if qty <= 0:
-            return
-        avg_entry_cost = st["capital_allocated"] / st["position"] if st["position"] > 0 else 0
-        entry_cost = avg_entry_cost * qty
-        exit_proceeds = fill.fill_price * qty - fill.fill_price * qty * self.commission_rate
-        state.cash += exit_proceeds
-        st["position"] -= qty
-        st["capital_allocated"] -= entry_cost
-
-        if leg_index in state.open_trade_idx:
-            t = state.trades[state.open_trade_idx[leg_index]]
-            if st["position"] == 0:
-                t.exit_time = fill.date
-                t.exit_price = fill.fill_price
-                t.pnl = exit_proceeds - entry_cost
-                t.pnl_pct = (t.pnl / entry_cost * 100) if entry_cost > 0 else 0
-                t.reason = reason
-                t.hold_days = (fill.date - t.entry_time).days
-                del state.open_trade_idx[leg_index]
-            else:
-                t.qty = st["position"]
-
-        if st["position"] == 0:
-            st["capital_allocated"] = 0
-            st["entry_price"] = 0
-            st["entry_date"] = None
-            st["highest"] = 0
-            st["lowest"] = float('inf')
-        if reason.startswith("止损"):
-            self._stop_dates[st["leg"].symbol] = fill.date
+    def _close_short_trade(self, state, st, date_idx, price, reason, leg_index):
+        self._reduce(state, st, leg_index, date_idx, price * (1 + self.slippage_pct),
+                     abs(st["position"]), reason)
 
     def _apply_execution_constraints(
         self, qty: int, row: pd.Series, df_sig: pd.DataFrame, idx_pos: int,
@@ -905,10 +631,7 @@ class PortfolioBacktest:
     def _allocate(self, leg: Leg, available_cash: float, num_legs: int,
                   current_equity: float = 0) -> float:
         """Determine how much cash to allocate to a new position."""
-        if self.allocation == "equal":
-            ref = current_equity if current_equity > 0 else self.initial_capital
-            return min(available_cash, ref / max(num_legs, 1))
-        elif self.allocation == "dynamic_equal":
+        if self.allocation in ("equal", "dynamic_equal"):
             ref = current_equity if current_equity > 0 else self.initial_capital
             return min(available_cash, ref / max(num_legs, 1))
         elif self.allocation == "fraction":

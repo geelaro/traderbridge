@@ -760,3 +760,45 @@ class TestPortfolioRejectionSummary:
         r.summary()
         out = capsys.readouterr().out
         assert "风控拦截" not in out
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("forced", [False, True])
+def test_partial_exit_includes_every_fill_in_round_trip(side, forced, monkeypatch):
+    from types import SimpleNamespace
+
+    # Entry on day 2. On day 4 the volume cap permits only four of ten shares.
+    # Day 5 either fills the remainder or forces the final liquidation.
+    prices = [100, 100, 100, 100 + side * 10, 100 + side * 20]
+    frame = pd.DataFrame({k: prices for k in ("Open", "High", "Low", "Close")},
+                         index=pd.bdate_range("2025-01-06", periods=5))
+    frame["Volume"] = [1000, 1000, 1000, 40, 0 if forced else 1000]
+    strategy = SimpleNamespace(min_bars=0, long_only=False, calculate_indicators=lambda df: df,
+                               entry_signal=lambda df, i: side, position_size=lambda *args: 10,
+                               check_exit=lambda *args, **kwargs: (True, "exit"))
+    leg = Leg("AAA")
+    monkeypatch.setattr(leg, "create_strategy", lambda **kwargs: strategy)
+    provider = SimpleNamespace(get_daily=lambda *args, **kwargs: frame)
+    bt = PortfolioBacktest([leg], initial_capital=10000, commission_rate=0.001,
+                           slippage_pct=0, max_participation_rate=0.1)
+    result = bt.run("2025-01-06", "2025-01-10", provider=provider)
+    trade, = result.trades
+    assert trade.qty == 10
+    assert trade.exit_price == pytest.approx(100 + side * 16)
+    assert trade.pnl == pytest.approx(160 - (2000 + side * 160) * 0.001)
+    assert trade.pnl == pytest.approx(result.final_equity - result.initial_capital)
+    assert trade.reason == ("end_of_period" if forced else "exit")
+
+
+def test_repeated_runs_do_not_share_rejections_or_cooldowns(ohlcv):
+    from types import SimpleNamespace
+
+    provider = SimpleNamespace(get_daily=lambda *args, **kwargs: ohlcv.copy())
+    bt = PortfolioBacktest([Leg("AAA", "weekly_macd_kdj")], max_positions=0)
+    first = bt.run(provider=provider)
+    previous = list(first.rejections)
+    bt._stop_dates["AAA"] = pd.Timestamp("2025-01-01")
+    second = bt.run(provider=provider)
+    assert "AAA" not in bt._stop_dates
+    assert first.rejections is not second.rejections
+    assert first.rejections == second.rejections == previous
