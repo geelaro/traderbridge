@@ -366,6 +366,7 @@ class FutuBroker(Broker):
                 raise ConnectionError(f"Futu trade context missing for market {market}")
             try:
                 ret, data = ctx.position_list_query(
+                    refresh_cache=True,
                     currency=_MARKET_CURRENCY[market],
                     trd_env=TrdEnv.SIMULATE,
                     acc_id=self._acc_id_for(market),
@@ -382,7 +383,13 @@ class FutuBroker(Broker):
             for _, row in data.iterrows():
                 futu_sym = row.get("code", "")
                 sym = _from_futu_symbol(futu_sym)
-                qty = int(row.get("qty", 0))
+                raw_qty = row.get("qty")
+                try:
+                    qty = int(raw_qty)
+                    if isinstance(raw_qty, bool) or qty != raw_qty:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ConnectionError(f"Invalid position quantity for {futu_sym}") from exc
                 if qty == 0:
                     continue
                 avg_price = float(row.get("cost_price", 0))

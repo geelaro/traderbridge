@@ -304,6 +304,19 @@ class TestFutuBrokerInterface:
         assert account.frozen_margin == 500
         assert account.total_pnl == 2500
 
+    @pytest.mark.parametrize("qty", [None, 0.5, -1.5, float("nan")])
+    def test_positions_reject_incomplete_share_counts(self, qty):
+        import pandas as pd
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        ctx.position_list_query.return_value = (0, pd.DataFrame([{"code": "US.AAPL", "qty": qty}]))
+        broker._trade_ctxs[TrdMarket.US] = ctx
+        broker._acc_ids[TrdMarket.US] = 101
+        with pytest.raises(ConnectionError, match="Invalid position quantity"):
+            broker.get_positions()
+        assert ctx.position_list_query.call_args.kwargs["refresh_cache"] is True
+
     def test_get_positions_api_failure_raises(self):
         broker = FutuBroker()
         ctx = MagicMock()
