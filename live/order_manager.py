@@ -8,10 +8,15 @@ from uuid import uuid4
 
 from broker import Order, OrderSide, OrderStatus, OrderType
 from data.asset_catalog import indicator_only
+from live.kill_switch import KillSwitch
 from utils import get_logger
 
 logger = get_logger("live")
 TERMINAL = (OrderStatus.FILLED, OrderStatus.REJECTED, OrderStatus.CANCELLED)
+
+
+class EntryPaused(RuntimeError):
+    """A manual stop was committed before this entry was reserved."""
 
 
 class _InvalidReport(RuntimeError):
@@ -198,8 +203,12 @@ class OrderManager:
         # order_log.qty holds cumulative fills once a partial report arrives.
         return "pending_order_qty:" + self.broker.name
 
-    def _reserve(self, order, pending, qty, price, status):
+    def _reserve(self, order, pending, qty, price, status, *, opening=False):
         with self.cache.write_transaction():
+            # Serialize entry admission with KillSwitch._set_active. A report
+            # for an existing order must still be recorded while paused.
+            if opening and KillSwitch.read_state(self.cache)["active"]:
+                raise EntryPaused("手动暂停已生效，停止开仓")
             if self.cache.load_risk_state(self._pending_key):
                 raise RuntimeError("未决委托尚未核实，禁止重复提交")
             self.cache.conn.execute(
@@ -210,12 +219,13 @@ class OrderManager:
                 self._pending_key: pending, self._quantity_key: str(order.quantity),
             })
 
-    def submit_and_wait(self, order: Order) -> Order:
+    def submit_and_wait(self, order: Order, *, position_qty: int = 0) -> Order:
         if indicator_only(order.symbol):
             raise ValueError("仅用作市场指标，禁止提交订单")
         # Brokers may mutate the input. Persist the request before network I/O.
         intent = "intent:" + uuid4().hex
-        self._reserve(order, intent, order.quantity, order.price, OrderStatus.PENDING)
+        opening = order.side == OrderSide.BUY and order.quantity > -position_qty
+        self._reserve(order, intent, order.quantity, order.price, OrderStatus.PENDING, opening=opening)
         result = self.broker.submit_order(order)
         pending = result.order_id or intent
         if result.order_id:

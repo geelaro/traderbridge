@@ -50,7 +50,7 @@ from strategy.signal_gate import SignalGate
 from strategy.signal_scanner import SignalScanner
 from utils.notify import Notifier
 from live.risk_controller import RiskController
-from live.order_manager import OrderManager, TERMINAL
+from live.order_manager import EntryPaused, OrderManager, TERMINAL
 from live.risk_alerts import AlertConfig, RiskAlerter
 from live.position_stops import compute_hypothetical_positions
 from analysis.risk_monitor import compute_risk_state
@@ -178,7 +178,6 @@ class LiveTrader:
         # Resolve prior fills before taking the position snapshot for this tick.
         if not self.dry_run and not self.order_mgr.reconcile():
             return []
-        self.cache.enable_batch()
 
         # 3. Get broker state. If there are orphan positions outside the
         # watchlist, refresh those prices too and re-read broker state so risk
@@ -229,7 +228,9 @@ class LiveTrader:
             if live_price > 0:
                 s['price'] = live_price
 
-        # 6. Compare → Orders
+        # 6. Batch local order generation only. Market scans may block on
+        # network I/O and must leave the writer available for a manual stop.
+        self.cache.enable_batch()
         orders = self.order_mgr.generate_orders(signals, positions, account)
         # Never hold the SQLite writer lock while waiting on a broker. A separate
         # Kill Switch process must be able to pause the remaining entries.
@@ -265,7 +266,13 @@ class LiveTrader:
                 submitted.append(order)
                 self.notifier.trade_card(order)
             else:
-                result = self.order_mgr.submit_and_wait(order)
+                try:
+                    result = self.order_mgr.submit_and_wait(
+                        order, position_qty=getattr(positions.get(order.symbol), "quantity", 0),
+                    )
+                except EntryPaused as exc:
+                    self.cache.log_ops("gate_reject", symbol=order.symbol, detail=str(exc), level="WARN")
+                    break
                 submitted.append(result)
                 status = "✓" if result.status == OrderStatus.FILLED else "✗"
                 msg = (f"{status} {result.symbol} {result.side.value} "

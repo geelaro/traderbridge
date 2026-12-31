@@ -8,7 +8,7 @@ import pytest
 
 from broker import Order, OrderSide, OrderStatus, OrderType, Position, Account
 from engine.execution import ExecutionConfig, ExecutionModel, ExecutionTiming, ExecutionStyle
-from live.order_manager import OrderManager
+from live.order_manager import EntryPaused, OrderManager
 from live.risk_controller import RiskController
 from utils.risk import RiskLimits
 from utils.signal_gate import SignalGate
@@ -227,6 +227,22 @@ class TestSubmitAndWait:
     @pytest.fixture(autouse=True)
     def durable_store(self, order_mgr, temp_cache):
         order_mgr.cache = temp_cache
+
+    def test_manual_stop_checked_inside_reservation_keeps_covers(self, order_mgr, temp_cache):
+        from live.kill_switch import KillSwitch
+
+        switch = KillSwitch(MagicMock(), MagicMock(), MagicMock(), temp_cache)
+        switch.trigger("stop")
+        order = Order("AAPL", OrderSide.BUY, OrderType.MARKET, 10)
+        for position_qty in (0, -9):
+            with pytest.raises(EntryPaused):
+                order_mgr.submit_and_wait(order, position_qty=position_qty)
+        assert not temp_cache.load_risk_state("pending_order:test")
+        assert not temp_cache.conn.execute("SELECT 1 FROM order_log").fetchone()
+        order_mgr.broker.submit_order.assert_not_called()
+        order_mgr.broker.submit_order.return_value = replace(order, order_id="cover", status=OrderStatus.REJECTED)
+        assert order_mgr.submit_and_wait(order, position_qty=-10).status == OrderStatus.REJECTED
+        order_mgr.broker.submit_order.assert_called_once()
 
     def test_immediate_fill_returns_immediately(self, order_mgr):
         filled_order = Order(

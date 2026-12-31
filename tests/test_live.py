@@ -1094,6 +1094,43 @@ class TestRunIntegration:
         assert trader.risk_ctrl.pause_reason == "Kill Switch: maintenance"
         assert shared.load_risk_state("daily_trade_count") == "1"
 
+    @pytest.mark.parametrize("during_scan", [True, False])
+    def test_external_stop_prevents_entry(self, tmp_path, monkeypatch, during_scan):
+        from data.cache import CacheManager
+        from live.kill_switch import KillSwitch
+
+        monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "stop.db"))
+        other = CacheManager()
+        other.init_schema()
+        other.conn.execute("PRAGMA busy_timeout=100")
+        switch = KillSwitch(MagicMock(), MagicMock(), MagicMock(), other)
+        broker = MockBroker(initial_cash=100_000)
+        broker.last_prices = {"AAPL": 195}
+        trader = LiveTrader(broker, dry_run=False, notifier=MagicMock())
+        trader._refresh_market_prices = lambda *_: None
+        trader._classify_market_state = lambda *_: None
+
+        def scan(*_):
+            if during_scan:
+                switch.trigger("during scan")
+            return [dict(symbol="AAPL", signal=1, price=195, atr=2, strategy="w")]
+
+        trader._scan_signals = scan
+        if not during_scan:
+            original = trader.order_mgr.submit_and_wait
+
+            def stop_then_submit(*args, **kwargs):
+                switch.trigger("before reservation")
+                return original(*args, **kwargs)
+
+            trader.order_mgr.submit_and_wait = stop_then_submit
+        with patch.object(broker, "submit_order") as submit:
+            assert trader.run() == []
+            submit.assert_not_called()
+        assert switch.is_active
+        assert not other.conn.execute("SELECT 1 FROM order_log").fetchone()
+        other.close()
+
     def test_last_daily_slot_is_not_reused(self):
         from datetime import date
 
