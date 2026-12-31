@@ -4,7 +4,7 @@
 
 | 入口 | 用途 | 安装与检查 |
 |---|---|---|
-| [pios_core](bindings/python/Cargo.toml) | 由 Python 加载的 PyO3 扩展，支持持仓、资金、估值、组合风险、研究和模拟执行 | 当前构建 0.28.0，`API_VERSION=1`；运行 `pipenv run check-core` |
+| [pios_core](bindings/python/Cargo.toml) | 由 Python 加载的 PyO3 扩展，支持持仓、资金、估值、组合风险、研究和模拟执行 | 当前构建 0.28.1，`API_VERSION=1`；运行 `pipenv run check-core` |
 | [daily_grid](daily_grid/README.md) | 独立的日线 MACD/KDJ 网格训练进程，显式选择 `backend="rust"` | 另行构建 release 二进制；安装 wheel 不会安装这个程序 |
 
 ### 更新手工持仓与复盘内核
@@ -47,7 +47,7 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.28.0
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.28.1
 pipenv run check-core
 pipenv run pytest tests/test_check_core.py tests/test_company_prices.py tests/web/test_account_valuation.py tests/web/test_auto_wealth.py tests/web/test_portfolio_performance.py -q
 ```
@@ -138,4 +138,4 @@ assert result["spent"] == "39.120000" and result["released"] == "60.300000"
 
 0.27.0 新增 `continuous_review`。四项证据强度使用 30/25/25/20 的实验权重，目标仓位为许可上限乘以信号强度。增持复用既有预算分配计算，减仓受分户持股数量限制。缓冲门槛为净资产缓冲金额加预计费用与滑点，等于门槛时保持原仓。返回候选复核结果，不写账本或提交订单。
 
-0.28.0 新增 R18 离线研究接口。r18_replay 接收交易日序号、月、开收盘、VIX、整数拆股倍数、每股股息和支付日。金额和点位均为百万分之一定标整数。initial 只供合成会计契约使用。r18_buffer 使用严格大于，r18_metrics 和 r18_bootstrap 只处理收益率，不写数据库。
+0.28.1 新增 R18 离线研究接口。r18_replay 接收交易日序号、月、开收盘、VIX、整数拆股倍数、每股股息和支付日。金额和点位均为百万分之一定标整数。initial 只供合成会计契约使用。r18_buffer 使用严格大于，r18_metrics 和 r18_bootstrap 只处理收益率，不写数据库。

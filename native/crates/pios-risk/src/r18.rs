@@ -51,6 +51,30 @@ fn vol(b: &[Bar]) -> Option<f64> {
         .collect();
     Some(sd(&r)? * 252f64.sqrt())
 }
+fn record_close(history: &mut Vec<N>, close: N, split: N) -> Res<()> {
+    if split > 1 {
+        for x in history.iter_mut().rev().take(500) {
+            *x = (*x + split / 2) / split;
+            if *x == 0 {
+                return Err("split precision");
+            }
+        }
+    }
+    history.push(close);
+    Ok(())
+}
+
+// Find the smallest sale whose net proceeds cover the debt. Each
+// component rounds once per fill. At most three micros of rounding loss.
+fn repayment_quantity(debt: N, p: N, c: [N; 5], available: N) -> N {
+    let rate = 10000 - c[0] - c[1] - c[2];
+    let mut q = ceil(debt * 10000, p * rate);
+    while q <= available && q * p - total(q * p, c) < debt {
+        q += 1
+    }
+    q
+}
+
 pub fn replay(
     b: Vec<Bar>,
     start: usize,
@@ -137,7 +161,17 @@ pub fn replay(
     let mut until = [0usize; 2];
     let mut stage = 0;
     let mut streak = 0;
+    // Build the indicator window in the scale known at each close. Never
+    // back-adjust earlier decisions with splits announced later.
+    let mut history = Vec::with_capacity(b.len());
+    let w = window as usize;
     let mut trend = None;
+    for bar in &b[..start] {
+        record_close(&mut history, bar.3, bar.5)?;
+    }
+    if start >= w {
+        trend = Some(history[start - 1] * window >= history[start - w..].iter().sum::<N>());
+    }
     let mut cycle = 0;
     let mut rows = vec![];
     let mut last_regime = 9;
@@ -200,11 +234,7 @@ pub fn replay(
                     if bits <= 3 && bits > 0 {
                         q = q.min(0);
                         if debt > 0 {
-                            let net = price - total(price, c);
-                            if net <= 0 {
-                                return Err("fee exceeds price");
-                            }
-                            q = q.min(-ceil(debt, net))
+                            q = q.min(-repayment_quantity(debt, price, c, shares - core))
                         }
                     }
                     if bits == 4 {
@@ -248,9 +278,9 @@ pub fn replay(
         }
         let mut row = Row::new();
         let [commission, spread, slip] = fees(trade.abs(), c);
-        let w = window as usize;
+        record_close(&mut history, close, split)?;
         let ma = if i + 1 >= w {
-            Some(b[i + 1 - w..=i].iter().map(|x| x.3).sum::<N>())
+            Some(history[i + 1 - w..=i].iter().sum::<N>())
         } else {
             None
         };
@@ -268,7 +298,7 @@ pub fn replay(
         if arm == "B6" {
             if let Some(sum) = ma {
                 let up = close * window >= sum;
-                if trend != Some(up) {
+                if trend.is_some_and(|previous| previous != up) {
                     next = Some((if up { 100 } else { 0 }, 16))
                 }
                 trend = Some(up)
@@ -392,7 +422,7 @@ pub fn replay(
             row.insert(key, val);
         }
         if i >= 60 {
-            let base = b[i - 60].3;
+            let base = history[i - 60];
             last_regime = if close * 100 > 105 * base {
                 1
             } else if close * 100 < 95 * base {

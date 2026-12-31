@@ -150,7 +150,7 @@ def build_meta(m,experiments):
     files=['analysis/pios_validation.py','scripts/pios_r18.py','data/pios_validation_runs.py',
            'data/pios_validation_snapshot.py','native/crates/pios-risk/src/r18.rs','native/bindings/python/src/lib.rs']
     return dict(protocol=HASH,rules=RULES,snapshot=m['snapshot_id'],content=m['content_sha256'],
-                calendar=m['calendar'],level=m['level'],seed=18,schema=1,core='0.28.0',api=1,
+                calendar=m['calendar'],level=m['level'],seed=18,schema=1,core='0.28.1',api=1,
                 commit=git('rev-parse','HEAD').decode().strip(),
                 diff=digest(git('diff','HEAD','--',*files)),
                 sources=digest(encode({k:digest((ROOT/k).read_bytes().replace(b'\r\n',b'\n')) for k in files})),

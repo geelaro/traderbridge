@@ -183,3 +183,53 @@ def test_synthetic_correlations():
         shocked=[[f'{p:.6f}' for p in 100*np.cumprod(np.r_[1,1+.01*multiple*series])] for series in [x,z]]
         r=core.risk_contribution('100000',['50000','50000'],shocked,20)
         assert not core.r18_buffer(2000*M,1000*M,M,r['annual_volatility']>.20)
+
+
+def test_B02_trend_changes_only_and_monthly():
+    # Prehistory is flat. No transition at the mark, including for L.
+    r=play([21,21,21],arm='B6',lever=True)
+    assert not any(x['action'] or x['pending'] for x in r)
+    b=[(i,1 if i<251 else 2,100*M,100*M,21*M,1,0,0) for i in range(253)]
+    r=core.r18_replay(b,250,'B2',False,C1,[20,16,80,5,5,100,200,30,0],None,False)
+    assert [x['action'] for x in r]==[0,8,0]
+    assert not any(x['debt'] or x['finance'] for x in r)
+
+
+def test_C08_split_does_not_fabricate_trend_exit():
+    r=play([21,21,21],arm='B6',prices=[100,50,50],actions={1:(2,0,0)})
+    assert r[-1]['trade']==0 and r[-1]['shares']==2000
+    assert r[-1]['ma']==50*M and r[-1]['regime']==0
+
+
+def test_C02_debt_uses_one_aggregate_commission():
+    # Two shares gross 2.000002, rounded commission 201 micros (not 2*101).
+    b=[(0,1,1000001,1000001,21*M,1,0,0),(1,1,1000001,1000001,19*M,1,0,0),
+       (2,1,1000001,1000001,19*M,1,0,0)]
+    r=core.r18_replay(b,1,'P0',True,[1,0,0,0,0],[20,16,80,5,5,0,200,30,0],(1,4,0,1999801,0,0),False)
+    assert r[-1]['trade']==-2000002 and r[-1]['fee']==201 and r[-1]['debt']==0
+
+
+def test_S06_strict_buffer_in_replay():
+    # 100 shares at $1, $100 NAV. 1% boundary in whole shares.
+    for cash,amount in [(23750000,0),(22500000,-M*2)]:
+        # 80% of $123.75 = 99 shares, 80% of $122.50 = 98.
+        r=play([15,15],prices=[1,1],custom=(70,30,cash,0,0,0))
+        assert r[1]['trade']==amount
+        assert bool(r[1]['buffer'])==(not amount)
+
+
+def test_S02_cooldown_boundary_and_stricter_phase():
+    r=play([19,21,19,21,19,21,19,15])
+    assert [i for i,x in enumerate(r) if x['suppressed']]==[2,4]
+    assert r[6]['signal']==1 and r[7]['signal']==2
+    limited=play([15,15],custom=(9,1,0,0,0,0))
+    assert limited[1]['limited'] and limited[1]['shares']==9
+
+
+def test_W02_open_does_not_depend_on_close():
+    for arm in ['P0','B3','B4','B5p','B6']:
+        a,b=[play([15,15,15],arm=arm,lever=True,prices=[90,p,100],opening=[90,95,100],cost=C1) for p in (80,120)]
+        assert a[0]==b[0]
+        for k in ['pre','trade','repaid','cash','fee','shares','debt']:
+            assert a[1][k]==b[1][k]
+        assert a[1]['nav']!=b[1]['nav']
