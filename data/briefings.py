@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import sqlite3
+import json
 
 from analysis.briefing_delta import content_digest
 
@@ -54,7 +55,71 @@ def edition(path, day, slot, version):
     return None
 
 
+class SyncConflict(Exception):
+    """Safe reason code for the receiver."""
+
+
+def _mapped(db, source_id, version):
+    if db is None or not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_sources'"
+    ).fetchone():
+        return None
+    row = db.execute("""
+        SELECT s.*, b.content, b.digest AS stored, b.baseline AS linked
+        FROM briefing_sources s LEFT JOIN research_briefings b USING(day,slot,version)
+        WHERE source_id=? AND source_version=?
+    """, (source_id, version)).fetchone()
+    if row and (row["digest"] != row["stored"] or row["baseline"] != row["linked"]
+                or content_digest(row["content"]) != row["digest"]):
+        raise SyncConflict("archive_mismatch")
+    return row
+
+
+def _exact(db, item, state):
+    meta = item["sync"]
+    key = meta["source_id"], meta["source_version"]
+    existing = _mapped(db, *key)
+    if existing and existing["fingerprint"] != item["fingerprint"]:
+        raise SyncConflict("source_conflict")
+    if key[1] > 1:
+        previous = _mapped(db, key[0], key[1] - 1)
+        if not previous:
+            raise SyncConflict("missing_version")
+        if (previous["day"], previous["slot"]) != (item["day"], item["slot"]):
+            raise SyncConflict("source_conflict")
+    baseline = None
+    if item["slot"] == "14:00":
+        morning = _mapped(db, meta["baseline_source_id"], meta["baseline_source_version"])
+        if not morning:
+            raise SyncConflict("pending_baseline")
+        if (morning["day"] != item["day"] or morning["slot"] != "08:00"
+                or meta["baseline_sha256"] not in (None, morning["digest"])):
+            raise SyncConflict("source_conflict")
+        baseline = morning["version"]
+    if state["duplicate"]:
+        row = db.execute("SELECT content FROM research_briefings WHERE day=? AND slot=? AND version=?",
+                         (item["day"], item["slot"], state["version"])).fetchone()
+        if state["baseline"] != baseline or content_digest(row[0]) != item["digest"]:
+            raise SyncConflict("source_conflict")
+    return dict(state, baseline=baseline, mapped=bool(existing))
+
+
+def _record_source(db, item, state, now):
+    db.execute("""CREATE TABLE IF NOT EXISTS briefing_sources (
+        source_id TEXT, source_version INTEGER, day TEXT, slot TEXT, version INTEGER,
+        digest TEXT, baseline INTEGER, fingerprint TEXT, metadata TEXT, mapped_at TEXT,
+        PRIMARY KEY(source_id,source_version))""")
+    db.execute("""INSERT INTO briefing_sources VALUES
+        (:source_id,:source_version,:day,:slot,:version,:digest,:baseline,:fingerprint,:metadata,:now)""",
+        {**item, **item["sync"], **state, "metadata": json.dumps(item["sync"]), "now": now})
+
+
 def _inspect(db, item):
+    state = _edition_state(db, item)
+    return _exact(db, item, state) if "sync" in item else state
+
+
+def _edition_state(db, item):
     version, baseline = 1, None
     if db is not None:
         pair = item["day"], item["slot"]
@@ -64,7 +129,7 @@ def _inspect(db, item):
             return dict(duplicate=True, version=prior["version"], baseline=prior["baseline"])
         version = db.execute("""SELECT coalesce(max(version),0)+1 FROM research_briefings
                                 WHERE day=? AND slot=?""", pair).fetchone()[0]
-        if item["slot"] == "14:00":
+        if item["slot"] == "14:00" and "sync" not in item:
             baseline = db.execute("""SELECT version FROM research_briefings
                 WHERE day=? AND slot='08:00' AND acquired_at<=?
                 ORDER BY acquired_at DESC,version DESC LIMIT 1""",
@@ -81,10 +146,14 @@ def inspect_import(path, item):
 def append(path, item, expected, imported_at):
     with _transaction(path, write=True) as db:
         state = _inspect(db, item)
-        if state["duplicate"]:
+        if state.get("mapped") or (state["duplicate"] and "sync" not in item):
             return state
         if state != expected:
             raise PreviewChanged
+        if "sync" in item:
+            _record_source(db, item, state, imported_at)
+            if state["duplicate"]:
+                return state
         db.execute("""INSERT INTO research_briefings
             (day,slot,version,digest,source,event_at,acquired_at,content,baseline,imported_at)
             VALUES (:day,:slot,:version,:digest,:source,:event_at,:acquired_at,:content,:baseline,:imported_at)

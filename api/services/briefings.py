@@ -1,6 +1,8 @@
 """Preview and confirm only. No retrieval, scheduling, delivery or broker access."""
 from datetime import datetime
 import sqlite3
+from hashlib import sha256
+import json
 
 from fastapi import HTTPException
 
@@ -13,6 +15,8 @@ from data import briefings
 def _query(fn, *args):
     try:
         return fn(*args)
+    except briefings.SyncConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except sqlite3.Error as exc:
         raise HTTPException(409, "简报库不可用，请检查本机数据库权限或稍后重试") from exc
 
@@ -28,18 +32,24 @@ def edition(path, day, slot, version):
     return row
 
 
-def preview(path, body):
+def preview(path, body, *, sync=False):
     digest = content_digest(body.content)
     item = dict(day=body.day.isoformat(), slot=body.slot, source=body.source,
                 event_at=body.event_at.isoformat(), content=body.content, digest=digest,
                 acquired_at=body.acquired_at.astimezone(SGT).isoformat(timespec="microseconds"))
+    if sync:
+        item["sync"] = body.model_dump(mode="json", exclude={"content"})
+        item["fingerprint"] = sha256(json.dumps(item["sync"], sort_keys=True).encode()).hexdigest()
     state = _query(briefings.inspect_import, path, item)
-    token = None if state["duplicate"] else local_actions.remember(("briefings", path), (item, state))
+    done = state.get("mapped", state["duplicate"])
+    kind = "briefing_sync" if sync else "briefings"
+    token = None if done else local_actions.remember((kind, path), (item, state))
     return dict(**state, token=token, digest=digest, item=body)
 
 
-def confirm(path, token):
-    item, expected = local_actions.consume(("briefings", path), token)
+def confirm(path, token, *, sync=False):
+    kind = "briefing_sync" if sync else "briefings"
+    item, expected = local_actions.consume((kind, path), token)
     try:
         return _query(briefings.append, path, item, expected, datetime.now(SGT).isoformat())
     except briefings.PreviewChanged as exc:
