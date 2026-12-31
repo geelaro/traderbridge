@@ -29,9 +29,10 @@ class RiskController:
         Alert/notification sender.
     """
 
-    def __init__(self, risk, cache, broker, notifier):
+    def __init__(self, risk, cache, broker, notifier, *, kill_switch_cache=None):
         self.risk = risk
         self.cache = cache
+        self.kill_switch_cache = cache if kill_switch_cache is None else kill_switch_cache
         self.broker = broker
         self.notifier = notifier
         self.trading_paused = False
@@ -168,7 +169,7 @@ class RiskController:
             self.pause_reason = ""
             self.alert_sent = False
 
-        manual = KillSwitch.read_state(self.cache)
+        manual = KillSwitch.read_state(self.kill_switch_cache)
         paused = manual["active"]
         reason = ""
         if paused:

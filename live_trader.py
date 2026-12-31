@@ -86,8 +86,11 @@ class LiveTrader:
         self.broker = broker
         self.dry_run = dry_run
         self.config = self._load_config(config_path)
-        self.cache = CacheManager()
-        self.provider = DataProvider(cache=self.cache)
+        # Market data and the manual stop remain shared. Preview fills, alerts
+        # and risk counters live only as long as this trader instance.
+        shared = CacheManager()
+        self.cache = shared.trading_preview() if dry_run else shared
+        self.provider = DataProvider(cache=shared)
         self.risk = RiskLimits.from_config(self.config)
         self.execution_model = self._load_execution_model(self.config)
         self.notifier = notifier or Notifier(dry_run=True)
@@ -100,7 +103,8 @@ class LiveTrader:
         self._ms_enabled = ms.get("enabled", False)
         self._market_state = None  # set during run()
         self.risk_ctrl = RiskController(risk=self.risk, cache=self.cache,
-                                        broker=self.broker, notifier=self.notifier)
+                                        broker=self.broker, notifier=self.notifier,
+                                        kill_switch_cache=shared)
         self._gate = SignalGate(ms_enabled=self._ms_enabled,
                                 max_total_exposure_pct=self.risk.max_total_exposure_pct)
         # Decision logger — snapshots risk context on every order / kill
@@ -392,7 +396,7 @@ class LiveTrader:
                     if (df is None or len(df) < 50):
                         futu_df = self.broker.get_historical_kline(sym, start, target_date)
                         if not futu_df.empty:
-                            self.cache.save(sym, futu_df, source="futu")
+                            self.provider.cache.save(sym, futu_df, source="futu")
 
         # --- delegate to shared scanner ---
         scanner = SignalScanner(self.provider, lookback_years=lookback)

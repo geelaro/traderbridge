@@ -124,7 +124,10 @@ class _CacheBase:
     """
 
     def __init__(self, db_path: str | None = None):
-        self.db_path = default_db_path() if db_path is None else Path(db_path).resolve()
+        if db_path == ":memory:":
+            self.db_path = Path(":memory:")  # SQLite sentinel, never resolve to a file
+        else:
+            self.db_path = default_db_path() if db_path is None else Path(db_path).resolve()
         self._conn: Optional[sqlite3.Connection] = None
         self._schema_ready = False
         self._batch_mode = False

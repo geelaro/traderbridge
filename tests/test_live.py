@@ -769,79 +769,59 @@ class TestSlippageRecording:
 
 
 class TestRiskPersistence:
-    def _clean_risk_db(self):
-        """Clean risk tables BEFORE creating a trader (so __init__ doesn't
-        pick up stale data from other tests)."""
-        from data.cache import CacheManager
-        cache = CacheManager()
-        cache.conn.execute("DELETE FROM risk_state")
-        cache.conn.execute("DELETE FROM entry_prices")
-        cache.conn.commit()
+    @pytest.fixture(autouse=True)
+    def isolated_db(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "persistent.db"))
 
     def _make_trader(self):
-        broker = MockBroker(initial_cash=100000)
-        broker.last_prices = {"AAPL": 195.0}
-        return LiveTrader(broker=broker, dry_run=True)
+        return LiveTrader(broker=MockBroker(initial_cash=100000), dry_run=False)
 
     def test_persist_and_restore(self):
-        self._clean_risk_db()
-        try:
-            trader = self._make_trader()
-            today = __import__("datetime").date.today().isoformat()
-            trader.risk._date = today
-            trader.risk._day_start_equity = 100000
-            trader.risk._consecutive_losses = 2
-            trader.risk._daily_trade_count = 3
-            trader.risk_ctrl.entry_prices = {"AAPL": 195.0, "NVDA": 850.0}
-            trader.risk_ctrl.persist_state()
-            trader.cache.save_entry_price("AAPL", 195.0, today)
-            trader.cache.save_entry_price("NVDA", 850.0, today)
+        trader = self._make_trader()
+        today = __import__("datetime").date.today().isoformat()
+        trader.risk._date = today
+        trader.risk._day_start_equity = 100000
+        trader.risk._consecutive_losses = 2
+        trader.risk._daily_trade_count = 3
+        trader.risk_ctrl.entry_prices = {"AAPL": 195.0, "NVDA": 850.0}
+        trader.risk_ctrl.persist_state()
+        trader.cache.save_entry_price("AAPL", 195.0, today)
+        trader.cache.save_entry_price("NVDA", 850.0, today)
 
-            trader2 = self._make_trader()
-            trader2.cache = trader.cache
-            trader2.risk_ctrl.restore_state()
-            assert trader2.risk._consecutive_losses == 2
-            assert trader2.risk._daily_trade_count == 3
-            assert trader2.risk._day_start_equity == 100000
-            assert trader2.risk_ctrl.entry_prices == {"AAPL": 195.0, "NVDA": 850.0}
-        finally:
-            self._clean_risk_db()
+        trader2 = self._make_trader()
+        trader2.risk_ctrl.restore_state()
+        assert trader2.risk._consecutive_losses == 2
+        assert trader2.risk._daily_trade_count == 3
+        assert trader2.risk._day_start_equity == 100000
+        assert trader2.risk_ctrl.entry_prices == {"AAPL": 195.0, "NVDA": 850.0}
 
     def test_restore_different_day_keeps_historical_resets_daily(self):
         """P1-3: peak_equity & consecutive_losses are historical and must survive
         day rollover; daily_trade_count is day-scoped and resets."""
-        self._clean_risk_db()
-        try:
-            trader = self._make_trader()
-            trader.cache.save_risk_state("date", "2020-01-01")
-            trader.cache.save_risk_state("consecutive_losses", "5")
-            trader.cache.save_risk_state("daily_trade_count", "10")
-            trader.cache.save_risk_state("peak_equity", "123456.78")
-            trader.risk_ctrl.restore_state()
-            # Day-scoped resets
-            assert trader.risk._daily_trade_count == 0
-            # Historical persists
-            assert trader.risk._consecutive_losses == 5
-            assert trader.risk._peak_equity == 123456.78
-        finally:
-            self._clean_risk_db()
+        trader = self._make_trader()
+        trader.cache.save_risk_state("date", "2020-01-01")
+        trader.cache.save_risk_state("consecutive_losses", "5")
+        trader.cache.save_risk_state("daily_trade_count", "10")
+        trader.cache.save_risk_state("peak_equity", "123456.78")
+        trader.risk_ctrl.restore_state()
+        # Day-scoped resets
+        assert trader.risk._daily_trade_count == 0
+        # Historical persists
+        assert trader.risk._consecutive_losses == 5
+        assert trader.risk._peak_equity == 123456.78
 
     def test_restore_today_restores_counts(self):
-        self._clean_risk_db()
-        try:
-            trader = self._make_trader()
-            today = __import__("datetime").date.today().isoformat()
-            trader.cache.save_risk_state("date", today)
-            trader.cache.save_risk_state("day_start_equity", "123456")
-            trader.cache.save_risk_state("consecutive_losses", "3")
-            trader.cache.save_risk_state("daily_trade_count", "4")
-            trader.risk_ctrl.restore_state()
-            assert trader.risk._consecutive_losses == 3
-            assert trader.risk._daily_trade_count == 4
-            assert trader.risk._day_start_equity == 123456
-            assert trader.risk._date == today
-        finally:
-            self._clean_risk_db()
+        trader = self._make_trader()
+        today = __import__("datetime").date.today().isoformat()
+        trader.cache.save_risk_state("date", today)
+        trader.cache.save_risk_state("day_start_equity", "123456")
+        trader.cache.save_risk_state("consecutive_losses", "3")
+        trader.cache.save_risk_state("daily_trade_count", "4")
+        trader.risk_ctrl.restore_state()
+        assert trader.risk._consecutive_losses == 3
+        assert trader.risk._daily_trade_count == 4
+        assert trader.risk._day_start_equity == 123456
+        assert trader.risk._date == today
 
 
 # ===================================================================
@@ -1078,6 +1058,42 @@ class TestScanSignals:
 
 
 class TestRunIntegration:
+    def test_preview_isolates_fills_and_observes_shared_stop(self, tmp_path, monkeypatch):
+        from datetime import date
+        from data.cache import CacheManager
+        from live.kill_switch import KillSwitch
+
+        monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "shared.db"))
+        shared = CacheManager()
+        today = date.today().isoformat()
+        shared.save_risk_state_many({"date": today, "daily_trade_count": "1",
+                                     "peak_equity": "100000", "pending_order:mock": "external"})
+        shared.save_entry_price("OLD", 120, today)
+        broker = MockBroker(initial_cash=100_000)
+        broker.last_prices = {"AAPL": 195}
+        trader = LiveTrader(broker, dry_run=True, notifier=MagicMock())
+        trader._refresh_market_prices = lambda *_: None
+        trader._classify_market_state = lambda *_: None
+        trader._scan_signals = lambda *_: [dict(symbol="AAPL", signal=1, price=195, atr=2, strategy="w")]
+        with patch.object(broker, "submit_order") as submit:
+            assert len(trader.run()) == 1
+            submit.assert_not_called()
+        assert trader.risk._daily_trade_count == 2
+        assert set(trader.risk_ctrl.entry_prices) == {"OLD", "AAPL"}
+        assert shared.load_risk_state("daily_trade_count") == "1"
+        assert shared.load_risk_state("pending_order:mock") == "external"
+        assert not shared.load_risk_state("risk_operational_snapshot")
+        assert shared.load_all_entry_prices() == {"OLD": (120, today)}
+        assert not shared.conn.execute("SELECT 1 FROM decision_history").fetchone()
+        other = LiveTrader(broker, dry_run=True)
+        assert other.risk._daily_trade_count == 1
+        assert other.risk_ctrl.entry_prices == {"OLD": 120}
+        switch = KillSwitch(broker, MagicMock(), MagicMock(), shared)
+        switch.trigger("maintenance")
+        assert not trader.run()
+        assert trader.risk_ctrl.pause_reason == "Kill Switch: maintenance"
+        assert shared.load_risk_state("daily_trade_count") == "1"
+
     def test_last_daily_slot_is_not_reused(self):
         from datetime import date
 

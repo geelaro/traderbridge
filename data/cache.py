@@ -68,3 +68,21 @@ class MetadataStore(_CacheBase):
 
 class CacheManager(OhlcvCache, StateStore, AnalysisSnapshotStore, MetadataStore, OpsLogger, SignalStore):
     """Backward-compatible facade. Use a narrower store for single-domain callers."""
+
+    def trading_preview(self) -> CacheManager:
+        """Seed a private dry-run session with one consistent risk snapshot."""
+        preview = CacheManager(":memory:")
+        with self._read_snapshot() as source, preview.write_transaction():
+            preview.conn.executemany(
+                "INSERT OR REPLACE INTO risk_state (key, value) VALUES (?, ?)",
+                source.execute(
+                    "SELECT key, value FROM risk_state WHERE key IN "
+                    "('date','day_start_equity','peak_equity','daily_trade_count',"
+                    "'consecutive_losses','trading_paused','pause_reason')"
+                ),
+            )
+            preview.conn.executemany(
+                "INSERT INTO entry_prices (symbol, price, entry_date) VALUES (?, ?, ?)",
+                source.execute("SELECT symbol, price, entry_date FROM entry_prices"),
+            )
+        return preview
