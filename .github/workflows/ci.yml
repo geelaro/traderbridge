@@ -70,6 +70,7 @@ jobs:
           pipenv run pytest -q --durations=5
           tests/test_risk_controller.py tests/test_order_manager.py tests/test_live.py
           tests/test_kill_switch.py tests/test_broker_middleware.py tests/test_futu.py
+          tests/test_account_scope.py tests/test_live_valuation.py
       - name: Check dashboard SQLite reads, migrations and overlapping refreshes
         run: >-
           pipenv run pytest -q --durations=5
