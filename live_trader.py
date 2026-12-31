@@ -193,8 +193,8 @@ class LiveTrader:
 
         self.risk_ctrl.check_global(account, positions)
 
-        print(f"\n  账户权益: ${account.total_equity:,.0f}  "
-              f"可用: ${account.available_cash:,.0f}  "
+        print(f"\n  账户权益: {account.total_equity:,.0f} {account.currency}  "
+              f"可用: {account.available_cash:,.0f} {account.currency}  "
               f"持仓: {len(positions)} 个")
 
         if positions:

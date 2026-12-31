@@ -20,11 +20,13 @@ Usage
 """
 
 from datetime import datetime
+from math import isfinite
 from typing import Dict, List, Optional
 from zoneinfo import ZoneInfo
 import logging
 
 from futu import (
+    Currency,
     OpenSecTradeContext,
     OpenQuoteContext,
     SimAccType,
@@ -282,17 +284,27 @@ class FutuBroker(Broker):
         if not self._trade_ctxs:
             raise ConnectionError("FutuBroker has no trade contexts; warmup failed or was skipped")
 
+        contexts = list(self._trade_ctxs.items())
+        # The SDK defaults to HKD, including for a US account. Single-market
+        # sessions use the quote currency. For a consolidated account snapshot
+        # ask the broker for USD and verify every response before aggregation.
+        native = {TrdMarket.US: Currency.USD, TrdMarket.HK: Currency.HKD, TrdMarket.CN: Currency.CNH}
+        currency = native[contexts[0][0]] if len(contexts) == 1 else Currency.USD
         equity_parts = []
         cash_parts = []
         frozen = 0.0
+        seen_accounts = set()
 
-        for market, ctx in list(self._trade_ctxs.items()):
+        for market, ctx in contexts:
             if ctx is None:
                 raise ConnectionError(f"Futu trade context missing for market {market}")
+            account_id = self._acc_id_for(market)
+            if account_id in seen_accounts:
+                continue
+            seen_accounts.add(account_id)
             try:
                 ret, data = ctx.accinfo_query(
-                    trd_env=TrdEnv.SIMULATE,
-                    acc_id=self._acc_id_for(market),
+                    trd_env=TrdEnv.SIMULATE, acc_id=account_id, currency=currency,
                 )
             except Exception as exc:
                 logger.warning("Futu account query failed for market %s: %s", market, exc)
@@ -303,10 +315,18 @@ class FutuBroker(Broker):
                 raise ConnectionError(
                     f"Futu account snapshot unavailable for market {market}: {data}"
                 )
+            if len(data) != 1 or str(data.iloc[0].get("currency")) != currency:
+                raise ConnectionError(f"Futu account snapshot requires one {currency} row for market {market}")
             row = data.iloc[0]
-            equity_parts.append(float(row.get("total_assets", 0)))
-            cash_parts.append(float(row.get("cash", 0)))
-            frozen += float(row.get("frozen_cash", 0))
+            try:
+                equity, cash, margin = (float(row[key]) for key in ("total_assets", "cash", "frozen_cash"))
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                raise ConnectionError(f"Incomplete Futu account balances for market {market}") from exc
+            if not all(map(isfinite, (equity, cash, margin))):
+                raise ConnectionError(f"Invalid Futu account balances for market {market}")
+            equity_parts.append(equity)
+            cash_parts.append(cash)
+            frozen += margin
 
         total_equity = sum(equity_parts)
         available_cash = sum(cash_parts)
@@ -317,7 +337,7 @@ class FutuBroker(Broker):
             available_cash=available_cash,
             frozen_margin=frozen,
             total_pnl=total_pnl,
-            currency="USD",
+            currency=currency,
         )
 
     # ------------------------------------------------------------------

@@ -259,20 +259,25 @@ class TestFutuBrokerInterface:
         with pytest.raises(ConnectionError, match="account snapshot unavailable"):
             broker.get_account()
 
-    def test_get_account_returns_valid_snapshot(self):
+    @pytest.mark.parametrize("market,currency", [
+        (TrdMarket.US, "USD"), (TrdMarket.HK, "HKD"), (TrdMarket.CN, "CNH"),
+    ])
+    def test_get_account_returns_valid_snapshot(self, market, currency):
         import pandas as pd
 
         broker = FutuBroker(initial_cash=10000)
         ctx = MagicMock()
         ctx.accinfo_query.return_value = (0, pd.DataFrame([{
-            "total_assets": 12500, "cash": 8000, "frozen_cash": 500,
+            "total_assets": 12500, "cash": 8000, "frozen_cash": 500, "currency": currency,
         }]))
-        broker._trade_ctxs[TrdMarket.US] = ctx
-        broker._acc_ids[TrdMarket.US] = 101
+        broker._trade_ctxs[market] = ctx
+        broker._acc_ids[market] = 101
 
         account = broker.get_account()
 
         assert isinstance(account, Account)
+        assert ctx.accinfo_query.call_args.kwargs["currency"] == currency
+        assert account.currency == currency
         assert account.total_equity == 12500
         assert account.available_cash == 8000
         assert account.frozen_margin == 500
@@ -333,18 +338,52 @@ class TestFutuBrokerInterface:
         us_ctx = MagicMock()
         hk_ctx = MagicMock()
         us_ctx.accinfo_query.return_value = (0, pd.DataFrame([{
-            "total_assets": 10000, "cash": 7000, "frozen_cash": 0,
+            "total_assets": 10000, "cash": 7000, "frozen_cash": 0, "currency": "USD",
         }]))
         hk_ctx.accinfo_query.return_value = (0, pd.DataFrame([{
-            "total_assets": 5000, "cash": 3000, "frozen_cash": 0,
+            "total_assets": 5000, "cash": 3000, "frozen_cash": 0, "currency": "USD",
         }]))
         broker._trade_ctxs.update({TrdMarket.US: us_ctx, TrdMarket.HK: hk_ctx})
         broker._acc_ids.update({TrdMarket.US: 101, TrdMarket.HK: 202})
 
-        broker.get_account()
-
+        account = broker.get_account()
+        assert account.total_equity == 15000 and account.currency == "USD"
+        assert us_ctx.accinfo_query.call_args.kwargs["currency"] == "USD"
+        assert hk_ctx.accinfo_query.call_args.kwargs["currency"] == "USD"
         assert us_ctx.accinfo_query.call_args.kwargs["acc_id"] == 101
         assert hk_ctx.accinfo_query.call_args.kwargs["acc_id"] == 202
+
+    @pytest.mark.parametrize("change", [
+        {"currency": "HKD"}, {"currency": "N/A"}, {"currency": None},
+        {"cash": float("nan")}, {"total_assets": float("inf")}, {"frozen_cash": None},
+    ])
+    def test_invalid_second_account_never_returns_a_partial_total(self, change):
+        import pandas as pd
+
+        broker = FutuBroker()
+        for market, account_id in ((TrdMarket.US, 101), (TrdMarket.HK, 202)):
+            row = dict(currency="USD", total_assets=10000, cash=7000, frozen_cash=0)
+            if market == TrdMarket.HK:
+                row.update(change)
+            ctx = MagicMock()
+            ctx.accinfo_query.return_value = (0, pd.DataFrame([row]))
+            broker._trade_ctxs[market] = ctx
+            broker._acc_ids[market] = account_id
+        with pytest.raises(ConnectionError):
+            broker.get_account()
+
+    def test_shared_account_counted_once(self):
+        import pandas as pd
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        ctx.accinfo_query.return_value = (0, pd.DataFrame([dict(
+            currency="USD", total_assets=10000, cash=7000, frozen_cash=0,
+        )]))
+        broker._trade_ctxs.update({TrdMarket.US: ctx, TrdMarket.HK: ctx})
+        broker._acc_ids.update({TrdMarket.US: 101, TrdMarket.HK: 101})
+        assert broker.get_account().total_equity == 10000
+        ctx.accinfo_query.assert_called_once()
 
     def test_hk_quote_position_and_close_share_one_symbol(self):
         import pandas as pd
