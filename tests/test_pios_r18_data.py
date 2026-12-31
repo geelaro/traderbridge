@@ -124,3 +124,13 @@ def test_D06_repair_preserves_prior_artifacts(tmp_path,monkeypatch):
         assert (tmp_path/'old/manifest.json').read_bytes()==old
         assert set(new['repairs'])=={'2009-08-11','2015-04-09'}
         assert not new['full_history_peak_verified']
+
+
+def test_D08_terminal_deadline_uses_calendar_only():
+    _,s,v=sample()
+    t='2026-12-29T12:42:15+00:00'
+    final=latest([('2026-12-28','15',t)],datetime(2026,12,31,tzinfo=timezone.utc),strict=True)
+    assert final['2026-12-28'][0]=='15'
+    rows,_=inspect_rows(s,final,True,strict=True)
+    assert rows[-1]['day']=='2026-12-28'
+    assert rows[-1]['vix']=='15' and rows[-1]['next_open']=='2026-12-29T14:30:00+00:00'

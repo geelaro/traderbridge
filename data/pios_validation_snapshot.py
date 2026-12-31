@@ -95,7 +95,13 @@ def sessions():
 def deadlines():
     cal=sessions()
     days=list(cal)
-    return {d:(utc(cal[d][1]),utc(cal[n][0])) for d,n in zip(days,days[1:])}
+    limits={d:(utc(cal[d][1]),utc(cal[n][0])) for d,n in zip(days,days[1:])}
+    # The decision deadline is known from the calendar. Do not load a bar
+    # beyond END, or add a post-window return to the 630-day experiment.
+    xnys=xc.get_calendar('XNYS',start='1990-01-01',end='2026-12-31')
+    following=xnys.next_session(END)
+    limits[END]=(utc(cal[END][1]),xnys.session_open(following).to_pydatetime())
+    return limits
 
 
 def latest(rows,cutoff,strict=False):
@@ -135,6 +141,8 @@ def inspect_rows(spy,vix,synthetic,strict=False):
     for i,d in enumerate(days):
         opening,closing = cal[d]
         nxt = cal[days[i+1]][0] if i+1<len(days) else None
+        if strict and d==END:
+            nxt=deadlines()[d][1].isoformat()
         issues = []
         o=h=l=c=volume=src=None
         if d not in spy:
