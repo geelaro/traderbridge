@@ -139,6 +139,10 @@ class RetryingBroker:
     def get_order(self, order_id: str) -> Optional[Order]:
         return self._call("get_order", self._inner.get_order, order_id)
 
+    def matches_order_symbol(self, symbol: str, order: Order) -> bool:
+        match = getattr(self._inner, "matches_order_symbol", None)
+        return match(symbol, order) if match else symbol == order.symbol
+
     def warmup(self, symbols: List[str]) -> bool:
         return self._call("warmup", self._inner.warmup, symbols)
 

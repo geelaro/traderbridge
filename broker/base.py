@@ -59,7 +59,7 @@ class Order:
     side: OrderSide
     order_type: OrderType
     quantity: int
-    order_id: str = ""               # set by broker on submit; auto-generated fallback
+    order_id: str = ""               # broker-assigned, empty when acknowledgement is missing
     price: Optional[float] = None    # None for market orders
     status: OrderStatus = OrderStatus.PENDING
     filled_qty: int = 0
@@ -116,7 +116,7 @@ class Broker(ABC):
     8. `warmup(symbols)` / `refresh_prices(symbols)` / `last_prices` — market data
 
     Safety rules for implementations:
-    - Never raise from submit_order — return Order with REJECTED status on failure
+    - Only return REJECTED for confirmed rejection. Unknown acknowledgements stay PENDING.
     - get_account/get_positions must raise when a complete broker snapshot is unavailable;
       never substitute fabricated cash or an empty position list for a query failure
     - get_positions MUST return the broker's ground-truth, not local cache
@@ -147,7 +147,7 @@ class Broker(ABC):
         """Send an order to the broker.
 
         Returns an Order with:
-        - `order_id` set (broker-assigned or local fallback)
+        - `order_id` set (broker-assigned when acknowledged)
         - `status` updated (SUBMITTED, REJECTED, or FILLED for mock)
         """
         ...

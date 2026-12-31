@@ -371,6 +371,13 @@ class FutuBroker(Broker):
     # Orders
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def matches_order_symbol(symbol: str, order: Order) -> bool:
+        # The display symbol strips market prefixes. Use the original code
+        # when matching a query against the submitted symbol after restart.
+        code = order.broker_data.get("code")
+        return _to_futu_symbol(symbol) == code if code else symbol == order.symbol
+
     def _fill_time(self, ctx, market, row, order):
         if not order.filled_qty:
             return ""
@@ -417,9 +424,13 @@ class FutuBroker(Broker):
                 trd_env=TrdEnv.SIMULATE,
                 acc_id=self._acc_id_for(_to_market(order.symbol)),
             )
-            if ret == 0 and not data.empty:
+            if ret == 0 and len(data) == 1:
                 row = data.iloc[0]
-                order.order_id = str(row.get("order_id") or "")
+                if (row.get("code") != futu_sym or row.get("qty") != order.quantity
+                        or row.get("trd_side") != _to_futu_side(order.side)
+                        or data["order_id"].isna().any() or not str(row["order_id"]).strip()):
+                    raise ValueError("委托回执与提交内容不符")
+                order.order_id = str(row["order_id"])
                 order.status = _from_futu_status(row.get("order_status", FutuOrderStatus.SUBMITTED))
                 order.filled_qty = int(row.get("dealt_qty", 0))
                 order.avg_fill_price = float(row.get("dealt_avg_price", 0))
@@ -471,15 +482,18 @@ class FutuBroker(Broker):
                     ret, data = ctx.history_order_list_query(
                         trd_env=TrdEnv.SIMULATE, acc_id=self._acc_id_for(market),
                     )
-                    if ret == 0 and not data.empty:
-                        data = data[data["order_id"].astype(str) == order_id]
                 if ret == 0 and not data.empty:
-                    row = data.iloc[0]
+                    matches = data[data["order_id"].astype(str) == order_id]
+                    if len(matches) != 1:
+                        continue
+                    row = matches.iloc[0]
+                    if row.get("trd_side") not in (TrdSide.BUY, TrdSide.SELL):
+                        continue
                     futu_sym = row.get("code", "")
                     sym = _from_futu_symbol(futu_sym)
                     order = Order(
                         symbol=sym,
-                        side=_from_futu_side(row.get("trd_side", TrdSide.BUY)),
+                        side=_from_futu_side(row["trd_side"]),
                         order_type=OrderType.MARKET,
                         quantity=int(row.get("qty", 0)),
                         order_id=order_id,

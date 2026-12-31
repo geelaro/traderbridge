@@ -111,7 +111,7 @@ class TestFutuBrokerInterface:
         broker._trade_ctxs[TrdMarket.US] = ctx
         broker._acc_ids[TrdMarket.US] = 123
         broker._quote_ctx = MagicMock()
-        row = dict(code="US.BRK.B", qty=2, cost_price=400, last_price=450,
+        row = dict(code="US.BRK.B", order_id=123, trd_side=TrdSide.BUY, qty=2, cost_price=400, last_price=450,
                    order_status=FutuOrderStatus.CANCELLED_ALL, updated_time="2026-01-02 18:20:00")
         data = pd.DataFrame([row])
         broker._quote_ctx.get_market_snapshot.return_value = (0, data)
@@ -135,7 +135,7 @@ class TestFutuBrokerInterface:
         broker._trade_ctxs[TrdMarket.US] = ctx
         broker._acc_ids[TrdMarket.US] = 123
         ctx.order_list_query.return_value = (0, pd.DataFrame())
-        row = dict(code="US.AAPL", qty=10, dealt_qty=3, dealt_avg_price=100,
+        row = dict(code="US.AAPL", trd_side=TrdSide.SELL, qty=10, dealt_qty=3, dealt_avg_price=100,
                    order_status=FutuOrderStatus.CANCELLED_PART, updated_time="2026-01-03 11:00:00")
         ctx.history_order_list_query.return_value = (0, pd.DataFrame([
             dict(row, order_id="other", code="US.MU"), dict(row, order_id="target"),
@@ -150,6 +150,39 @@ class TestFutuBrokerInterface:
         for query in (ctx.history_order_list_query, ctx.history_deal_list_query):
             assert query.call_args.kwargs["trd_env"] == TrdEnv.SIMULATE
             assert query.call_args.kwargs["acc_id"] == 123
+
+    def test_current_orders_require_one_matching_id_and_known_side(self):
+        import pandas as pd
+        from broker.middleware import RetryingBroker
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        broker._trade_ctxs[TrdMarket.HK] = ctx
+        broker._acc_ids[TrdMarket.HK] = 42
+        row = dict(code="HK.00700", qty=10, trd_side=TrdSide.BUY, order_id="target")
+        other = dict(row, order_id="other", code="HK.09988")
+        ctx.order_list_query.return_value = (0, pd.DataFrame([other, row]))
+        order = broker.get_order("target")
+        assert order.symbol == "00700"
+        assert RetryingBroker(broker).matches_order_symbol("HK.00700", order)
+        assert not broker.matches_order_symbol("US.00700", order)
+        for rows in ([other], [row, row], [dict(row, trd_side=None)]):
+            ctx.order_list_query.return_value = (0, pd.DataFrame(rows))
+            assert broker.get_order("target") is None
+
+    def test_mismatched_ack_does_not_adopt_order_id(self):
+        import pandas as pd
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        ctx.place_order.return_value = (0, pd.DataFrame([dict(
+            code="US.MU", qty=10, trd_side=TrdSide.BUY, order_id="other",
+            order_status=FutuOrderStatus.FILLED_ALL, dealt_qty=10, dealt_avg_price=100,
+        )]))
+        broker._acc_ids[TrdMarket.US] = 123
+        with patch.object(broker, "_get_trade_ctx", return_value=ctx):
+            order = broker.submit_order(Order("AAPL", OrderSide.BUY, OrderType.MARKET, 10))
+        assert order.status == OrderStatus.PENDING and not order.order_id
 
     def test_place_order_timeout_is_not_a_rejection(self):
         broker = FutuBroker()
@@ -312,6 +345,7 @@ class TestFutuBrokerInterface:
         broker = FutuBroker()
         hk_ctx = MagicMock()
         hk_ctx.place_order.return_value = (0, pd.DataFrame([{
+            "code": "HK.00700", "qty": 1, "trd_side": TrdSide.BUY,
             "order_id": "hk-order", "order_status": FutuOrderStatus.SUBMITTED,
             "dealt_qty": 0, "dealt_avg_price": 0,
         }]))
@@ -323,6 +357,7 @@ class TestFutuBrokerInterface:
         with patch.object(broker, "_get_trade_ctx", return_value=hk_ctx):
             broker.submit_order(order)
 
+        assert order.order_id == "hk-order"
         assert hk_ctx.place_order.call_args.kwargs["acc_id"] == 202
 
     def test_last_prices_dict(self):
