@@ -83,6 +83,8 @@ def _cached_quote(key, ttl, timeout, fetch):
         if cached and time.monotonic() - cached[0] < ttl:
             _incr_metric(f"realtime_{key}_cache_hits_total")
             return cached[1]
+        if not 0 < timeout <= threading.TIMEOUT_MAX:
+            return None  # Cache-only. Neither start nor join a network request.
         request = _pending.get(key)
         owner = request is None
         if owner:
@@ -138,6 +140,10 @@ def get_realtime_vix(
     1. ``query1/v8/finance/spark`` — lightest, sometimes rate-limited.
     2. ``query2/v8/finance/chart`` — same backend, often 429s the worst.
 
+    Reserve half of the timeout for fallback. Requests limits socket
+    inactivity, so DNS and a response arriving in chunks can still run long.
+    A caller joining another fetch waits at most its own timeout.
+
     On total failure returns ``None`` — caller should fall back to the
     cached EOD VIX (CBOE).  Yahoo's HTML page is intentionally NOT used
     as a fallback because the CDN serves a stale snapshot from the last
@@ -145,7 +151,15 @@ def get_realtime_vix(
     falling back to the CBOE EOD value with a honest "yesterday's close"
     label is preferable.
     """
-    return _cached_quote("vix", ttl, timeout * 2, lambda: _try_spark(timeout) or _try_chart(timeout))
+    def fetch():
+        deadline = time.monotonic() + timeout
+        quote = _try_spark(timeout / 2)
+        if quote is not None:
+            return quote
+        remaining = deadline - time.monotonic()
+        return _try_chart(remaining) if remaining > 0 else None
+
+    return _cached_quote("vix", ttl, timeout, fetch)
 
 
 def _incr_metric(name: str) -> None:

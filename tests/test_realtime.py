@@ -423,3 +423,55 @@ def test_reset_detaches_pending_fetch_and_keeps_new_quote(monkeypatch):
             release.set()
         assert old.result(5) == 12
     assert get_realtime_vix() == 26
+
+
+@pytest.mark.parametrize("elapsed,expected", [(0.25, 4.75), (3., 2.), (5., None), (6., None)])
+def test_vix_fallback_uses_only_remaining_time(monkeypatch, elapsed, expected):
+    import data.realtime as rt
+
+    clock = MagicMock()
+    clock.monotonic.return_value = 100.
+
+    def slow(timeout):
+        assert timeout == 2.5
+        clock.monotonic.return_value += elapsed
+        return None
+
+    monkeypatch.setattr(rt, "time", clock)
+    monkeypatch.setattr(rt, "_try_spark", slow)
+    chart = MagicMock(return_value=22.)
+    monkeypatch.setattr(rt, "_try_chart", chart)
+    value = get_realtime_vix(timeout=5.)
+    if expected is None:
+        assert value is None
+        chart.assert_not_called()
+    else:
+        assert value == 22.
+        chart.assert_called_once_with(expected)
+
+
+def test_vix_waiter_has_its_own_budget_and_does_not_cancel_owner(monkeypatch):
+    from concurrent.futures import Future, TimeoutError
+    import data.realtime as rt
+
+    pending = Future()
+    waiting = MagicMock(side_effect=TimeoutError)
+    monkeypatch.setattr(pending, "result", waiting)
+    monkeypatch.setitem(rt._pending, "vix", pending)
+    assert get_realtime_vix(timeout=1.25) is None
+    waiting.assert_called_once_with(timeout=1.25)
+    assert not pending.done() and rt._pending["vix"] is pending
+
+
+@pytest.mark.parametrize("timeout", [0., -1., float("nan"), float("inf")])
+def test_invalid_realtime_timeout_only_reads_cache(monkeypatch, timeout):
+    import data.realtime as rt
+
+    session = MagicMock()
+    monkeypatch.setattr(rt, "_realtime_session", session)
+    assert get_realtime_vix(timeout=timeout) is None
+    assert get_fear_greed(timeout=timeout) is None
+    session.assert_not_called()
+    monkeypatch.setattr(rt, "_try_spark", lambda _: 21.)
+    assert get_realtime_vix() == 21.
+    assert get_realtime_vix(timeout=timeout) == 21.
