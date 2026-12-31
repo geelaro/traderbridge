@@ -1,6 +1,7 @@
 """Historical price storage and incremental coverage queries."""
 from __future__ import annotations
 
+import sqlite3
 from datetime import date
 from typing import List, Optional, Tuple
 
@@ -22,12 +23,10 @@ class OhlcvCache(_CacheBase):
               AND close > 0 AND close < ?
             ORDER BY date DESC LIMIT 30
         """
-        with self._lock:
-            self.init_schema()
+        cutoff = through.isoformat()
+        with self._read_snapshot() as db:
             return {
-                symbol: [(day, price) for day, price in reversed(
-                    self.conn.execute(sql, (symbol.upper(), through.isoformat(), float("inf"))).fetchall()
-                )]
+                symbol: list(reversed(db.execute(sql, (symbol.upper(), cutoff, float("inf"))).fetchall()))
                 for symbol in dict.fromkeys(symbols)
             }
 
@@ -70,20 +69,19 @@ class OhlcvCache(_CacheBase):
         """Return (earliest_date, latest_date) cached for *symbol*."""
         with self._lock:
             self.init_schema()
-            cur = self.conn.execute(
-                "SELECT MIN(date), MAX(date) FROM ohlcv_daily WHERE symbol = ?",
-                [symbol.upper()],
-            )
-            row = cur.fetchone()
-            cur.close()
-        if row is None or row[0] is None:
-            return None, None
-        return row[0], row[1]
+            # A combined MIN/MAX walks every bar. Both scalar lookups seek
+            # to an end of the (symbol, date) index on the same snapshot.
+            return self.conn.execute(
+                """SELECT
+                    (SELECT date FROM ohlcv_daily WHERE symbol = ?1 ORDER BY date LIMIT 1),
+                    (SELECT date FROM ohlcv_daily WHERE symbol = ?1 ORDER BY date DESC LIMIT 1)""",
+                (symbol.upper(),),
+            ).fetchone()
 
     # -- save ---------------------------------------------------------------
 
     def save(self, symbol: str, df: pd.DataFrame, source: str = "") -> int:
-        """Insert or replace bars. Returns number of rows written."""
+        """Return the number of accepted bars, including unchanged cache hits."""
         with self._lock:
             if df is None or df.empty:
                 return 0
@@ -97,24 +95,31 @@ class OhlcvCache(_CacheBase):
             dates = [str(day) for day in raw_dates.date]
         else:
             dates = [str(pd.Timestamp(day).date()) for day in raw_dates]
+        # UPSERT would otherwise silently accept repeated dates, even when
+        # the duplicates fall in different SQL chunks.
+        if len(set(dates)) != len(dates):
+            raise sqlite3.IntegrityError("Duplicate daily bars for the same symbol and date")
         prices = df.reindex(columns=OHLCV_COLUMNS, fill_value=0)
         prices = prices.astype(object).where(prices.notna(), None)
         key = symbol.upper()
         # pandas.to_sql commits SQLite connections, including a caller's transaction.
-        # Bound both statements below SQLite's legacy 999-variable limit.
+        # 100 rows x 8 parameters fits SQLite's legacy 999-variable limit.
         with self._atomic_write() as db:
-            for offset in range(0, len(dates), 500):
-                batch = dates[offset:offset + 500]
-                slots = ",".join("?" for _ in batch)
-                db.execute(f"DELETE FROM ohlcv_daily WHERE symbol=? AND date IN ({slots})", [key, *batch])
             rows = prices.itertuples(index=False, name=None)
             for offset in range(0, len(dates), 100):
                 batch = dates[offset:offset + 100]
                 values = ",".join(["(?,?,?,?,?,?,?,?)"] * len(batch))
                 params = [value for day in batch for value in (key, day, *next(rows), source)]
                 db.execute(
-                    "INSERT INTO ohlcv_daily (symbol,date,open,high,low,close,volume,source) "
-                    f"VALUES {values}", params,
+                    f"""INSERT INTO ohlcv_daily (symbol,date,open,high,low,close,volume,source)
+                        VALUES {values}
+                        ON CONFLICT(symbol,date) DO UPDATE SET
+                            open=excluded.open, high=excluded.high, low=excluded.low,
+                            close=excluded.close, volume=excluded.volume, source=excluded.source
+                        WHERE (open,high,low,close,volume,source) IS NOT
+                              (excluded.open,excluded.high,excluded.low,excluded.close,
+                               excluded.volume,excluded.source)""",
+                    params,
                 )
         return len(dates)
 
