@@ -166,10 +166,20 @@ class OrderManager:
             avail = getattr(account, "available_cash", account.total_equity)
             capital_per = avail / total_candidates
             reserved = 0.0
+            reserved_by_id = {}
 
             for sym, sig in candidates_long:
+                capital = capital_per
+                funding = getattr(account, "funding", {})
+                if funding:
+                    source = funding.get(sig.get("_currency"))
+                    if source is None:
+                        self.cache.log_ops("gate_reject", symbol=sym, detail="UNKNOWN_FUNDING", level="WARN")
+                        continue
+                    account_id, cash = source
+                    capital = min(capital, cash - reserved_by_id.get(account_id, 0))
                 raw_qty = self.risk_ctrl.calc_position_size(
-                    capital=capital_per, price=sig.get("price", 0),
+                    capital=capital, price=sig.get("price", 0),
                     atr=sig.get("atr", 0), last_price=sig.get("price", 0),
                     total_equity=account.total_equity,
                 )
@@ -189,6 +199,8 @@ class OrderManager:
                     )
                     orders.append(self.execution_model.to_broker_order(plan))
                     reserved += qty * sig["price"]
+                    if funding:
+                        reserved_by_id[account_id] = reserved_by_id.get(account_id, 0) + qty * sig["price"]
                 else:
                     print(f"  ! {sym} 风控未通过，跳过")
 

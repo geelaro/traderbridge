@@ -245,6 +245,12 @@ class RiskController:
                                detail="invalid_order_value", level="WARN")
             return False
         cash = getattr(account, "available_cash", equity)
+        if signal.get("_currency"):
+            funding = getattr(account, "funding", {})
+            source = funding.get(signal["_currency"])
+            if source is None:
+                return False
+            cash = min(cash, source[1])
         if not isfinite(cash) or order_value > min(cash, equity * r.max_position_pct):
             self.cache.log_ops("risk_reject", symbol=signal.get("symbol", ""),
                                detail="cash_or_position_cap", level="WARN")
@@ -255,7 +261,7 @@ class RiskController:
             return False
 
         sym = signal.get("symbol", "")
-        signal_price = signal.get("price", 0)
+        signal_price = signal.get("_quote_price", signal.get("price", 0))
         if sym in self.broker.last_prices:
             last_price = self.broker.last_prices[sym]
             if last_price > 0 and signal_price > 0:

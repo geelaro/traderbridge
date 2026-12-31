@@ -54,6 +54,7 @@ from .base import (
 # ---------------------------------------------------------------------------
 
 logger = logging.getLogger(__name__)
+_MARKET_CURRENCY = {TrdMarket.US: Currency.USD, TrdMarket.HK: Currency.HKD, TrdMarket.CN: Currency.CNH}
 
 
 def _to_futu_symbol(symbol: str) -> str:
@@ -279,6 +280,10 @@ class FutuBroker(Broker):
             return False
         return True
 
+    @staticmethod
+    def quote_currency(symbol: str) -> str:
+        return _MARKET_CURRENCY[_to_market(symbol)]
+
     def get_account(self) -> Account:
         """Query account info from Futu — aggregates across all markets."""
         if not self._trade_ctxs:
@@ -288,20 +293,18 @@ class FutuBroker(Broker):
         # The SDK defaults to HKD, including for a US account. Single-market
         # sessions use the quote currency. For a consolidated account snapshot
         # ask the broker for USD and verify every response before aggregation.
-        native = {TrdMarket.US: Currency.USD, TrdMarket.HK: Currency.HKD, TrdMarket.CN: Currency.CNH}
-        currency = native[contexts[0][0]] if len(contexts) == 1 else Currency.USD
+        currency = _MARKET_CURRENCY[contexts[0][0]] if len(contexts) == 1 else Currency.USD
         equity_parts = []
         cash_parts = []
         frozen = 0.0
-        seen_accounts = set()
+        cash_by_id = {}
 
         for market, ctx in contexts:
             if ctx is None:
                 raise ConnectionError(f"Futu trade context missing for market {market}")
             account_id = self._acc_id_for(market)
-            if account_id in seen_accounts:
+            if account_id in cash_by_id:
                 continue
-            seen_accounts.add(account_id)
             try:
                 ret, data = ctx.accinfo_query(
                     trd_env=TrdEnv.SIMULATE, acc_id=account_id, currency=currency,
@@ -325,6 +328,7 @@ class FutuBroker(Broker):
             if not all(map(isfinite, (equity, cash, margin))):
                 raise ConnectionError(f"Invalid Futu account balances for market {market}")
             equity_parts.append(equity)
+            cash_by_id[account_id] = cash
             cash_parts.append(cash)
             frozen += margin
 
@@ -338,6 +342,8 @@ class FutuBroker(Broker):
             frozen_margin=frozen,
             total_pnl=total_pnl,
             currency=currency,
+            funding={_MARKET_CURRENCY[m]: (self._acc_id_for(m), cash_by_id[self._acc_id_for(m)])
+                     for m, _ in contexts},
         )
 
     # ------------------------------------------------------------------
@@ -355,6 +361,7 @@ class FutuBroker(Broker):
                 raise ConnectionError(f"Futu trade context missing for market {market}")
             try:
                 ret, data = ctx.position_list_query(
+                    currency=_MARKET_CURRENCY[market],
                     trd_env=TrdEnv.SIMULATE,
                     acc_id=self._acc_id_for(market),
                 )
@@ -382,6 +389,7 @@ class FutuBroker(Broker):
                     quantity=qty,
                     avg_price=avg_price,
                     market_value=mv,
+                    currency=str(row.get("currency", _MARKET_CURRENCY[market])),
                     unrealized_pnl=upnl,
                 ))
         return results

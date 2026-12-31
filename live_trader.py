@@ -50,6 +50,7 @@ from strategy.signal_gate import SignalGate
 from strategy.signal_scanner import SignalScanner
 from utils.notify import Notifier
 from live.risk_controller import RiskController
+from live.valuation import RiskValuation
 from live.order_manager import EntryPaused, OrderManager, TERMINAL
 from live.risk_alerts import AlertConfig, RiskAlerter
 from live.position_stops import compute_hypothetical_positions
@@ -188,7 +189,8 @@ class LiveTrader:
             self._refresh_market_prices(all_positions)
             account = self.broker.get_account()
             all_positions = self.broker.get_positions()
-        positions = {p.symbol: p for p in all_positions}
+        valuation = RiskValuation(self.broker, account, self.config.get("execution", {}).get("fx"))
+        positions = valuation.positions(all_positions)
         self.risk_ctrl.init_risk(account)
 
         self.risk_ctrl.check_global(account, positions)
@@ -204,8 +206,8 @@ class LiveTrader:
             for sym, pos in positions.items():
                 tag = " [孤儿]" if sym in orphan_syms else ""
                 print(f"    {sym:<8s}  {pos.quantity:>5} 股  "
-                      f"均价 ${pos.avg_price:.2f}  市值 ${pos.market_value:,.0f}  "
-                      f"浮盈 ${pos.unrealized_pnl:+,.0f}{tag}")
+                      f"均价 {pos.avg_price:.2f} {pos.currency or account.currency}  市值 {pos.market_value:,.0f} {account.currency}  "
+                      f"浮盈 {pos.unrealized_pnl:+,.0f} {account.currency}{tag}")
 
         # 4. Market state classification → build gate
         self._market_state = self._classify_market_state(target_date)
@@ -227,6 +229,8 @@ class LiveTrader:
             live_price = self.broker.last_prices.get(s['symbol'], 0)
             if live_price > 0:
                 s['price'] = live_price
+
+        signals = valuation.signals(signals, positions)
 
         # 6. Batch local order generation only. Market scans may block on
         # network I/O and must leave the writer available for a manual stop.
@@ -296,7 +300,9 @@ class LiveTrader:
                 if self.dry_run:
                     self.risk_ctrl.on_trade_filled(order)
                 account = self.broker.get_account()
-                positions = {p.symbol: p for p in self.broker.get_positions()}
+                if account.currency != valuation.base:
+                    raise RuntimeError("本轮账户币种发生变化，停止后续提交")
+                positions = valuation.positions(self.broker.get_positions())
                 self.risk_ctrl.check_global(account, positions)
                 # Capture decision context — risk-light + portfolio snapshot
                 # at exactly the moment of the fill, for later complaince /

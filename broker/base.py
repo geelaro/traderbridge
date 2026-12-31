@@ -80,6 +80,7 @@ class Position:
     market_value: float
     unrealized_pnl: float
     realized_pnl: float = 0.0
+    currency: str = ""  # source quote currency, empty means account currency
 
 
 @dataclass
@@ -91,6 +92,8 @@ class Account:
     frozen_margin: float      # 占用保证金
     total_pnl: float          # 累计盈亏
     currency: str = "USD"
+    # Quote currency -> (funding account ID, available cash in account currency).
+    funding: Dict[str, tuple[int, float]] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
