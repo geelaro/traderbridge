@@ -88,8 +88,14 @@ class RiskController:
             self.trading_paused = self.cache.load_risk_state("trading_paused") == "True"
             self.pause_reason = self.cache.load_risk_state("pause_reason") or ""
         else:
+            # A failed first reconciliation of the day may roll back the
+            # date and counters together. Discard the uncommitted values.
+            self.risk._date = ""
+            self.risk._daily_trade_count = 0
+            self.risk._day_start_equity = 0.0
             self.trading_paused = False
             self.pause_reason = ""
+            self.alert_sent = False
 
         self.entry_prices = {
             sym: price for sym, (price, _) in self.cache.load_all_entry_prices().items()

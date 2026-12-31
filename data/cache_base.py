@@ -59,6 +59,7 @@ _SCHEMA_DDL = [
         status     TEXT,
         created_at TEXT
     )""",
+    "CREATE INDEX IF NOT EXISTS idx_order_log_id_status ON order_log(order_id, status)",
     """CREATE TABLE IF NOT EXISTS slippage_log (
         order_id      TEXT,
         symbol        TEXT,

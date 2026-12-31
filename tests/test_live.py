@@ -976,7 +976,7 @@ class TestSubmitAndWait:
         def _get_order(oid):
             call_count[0] += 1
             o = Order(symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.MARKET,
-                      quantity=10, order_id="poll-me", status=OrderStatus.FILLED,
+                      quantity=10, order_id="poll-me", status=OrderStatus.FILLED, filled_qty=10,
                       avg_fill_price=195.0)
             return o
 
@@ -984,7 +984,8 @@ class TestSubmitAndWait:
         trader.broker.get_order = _get_order
 
         order = Order(symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.MARKET, quantity=10)
-        result = trader.order_mgr.submit_and_wait(order)
+        with patch("time.sleep"):
+            result = trader.order_mgr.submit_and_wait(order)
         assert result.status == OrderStatus.FILLED
         assert call_count[0] >= 1
 
@@ -1011,17 +1012,9 @@ class TestSubmitAndWait:
         trader.broker.get_order = _get_order
         trader.broker.cancel_order = _cancel
 
-        # Override timeout for fast test
-        import live_trader as lt
-        orig = getattr(lt.LiveTrader, '_submit_and_wait', None)
-        # Patch timeout to 0 so we timeout immediately
         order = Order(symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.LIMIT, quantity=10)
-        # Directly test by using a tiny timeout via monkey-patch
-        import time as _time_module
-        real_sleep = _time_module.sleep
-        _time_module.sleep = lambda x: None  # disable sleep
-        result = trader.order_mgr.submit_and_wait(order)
-        _time_module.sleep = real_sleep
+        with patch.object(trader.order_mgr.execution_model, "timeout_seconds", return_value=0):
+            result = trader.order_mgr.submit_and_wait(order)
         assert result.status == OrderStatus.SUBMITTED
         assert cancel_called[0] is True
 
