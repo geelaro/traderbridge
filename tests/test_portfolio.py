@@ -827,3 +827,75 @@ def test_gross_limit_counts_short_holdings_at_absolute_value(monkeypatch):
     limited = run(0.3)
     assert [t.symbol for t in limited.trades] == ["SHORT"]
     assert limited.rejections[0]["reason"] == "总敞口上限"
+
+
+def test_portfolio_reads_one_snapshot_per_symbol_and_isolates_strategies(ohlcv, monkeypatch):
+    from unittest.mock import Mock
+
+    provider = Mock()
+    provider.get_daily.return_value = ohlcv
+    seen = []
+
+    class NoTrade:
+        min_bars = 0
+
+        def calculate_indicators(self, df):
+            seen.append(df.Close.iat[0])
+            df["Close"] = 17.
+            return df
+
+        def entry_signal(self, df, i):
+            return 0
+
+    monkeypatch.setattr(Leg, "create_strategy", lambda *a, **kw: NoTrade())
+    engine = PortfolioBacktest([Leg("AAA"), Leg("BBB"), Leg("AAA")])
+    initial = ohlcv.Close.iat[0]
+    for i in range(2):
+        result = engine.run("2020-01-01", "2021-03-01", provider)
+        assert result.final_equity == engine.initial_capital
+        assert provider.get_daily.call_count == 2 * (i + 1)
+    assert seen == [initial] * 6
+    assert ohlcv.Close.iat[0] == initial
+
+
+def test_portfolio_ensemble_reuses_spy_leg_snapshot(ohlcv):
+    from unittest.mock import Mock
+
+    provider = Mock()
+    provider.get_daily.return_value = ohlcv
+    legs = [Leg("SPY", "weekly_macd"), Leg("AAA", members=["weekly_macd", "turtle_trading"])]
+    PortfolioBacktest(legs).run("2020-01-01", "2021-03-01", provider)
+    assert [call.args[0] for call in provider.get_daily.call_args_list] == ["SPY", "AAA"]
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_portfolio_releases_signal_frames_after_run(ohlcv, monkeypatch, interrupt):
+    import gc
+    import weakref
+    from unittest.mock import Mock
+
+    provider = Mock()
+    provider.get_daily.return_value = ohlcv
+    refs = []
+
+    class Observe:
+        min_bars = 0
+
+        def calculate_indicators(self, df):
+            refs.append(weakref.ref(df))
+            return df
+
+        def entry_signal(self, df, i):
+            if interrupt:
+                raise RuntimeError("stop replay")
+            return 0
+
+    monkeypatch.setattr(Leg, "create_strategy", lambda *a, **kw: Observe())
+    engine = PortfolioBacktest([Leg("AAA")])
+    if interrupt:
+        with pytest.raises(RuntimeError, match="stop replay"):
+            engine.run("2020-01-01", "2021-03-01", provider)
+    else:
+        engine.run("2020-01-01", "2021-03-01", provider)
+    gc.collect()
+    assert refs[0]() is None

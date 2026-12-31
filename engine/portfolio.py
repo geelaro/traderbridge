@@ -4,6 +4,7 @@ Usage:
     pipenv run python engine/portfolio.py
 """
 
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 from typing import List, Optional, Tuple
@@ -271,57 +272,64 @@ class PortfolioBacktest:
 
         provider = provider if provider is not None else DataProvider()
 
-        # Fetch proxy data once if any leg is an ensemble
+        legs = self._prepare_legs(provider, window)
+        if not legs:
+            raise RuntimeError("所有标的均无数据")
+
+        # Preserve access during strategy callbacks, without pinning every
+        # signal frame on a reusable engine after completion or interruption.
+        self._leg_state_ref = legs
+        try:
+            return self._replay(legs)
+        finally:
+            self._leg_state_ref = {}
+
+    def _prepare_legs(self, provider, window):
+        """Share a single price snapshot, never mutable strategy inputs."""
         proxy_df = None
         has_ensemble = any(leg.members for leg in self.legs)
         if has_ensemble:
-            proxy_df = provider.get_daily("SPY", start=start, end=end)
+            proxy_df = provider.get_daily("SPY", start=window.start, end=window.end)
             if proxy_df is not None and not proxy_df.empty:
                 proxy_df = window.clip(proxy_df)
             if proxy_df is None or proxy_df.empty:
                 print("  ! SPY 无数据，集成代理不可用")
                 proxy_df = None
 
-        # Fetch all data & calculate signals upfront
-        leg_data = []  # list of (leg, strategy, df_sig)
+        remaining = Counter(leg.symbol for leg in self.legs)
+        frames = {}
+        legs = {}
         for leg in self.legs:
-            df = provider.get_daily(leg.symbol, start=start, end=end)
-            if df is None or df.empty:
-                print(f"  ! {leg.symbol} 无数据，跳过")
+            symbol = leg.symbol
+            if symbol not in frames:
+                raw = (proxy_df if has_ensemble and symbol == "SPY" else
+                       provider.get_daily(symbol, start=window.start, end=window.end))
+                frames[symbol] = window.daily(raw) if raw is not None and not raw.empty else None
+            remaining[symbol] -= 1
+            df = frames[symbol] if remaining[symbol] else frames.pop(symbol)
+            if df is None:
+                print(f"  ! {symbol} 无数据，跳过")
                 continue
-            df = window.daily(df)
             if df.empty:
-                print(f"  ! {leg.symbol} 请求区间内无数据，跳过")
+                print(f"  ! {symbol} 请求区间内无数据，跳过")
                 continue
+            if remaining[symbol]:
+                df = df.copy()
             strategy = leg.create_strategy(proxy_df=proxy_df)
             df_sig = window.clip(strategy.calculate_indicators(df))
             if df_sig.empty:
                 print(f"  ! {leg.symbol} 请求区间内无已完成策略K线，跳过")
                 continue
             display_name = "ensemble" if leg.members else leg.strategy_name
-            leg_data.append((leg, strategy, df_sig))
+            legs[len(legs)] = LegState(leg=leg, strategy=strategy, df=df_sig)
             print(f"  {leg.symbol:<8s}  {display_name:<20s}  {len(df_sig)} 根K线")
 
-        if not leg_data:
-            raise RuntimeError("所有标的均无数据")
+        return legs
 
-        # Build common timeline
-        all_dates = set()
-        for _, _, df_sig in leg_data:
-            all_dates.update(df_sig.index)
-        timeline = sorted(all_dates)
-
-        # Per-leg state
-        leg_state: dict = {}
-        for i, (leg, strategy, df_sig) in enumerate(leg_data):
-            leg_state[i] = LegState(leg=leg, strategy=strategy, df=df_sig)
-
-        # Portfolio-level mutable state — replaces a handful of local
-        # variables that previously had to be threaded through every helper.
-        state = PortfolioState(cash=self.initial_capital, leg_state=leg_state)
-        # Back-compat shim for any code still reaching for _leg_state_ref
-        # (e.g. private callers); avoid breaking that surface accidentally.
-        self._leg_state_ref = state.leg_state
+    def _replay(self, legs):
+        timeline = sorted({day for leg in legs.values() for day in leg.df.index})
+        closes = {i: leg.df["Close"].to_numpy(copy=False) for i, leg in legs.items()}
+        state = PortfolioState(cash=self.initial_capital, leg_state=legs)
 
         for date_idx in timeline:
             # Reset daily counter on new date
@@ -330,25 +338,21 @@ class PortfolioBacktest:
             state.prev_date = date_idx
 
             for i, st in state.leg_state.items():
-                df_sig = st["df"]
-                if date_idx not in df_sig.index:
-                    # Symbol has no bar for this date (cross-market holiday gap).
-                    # Position value unchanged on non-trading days.
+                df_sig = st.df
+                try:
+                    idx_pos = df_sig.index.get_loc(date_idx)
+                except KeyError:
+                    continue  # Cross-market holiday or a lower-frequency leg.
+                if idx_pos < st.strategy.min_bars:
                     continue
 
-                idx_pos = df_sig.index.get_loc(date_idx)
-                if idx_pos < st["strategy"].min_bars:
-                    continue
-
-                row = df_sig.iloc[idx_pos]
-                price = float(row["Close"])
-                atr = float(row["ATR"]) if "ATR" in row.index else 0
-                st["last_price"] = price
+                price = float(closes[i][idx_pos])
+                st.last_price = price
 
                 # --- pending order fill ---
                 if st.get("pending_order") is not None:
                     handled, skip_leg = self._handle_pending_order(
-                        state, st, row, date_idx, idx_pos, i,
+                        state, st, df_sig.iloc[idx_pos], date_idx, idx_pos, i,
                     )
                     if handled or skip_leg:
                         continue
@@ -360,7 +364,7 @@ class PortfolioBacktest:
                     self._check_leg_cover(st, df_sig, idx_pos, price)
                 else:
                     self._check_leg_entry(
-                        state, st, df_sig, idx_pos, row, price, atr, date_idx,
+                        state, st, df_sig, idx_pos, price, date_idx,
                     )
 
             total_equity = state.cash + sum(
@@ -369,7 +373,7 @@ class PortfolioBacktest:
             state.equity_history.append((date_idx, total_equity))
 
         # Close all open positions at end of period
-        last_date = timeline[-1] if timeline else pd.Timestamp(end)
+        last_date = timeline[-1]
         for i, st in state.leg_state.items():
             if st["position"] > 0 and "last_price" in st:
                 self._close_trade(state, st, last_date, st["last_price"], "end_of_period", i)
@@ -471,7 +475,7 @@ class PortfolioBacktest:
             )
 
     def _check_leg_entry(
-        self, state: PortfolioState, st, df_sig, idx_pos, row, price, atr, date_idx,
+        self, state: PortfolioState, st, df_sig, idx_pos, price, date_idx,
     ):
         """Check entry signal for a leg with no position.
 
@@ -528,6 +532,7 @@ class PortfolioBacktest:
         if alloc <= 0:
             return
 
+        atr = float(df_sig["ATR"].iat[idx_pos]) if "ATR" in df_sig else 0
         if self.sizing_mode == "risk_budget":
             qty = self._calc_risk_budget_qty(alloc, price, atr)
         else:
@@ -540,7 +545,7 @@ class PortfolioBacktest:
             cap_qty = int(current_equity * self.max_position_pct / price)
             qty = min(qty, cap_qty)
 
-        qty = self._apply_execution_constraints(qty, row, df_sig, idx_pos)
+        qty = self._apply_execution_constraints(qty, None, df_sig, idx_pos)
         if qty <= 0:
             return
 
@@ -609,14 +614,14 @@ class PortfolioBacktest:
                      abs(st["position"]), reason)
 
     def _apply_execution_constraints(
-        self, qty: int, row: pd.Series, df_sig: pd.DataFrame, idx_pos: int,
+        self, qty: int, row: Optional[pd.Series], df_sig: pd.DataFrame, idx_pos: int,
     ) -> int:
         """Enforce lot size and participation rate on *qty*.  Return adjusted qty."""
         if self.lot_size > 0:
             qty = (qty // self.lot_size) * self.lot_size
         if self.max_participation_rate > 0 and qty > 0:
             try:
-                vol = float(df_sig.iloc[idx_pos]["Volume"])
+                vol = float(df_sig["Volume"].iat[idx_pos])
                 if vol > 0:
                     max_qty = int(vol * self.max_participation_rate)
                     qty = min(qty, max_qty)
