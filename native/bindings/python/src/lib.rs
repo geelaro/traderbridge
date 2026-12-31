@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(pit_select, module)?)?;
     module.add_function(wrap_pyfunction!(vix_market, module)?)?;
     module.add_function(wrap_pyfunction!(vix_simulation, module)?)?;
     module.add_function(wrap_pyfunction!(candidate_risk, module)?)?;
@@ -851,4 +852,13 @@ fn r18_bootstrap(series:Vec<Vec<f64>>,rf:Vec<f64>,starts:Vec<Vec<usize>>,block:u
 #[pyfunction]
 fn r18_buffer(n:i128,b:i128,fee:i128,blocked:bool)->bool{
     r18::buffer(n,b,fee,blocked)
+}
+
+#[pyfunction]
+fn pit_select(
+    windows: Vec<pios_risk::pit::Window>,
+    events: Vec<pios_risk::pit::Observation>,
+    cutoff: i64,
+) -> PyResult<Vec<pios_risk::pit::Coverage>> {
+    pios_risk::pit::select(&windows, &events, cutoff).map_err(PyValueError::new_err)
 }
