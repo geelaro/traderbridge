@@ -86,6 +86,7 @@ class LiveTrader:
     ):
         self.broker = broker
         self.dry_run = dry_run
+        self._config_path = Path(config_path).resolve()
         self.config = self._load_config(config_path)
         # Market data and the manual stop remain shared. Preview fills, alerts
         # and risk counters live only as long as this trader instance.
@@ -191,7 +192,7 @@ class LiveTrader:
             self._refresh_market_prices(all_positions)
             account = self.broker.get_account()
             all_positions = self.broker.get_positions()
-        valuation = RiskValuation(self.broker, account, self.config.get("execution", {}).get("fx"))
+        valuation = RiskValuation(self.broker, account, self._tick_rates(account))
         positions = valuation.positions(all_positions)
         self.risk_ctrl.init_risk(account)
 
@@ -334,6 +335,17 @@ class LiveTrader:
     # ------------------------------------------------------------------
     # Market data
     # ------------------------------------------------------------------
+
+    def _tick_rates(self, account):
+        """Read only the daily rates for a mixed-market tick, never reuse stale rates."""
+        if len(getattr(account, "funding", {})) < 2:
+            return {}
+        try:
+            config = self._load_config(self._config_path)
+            return config.get("execution", {}).get("fx", {})
+        except (OSError, ValueError, AttributeError) as exc:
+            logger.warning("无法读取本轮汇率，暂停依赖汇率的开仓: %s", exc)
+            return {}
 
     def _refresh_market_prices(self, all_positions: list = None):
         """Fetch latest prices for watchlist + existing positions."""

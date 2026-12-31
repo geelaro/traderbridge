@@ -74,13 +74,16 @@ def test_missing_core_only_blocks_fx(monkeypatch):
 def test_preview_caps_matched_account_without_converting_fill_price(tmp_path, monkeypatch):
     pytest.importorskip("pios_core")
     monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "mixed.db"))
-    trader = LiveTrader(_broker(), dry_run=True, notifier=MagicMock())
-    trader.config["execution"] = {"fx": _fx()}
+    config = tmp_path / "watchlist.toml"
+    config.write_text('[execution.fx]\nas_of = "2000-01-01"\nHKDUSD = "0.125"\n')
+    trader = LiveTrader(_broker(), config_path=str(config), dry_run=True, notifier=MagicMock())
     trader._refresh_market_prices = lambda *_: None
     trader._classify_market_state = lambda *_: None
     trader._scan_signals = lambda *_: [
         dict(symbol=s, signal=1, price=400, atr=0.08, strategy="w") for s in ("HK.00700", "HK.09988")
     ]
+    assert trader.run() == []
+    config.write_text(f'[execution.fx]\nas_of = "{date.today()}"\nHKDUSD = "0.125"\n')
     order, = trader.run()
     assert order.side == OrderSide.BUY and order.quantity == 24
     assert order.avg_fill_price == pytest.approx(400 * 1.0005)
@@ -88,3 +91,22 @@ def test_preview_caps_matched_account_without_converting_fill_price(tmp_path, mo
     assert trader.risk_ctrl.passes_risk(signal, 24, _account())
     assert not trader.risk_ctrl.passes_risk(signal, 25, _account())
     assert not trader.risk_ctrl.passes_risk(dict(signal, _quote_price=430), 24, _account())
+
+
+def test_failed_fx_refresh_blocks_exposure_but_allows_closing(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "missing.db"))
+    config = tmp_path / "watchlist.toml"
+    config.write_text(f'[execution.fx]\nas_of = "{date.today()}"\nHKDUSD = "0.125"')
+    broker = _broker()
+    broker.get_positions = lambda: [Position("HK.00700", 10, 390, 4000, 100, currency="HKD")]
+    trader = LiveTrader(broker, config_path=str(config), dry_run=True, notifier=MagicMock())
+    trader._refresh_market_prices = lambda *_: None
+    trader._classify_market_state = lambda *_: None
+    trader._scan_signals = lambda *_: [
+        dict(symbol="HK.00700", signal=-1, price=400, atr=2),
+        dict(symbol="AAPL", signal=1, price=100, atr=2),
+    ]
+    config.write_text("[incomplete")
+    order, = trader.run()
+    assert trader.risk_ctrl.trading_paused
+    assert order.side == OrderSide.SELL and order.quantity == 10
