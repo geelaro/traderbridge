@@ -1,5 +1,249 @@
-"""Frozen research protocol. No persistence or market I/O."""
+"""Pure orchestration of the frozen research protocol. All portfolio paths use Rust."""
+import hashlib
+import json
+import operator
+from collections import Counter
+from datetime import date
+from decimal import Decimal
+from itertools import product
+from statistics import mean, median
+
+import numpy as np
 
 
 def independent(sources):
     return len(sources)==4 and all(sources) and len(set(sources))==4
+
+
+def native():
+    import pios_core
+    if (pios_core.API_VERSION!=1 or pios_core.__version__!='0.28.0' or
+            not all(callable(getattr(pios_core,'r18_'+k,None)) for k in ('replay','metrics','bootstrap','buffer'))):
+        raise RuntimeError('R18 requires pios_core 0.28.0 API 1')
+    return pios_core
+
+
+def matrix(p,parent):
+    items={}
+    def add(side,cost,arm,label='',**changes):
+        fees=list(p['costs']['scenarios'][cost])
+        params=dict(hi=20,lo=16,stage2_max_gross_pct=80,restore_consecutive_sessions=5,
+                    cooldown_sessions=5,buffer_nav_bp=100,sma=200,restore_vol20_max_pct=30,
+                    execution='next_open')
+        diff={}
+        for key,v in changes.items():
+            if key=='total_bp_side':
+                old=sum(fees[:3])
+                fees[:3]=[v//5,v//5,3*v//5]
+            elif key in ('cash_pct_pa','debt_pct_pa'):
+                i=p['costs']['columns'].index(key)
+                old,fees[i]=fees[i],v
+            else:
+                old,params[key]=params[key],v
+            if old!=v:
+                diff[key]=v
+        config=dict(side=side,cost=cost,arm=arm,fees=fees,params=params,parent=parent)
+        key=hashlib.sha256(json.dumps(config,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        if key not in items:
+            items[key]=dict(**config,child=key,diff=diff,labels=[],name=f'{side}.{cost}.{arm}'+('.'+label if label else ''),
+                            status='NOT_TESTED' if arm=='B5' else 'REGISTERED',proxy=arm=='B5p',R17='NOT_TESTED')
+        if label:
+            items[key]['labels'].append(label)
+    for s,c,a in product(('U','L'),p['costs']['scenarios'],p['rules']['arms']):
+        add(s,c,a)
+    grid=p['sensitivity']
+    for side in ('U','L'):
+        for hi,lo in product(grid['hi'],grid['lo']):
+            if hi>lo:
+                add(side,'C1','P0',f'pair_{hi}_{lo}',hi=hi,lo=lo)
+        for k,values in grid['one_at_a_time'].items():
+            for v in values:
+                add(side,'C1','P0',f'{k}_{v}',**{k:v})
+        add(side,'C1','B2hold','no_rebalance')
+    return list(items.values())
+
+
+def folds(p):
+    return [list(range(a,b+1)) for *_,a,b in p['walk_forward']['folds']]
+
+
+def labels(end,horizon,boundary):
+    return [i for i in range(1,end+1) if i+horizon<boundary]
+
+
+def bars(rows):
+    def micro(v):
+        if v is not None:
+            n=Decimal(v)*1000000
+            if not n.is_finite() or n!=int(n) or n<=0:
+                raise ValueError('invalid scale')
+            return int(n)
+    for r in rows:
+        d=date.fromisoformat(r['day'])
+        yield (d.toordinal(),d.month,micro(r['open']),micro(r['close']),micro(r['vix']),1,0,0)
+
+
+def replay(b,a,start=629):
+    v=a['params']
+    params=[v[k] for k in ('hi','lo','stage2_max_gross_pct','restore_consecutive_sessions',
+                            'cooldown_sessions','buffer_nav_bp','sma','restore_vol20_max_pct')]
+    params.append(['next_open','next_close','second_next_open'].index(v['execution']))
+    return native().r18_replay(b,start,a['arm'],a['side']=='L',a['fees'],params,None,False)
+
+
+def statistics(x,rf=None,y=None):
+    return native().r18_metrics(x,[0.]*len(x) if rf is None else rf,x if y is None else y)
+
+
+COMPARISONS=('B0','B2','B1','B3','B4','B5p','B6')
+
+
+def intervals(series,rf,p):
+    spec=p['bootstrap']
+    result={}
+    n=len(rf)
+    for block in [spec['block_sessions'],*spec['other_blocks']]:
+        rng=np.random.Generator(np.random.PCG64(spec['seed']))
+        starts=rng.integers(0,n-block+1,(spec['iterations'],(n+block-1)//block))
+        draws=native().r18_bootstrap(series,rf,starts.tolist(),block)
+        out={}
+        for j,col in enumerate(zip(*draws)):
+            key=COMPARISONS[j//3]+'_'+('sharpe','cagr','mdd_reduction')[j%3]
+            out[key]=None if None in col else np.percentile(col,[2.5,97.5],method='linear').tolist()
+        result[str(block)]=out
+    return result
+
+
+def gate(obs):
+    minimum=dict(oos=630,locked=252,cycles=10,locked_cycles=2,stage1=5,stage2=5,trades=5,regimes=2,complete=True)
+    bounds=dict(**minimum,sharpe0=.10,sharpe2=.10,mdd=.02,relative=.15,cagr0=-.02,cagr2=-.01,
+                positive=3,lock0=0,lock2=0,lock_mdd=0,lock_cagr=-.02,c2_sharpe=0,c2_mdd=0,robust=6,ci0=0,ci2=0)
+    checks={}
+    for k,t in bounds.items():
+        strict=k in ('lock0','lock2','c2_sharpe','ci0','ci2')
+        v=obs.get(k)
+        ok=v is not None and (operator.gt if strict else operator.ge)(v,t)
+        checks[k]=dict(value=v,threshold=t,op='>' if strict else '>=',passed=ok,
+                       reason='met' if ok else 'undefined' if v is None else 'below requirement')
+    state='HISTORICAL_SUPPORTED'
+    if not all(x['passed'] for x in checks.values()):
+        state='HISTORICAL_UNSUPPORTED'
+    if not all(checks[k]['passed'] for k in minimum):
+        state='DATA_INSUFFICIENT'
+    return dict(engineering_status='PASS',evidence_status=state,checks=checks)
+
+
+def delta(a,b,k='sharpe'):
+    if a[k] is not None and b[k] is not None:
+        return a[k]-b[k]
+
+
+def path_data(b,rows,experiment):
+    rf=experiment['fees'][3]
+    for i,x in enumerate(rows):
+        x.update(index=630+i,day=date.fromordinal(b[629+i][0]).isoformat(),name=experiment['name'],
+                 fold=(i-1)//126+1,rf=rf*x['days']/36500,
+                 ret=x['nav']/x['base']-1 if i else None,
+                 turnover=abs(x['trade'])/x['pre'] if x['trade'] else 0.,
+                 exposure=x['market']/x['nav'],cash_ratio=x['cash']/x['nav'])
+
+
+def summarize(rows,bench,period):
+    def series(key):
+        return [x[key] for x in rows]
+    def count(key):
+        return sum(bool(x[key]) for x in rows)
+    n=len(rows)
+    ref=[bench[x['index']-630]['ret'] for x in rows]
+    m=statistics(series('ret'),series('rf'),ref)
+    m.update(name=rows[0]['name'],period=period,first=rows[0]['day'],last=rows[-1]['day'],
+             annual_turnover=sum(series('turnover'))*252/n,avg_exposure=mean(series('exposure')),
+             median_exposure=median(series('exposure')),cash_weight=mean(series('cash_ratio')),
+             trades=count('trade'),signals=count('signal'),merged=series('signal').count(3),
+             cycles=len({x['cycle'] for x in rows if x['cycle']}),
+             completed=sum(x['completed']>=rows[0]['index'] for x in rows),
+             stage1=sum(bool(s&1) for s in series('signal')),stage2=sum(bool(s&2) for s in series('signal')),
+             open_cycle=rows[-1]['cycle'],liquidation=rows[-1]['liquidation'])
+    for k in ('fee','commission','spread','slippage','interest','finance','turnover','noop','limited',
+              'cancel','buffer','restore','drift','missing'):
+        m[k]=sum(series(k))
+    m['suppressed']=count('suppressed')
+    m['net_cost']=m['fee']+m['finance']-m['interest']
+    m['cost_bp_pa']=m['net_cost']/rows[0]['base']*10000*252/n
+    return m
+
+
+def evaluate(p,experiments,paths,complete):
+    metrics=[]
+    lookup={}
+    for a in experiments:
+        name=a['name']
+        if name not in paths:
+            continue
+        r=paths[name]
+        base=a['side']+'.'+a['cost']+'.'
+        bench=paths[base+'B1']
+        periods={'OOS':r[1:],'locked':r[379:]}
+        periods.update({f'F{i+1}':[r[j-630] for j in f] for i,f in enumerate(folds(p))})
+        for year in sorted({x['day'][:4] for x in r[1:]}):
+            periods[year]=[x for x in r[1:] if x['day'].startswith(year)]
+        for k in (-1,0,1):
+            periods[f'regime{k}']=[x for x in r[1:] if x['regime']==k]
+        periods['low_bull']=[x for x in r[1:] if x['low_bull']]
+        for period,part in periods.items():
+            if not part:
+                continue
+            m=summarize(part,bench,period)
+            if period=='OOS':
+                m.update(initial_fee=r[0]['initial_fee'],initial_notional=r[0]['initial_notional'],
+                         conversion_fee_delta=r[0]['initial_fee']-paths[base+'B0'][0]['initial_fee'])
+            metrics.append(m)
+            lookup[name,period]=m
+    for m in metrics:
+        s,c,a,*_=m['name'].split('.')
+        prefix=f'{s}.{c}.'
+        for arm in ('B0','B1','B2'):
+            b=lookup[prefix+arm,m['period']]
+            m['dCAGR_'+arm]=delta(m,b,'cagr')
+            m['dSharpe_'+arm]=delta(m,b)
+            m['MDD_reduction_'+arm]=delta(b,m,'mdd')
+            if arm=='B0':
+                selected=[x for x in paths[m['name']][1:] if m['first']<=x['day']<=m['last']]
+                if m['period'] in ('OOS','locked'):
+                    for ref in ('B0','B2'):
+                        paired=statistics([x['ret'] for x in selected],[x['rf'] for x in selected],
+                                          [paths[prefix+ref][x['index']-630]['ret'] for x in selected])
+                        for field in ('tracking_error','ir','beta','cor','down_cor','down_n'):
+                            m[field+'_'+ref]=paired[field]
+        m['cash_opportunity']=lookup[prefix+'B1',m['period']]['cumulative']-m['cumulative']
+        m['financing_saved']=lookup[prefix+'B0',m['period']]['finance']-m['finance']
+    gates={}
+    ci={}
+    for s in ('U','L'):
+        prefix=s+'.C1.'
+        primary=prefix+'P0'
+        o=lookup[primary,'OOS']
+        lock=lookup[primary,'locked']
+        c2=lookup[s+'.C2.P0','OOS']
+        b0=lookup[prefix+'B0','OOS']
+        pairs=[lookup[a['name'],'OOS'] for a in experiments if a['side']==s and any(k.startswith('pair_') for k in a['labels'])]
+        main=paths[primary][1:]
+        regimes=Counter(x['regime'] for x in main)
+        samples=[[x['ret'] for x in paths[prefix+arm][1:]] for arm in ('P0',*COMPARISONS)]
+        ci[s]=intervals(samples,[x['rf'] for x in main],p)
+        def lower(k):
+            v=ci[s]['20'][k+'_sharpe']
+            return v[0] if v else None
+        def positive(m):
+            return m['dSharpe_B0'] is not None and m['dSharpe_B0']>0
+        gates[s]=gate(dict(oos=len(main),locked=int(lock['n']),cycles=o['completed'],locked_cycles=lock['completed'],
+                           stage1=o['stage1'],stage2=o['stage2'],trades=o['trades'],regimes=sum(v>=60 for v in regimes.values()),
+                           complete=complete,sharpe0=o['dSharpe_B0'],sharpe2=o['dSharpe_B2'],mdd=o['MDD_reduction_B0'],
+                           relative=o['MDD_reduction_B0']/b0['mdd'] if b0['mdd'] else None,
+                           cagr0=o['dCAGR_B0'],cagr2=o['dCAGR_B2'],
+                           positive=sum(positive(lookup[primary,f'F{i}']) for i in range(1,6)),
+                           lock0=lock['dSharpe_B0'],lock2=lock['dSharpe_B2'],lock_mdd=lock['MDD_reduction_B0'],
+                           lock_cagr=lock['dCAGR_B0'],c2_sharpe=c2['dSharpe_B0'],c2_mdd=c2['MDD_reduction_B0'],
+                           robust=sum(positive(x) and x['MDD_reduction_B0']>=0 and x['dCAGR_B0']>=-.02 for x in pairs),
+                           ci0=lower('B0'),ci2=lower('B2')))
+    return metrics,ci,gates
