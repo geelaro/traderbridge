@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from datetime import date, timedelta
+from heapq import nlargest
 
 from analysis.decision_attribution import decision_attribution_summary
 from api.services.json_values import json_value
@@ -16,17 +17,20 @@ def build_signal_history(
     action: str | None, only_active: bool, limit: int,
 ) -> dict:
     since = (date.today() - timedelta(days=days)).isoformat()
-    rows = cache.query_signals(scan_date=since, symbol=symbol)
+    rows = cache.query_signals(scan_date=since, symbol=symbol, strategy=strategy)
     events = {}
     for row in rows:
-        record = restore_action(row)
-        active = has_action(record)
+        # Pass decoded metadata to the action helpers and reuse it for display.
+        raw = row.get("indicators")
+        try:
+            indicators = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            indicators = {}
+        record = restore_action({**row, "indicators": indicators if isinstance(indicators, dict) else {}})
         resolved = record.get("action") or {
             1: "legacy_buy", -1: "legacy_sell", 0: "hold",
         }.get(row["signal"], "hold")
-        if (strategy and row["strategy"] != strategy
-                or action and resolved != action
-                or only_active and not active):
+        if (action and resolved != action) or (only_active and not has_action(record)):
             continue
         key = (row["symbol"], row["strategy"], row["bar_date"], row["signal"], resolved)
         event = events.get(key)
@@ -49,23 +53,21 @@ def build_signal_history(
             event["latest_id"] = row["id"]
             event["price"] = row["price"]
             event["atr"] = row["atr"]
-            try:
-                indicators = json.loads(row.get("indicators") or "{}")
-            except (TypeError, ValueError):
-                indicators = {}
-            event["indicators"] = indicators if isinstance(indicators, dict) else {}
+            event["indicators"] = record["indicators"]
 
-    ordered = sorted(events.values(), key=lambda item: (
+    # Counts include every matching event. Page only after merging confirmations.
+    matches = events.values()
+    page = nlargest(limit, matches, key=lambda item: (
         item["bar_date"], item["last_confirmed"], item["latest_id"],
-    ), reverse=True)
-    for event in ordered:
+    ))
+    for event in page:
         event["confirmations"] = len(event.pop("_scan_dates"))
     return json_value({
-        "days": days, "event_count": len(ordered),
-        "symbol_count": len({item["symbol"] for item in ordered}),
-        "open_count": sum(item["action"] in ("open_long", "open_short") for item in ordered),
-        "close_count": sum(item["action"] in ("close_long", "close_short") for item in ordered),
-        "items": ordered[:limit],
+        "days": days, "event_count": len(events),
+        "symbol_count": len({item["symbol"] for item in matches}),
+        "open_count": sum(item["action"] in ("open_long", "open_short") for item in matches),
+        "close_count": sum(item["action"] in ("close_long", "close_short") for item in matches),
+        "items": page,
     })
 
 

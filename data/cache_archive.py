@@ -130,13 +130,22 @@ class SignalStore(_CacheBase):
                     )
             return True
 
-
-    def query_signals(self, scan_date: str | None = None, symbol: str | None = None) -> list[dict]:
+    def query_signals(
+        self, scan_date: str | None = None, symbol: str | None = None, *,
+        through: str | None = None, strategy: str | None = None,
+    ) -> list[dict]:
+        """Return signal observations within the inclusive scan-date bounds."""
         query = "SELECT * FROM signal_history WHERE 1=1"
         params = []
         if scan_date:
             query += " AND scan_date >= ?"
             params.append(scan_date)
+        if through:
+            query += " AND scan_date <= ?"
+            params.append(through)
+        if strategy:
+            query += " AND strategy = ?"
+            params.append(strategy)
         if symbol:
             query += " AND symbol = ?"
             params.append(symbol.upper())

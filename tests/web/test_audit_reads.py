@@ -161,3 +161,31 @@ def test_switch_query_work_does_not_grow_with_unrelated_alerts(temp_cache):
                        [(stamp,)] * 5000)
     # Allow small differences between SQLite builds, but no scan of all 5,000 rows.
     assert query_steps() <= before + 10
+
+
+def test_signal_history_filters_before_decoding_and_counts_beyond_page(temp_cache):
+    from api.services.audit import build_signal_history
+
+    today = date.today().isoformat()
+    previous = (date.today() - timedelta(days=1)).isoformat()
+    with temp_cache.write_transaction():
+        for i in range(50):
+            temp_cache.save_signal(today, f"SKIP{i}", "other", previous, 1, 90, 2, '{"unused":1}')
+        temp_cache.save_signal(today, "AAA", "keep", previous, 1, 110, 3, '{"_action":"open_long","n":2}')
+        temp_cache.save_signal(previous, "AAA", "keep", previous, 1, 100, 2, '{"_action":"open_long","n":1}')
+        temp_cache.save_signal(previous, "BBB", "keep", previous, -1, 120, 4, '{"_action":"close_long"}')
+        temp_cache.save_signal(previous, "CCC", "keep", previous, 1, 120, 4, "broken")
+    with patch.object(json, "loads", wraps=json.loads) as decode, reads(temp_cache) as statements:
+        page = build_signal_history(temp_cache, 7, None, "keep", None, True, limit=1)
+    assert len(statements) == 1
+    assert "strategy" in statements[0].split("WHERE")[1] and "'keep'" in statements[0]
+    assert decode.call_count == 4
+    assert page["event_count"] == page["symbol_count"] == 3
+    assert page["open_count"] == page["close_count"] == 1
+    assert len(page["items"]) == 1
+    latest = page["items"][0]
+    assert latest["symbol"] == "AAA" and latest["price"] == 110
+    assert latest["confirmations"] == 2 and latest["indicators"]["n"] == 2
+    assert latest["first_seen"] == previous
+    legacy = build_signal_history(temp_cache, 7, "ccc", "keep", "legacy_buy", True, limit=2)
+    assert legacy["items"][0]["indicators"] == {}

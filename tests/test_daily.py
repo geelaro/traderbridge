@@ -193,3 +193,19 @@ class TestPrintSummary:
         print_summary(results)
         out = capsys.readouterr().out
         assert "AAPL" in out
+
+
+def test_history_limits_both_dates_in_sql(temp_cache, capsys):
+    for day, symbol in [("2025-01-12", "OLD"), ("2025-01-13", "FIRST"),
+                        ("2025-01-15", "LAST"), ("2025-01-16", "FUTURE")]:
+        temp_cache.save_signal(day, symbol, "weekly", day, 1, 10, 1)
+    statements = []
+    temp_cache.conn.set_trace_callback(statements.append)
+    try:
+        show_history(temp_cache, days=3, end=date(2025, 1, 15))
+    finally:
+        temp_cache.conn.set_trace_callback(None)
+    output = capsys.readouterr().out
+    assert "FIRST" in output and "LAST" in output
+    assert "OLD" not in output and "FUTURE" not in output
+    assert any("'2025-01-13'" in sql and "'2025-01-15'" in sql for sql in statements)
