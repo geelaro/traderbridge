@@ -500,9 +500,16 @@ class DataProvider:
 
         # ── Real trading calendar ─────────────────────────────────────
         cal = _get_calendar(market)
+        if cal is not None and last >= expected_last:
+            return not DataProvider._has_internal_gaps(df, market)
         if cal is not None:
-            sessions = cal.sessions_in_range(last + pd.Timedelta(days=1), expected_last)
-            if len(sessions) > 0:
+            try:
+                sessions = cal.sessions_in_range(last + pd.Timedelta(days=1), expected_last)
+                if len(sessions) > 0:
+                    return False
+            except (ValueError, OverflowError):
+                # Exchange calendars have finite coverage. Request the missing
+                # tail instead of discarding cached bars or assuming completeness.
                 return False
         else:
             # ── Fallback: weekday heuristic ───────────────────────────
