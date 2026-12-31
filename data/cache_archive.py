@@ -57,6 +57,21 @@ class AnalysisSnapshotStore(_CacheBase):
         return None
 
 
+def _signal_values(scan_date, symbol, strategy, bar_date, signal, price, atr, indicators=""):
+    return scan_date, symbol.upper(), strategy, bar_date, signal, price, atr, indicators
+
+
+def _insert_signals(db, rows):
+    # Keep each statement below SQLite's legacy 999-parameter limit.
+    for start in range(0, len(rows), 100):
+        batch = rows[start:start + 100]
+        slots = ",".join(["(?,?,?,?,?,?,?,?)"] * len(batch))
+        db.execute(
+            "INSERT INTO signal_history (scan_date,symbol,strategy,bar_date,signal,price,atr,indicators) "
+            f"VALUES {slots}", [value for row in batch for value in row],
+        )
+
+
 class SignalStore(_CacheBase):
     """Signals and atomic daily publication."""
 
@@ -65,35 +80,16 @@ class SignalStore(_CacheBase):
         bar_date: str, signal: int, price: float, atr: float,
         indicators: str = "",
     ):
-        with self._lock:
-            self._save_signal(scan_date, symbol, strategy, bar_date, signal, price, atr, indicators)
-
-    def _save_signal(self, scan_date, symbol, strategy, bar_date, signal, price, atr, indicators=""):
-        self.init_schema()
-        # Check the marker under the same writer lock as the signal change.
-        if not self.conn.in_transaction:
-            self.conn.execute("BEGIN IMMEDIATE")
-        try:
-            if not self.conn.execute(
-                "SELECT 1 FROM market_state_history WHERE scan_date=?", (scan_date,)
-            ).fetchone():
-                self._write_signal(scan_date, symbol, strategy, bar_date, signal, price, atr, indicators)
-            self._commit()
-        except Exception:
-            if not self._batch_mode:
-                self.conn.rollback()
-            raise
-
-    def _write_signal(self, scan_date, symbol, strategy, bar_date, signal, price, atr, indicators=""):
-        self.conn.execute(
-            "DELETE FROM signal_history WHERE scan_date = ? AND symbol = ? AND strategy = ?",
-            [scan_date, symbol.upper(), strategy],
-        )
-        self.conn.execute(
-            "INSERT INTO signal_history (scan_date, symbol, strategy, bar_date, signal, price, atr, indicators) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [scan_date, symbol.upper(), strategy, bar_date, signal, price, atr, indicators],
-        )
+        # A failed replacement must undo its DELETE even inside a larger batch.
+        with self._atomic_write() as db:
+            if self.has_archive(scan_date):
+                return
+            values = _signal_values(scan_date, symbol, strategy, bar_date, signal, price, atr, indicators)
+            db.execute(
+                "DELETE FROM signal_history WHERE scan_date = ? AND symbol = ? AND strategy = ?",
+                values[:3],
+            )
+            _insert_signals(db, [values])
 
     def has_archive(self, day):
         with self._lock:
@@ -105,8 +101,8 @@ class SignalStore(_CacheBase):
     def save_archive(self, day, signals, positions, portfolio, market, *, replace=False):
         """Publish all four datasets together, including explicit empty portfolios."""
         with self._lock:
-            if self._batch_mode:
-                raise RuntimeError("Cannot archive inside a cache batch")
+            if self._batch_mode or self.conn.in_transaction:
+                raise RuntimeError("Cannot archive inside a cache batch or pending transaction")
             self.init_schema()
             with self.conn:
                 self.conn.execute("BEGIN IMMEDIATE")
@@ -114,12 +110,18 @@ class SignalStore(_CacheBase):
                     "SELECT 1 FROM market_state_history WHERE scan_date=?", (day,)
                 ).fetchone():
                     return False
-                # The first publication also supersedes any ad hoc scans.
-                self.conn.execute("DELETE FROM signal_history WHERE scan_date=?", (day,))
+                # The day is replaced in full. Retain the final occurrence of
+                # each key in publication order, including its relative ID order.
+                latest = {}
                 for row in signals:
                     if row["scan_date"] != day:
                         raise ValueError("Signal date does not match archive day")
-                    self._write_signal(**row)
+                    values = _signal_values(**row)
+                    key = values[:3]
+                    latest.pop(key, None)
+                    latest[key] = values
+                self.conn.execute("DELETE FROM signal_history WHERE scan_date=?", (day,))
+                _insert_signals(self.conn, list(latest.values()))
                 stamp = self.conn.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
                 for table, payload in zip(_ARCHIVE_TABLES, (positions, portfolio, market)):
                     self.conn.execute(

@@ -107,3 +107,73 @@ def test_late_price_update_failure_rolls_back_all_chunks_but_not_caller(temp_cac
         assert db.in_transaction
     assert temp_cache.load_metadata("prior") == "keep"
     assert list(temp_cache.load("AAA").Close) == list(ohlcv.Close)
+
+
+def signal(symbol, **values):
+    return dict(dict(scan_date="2026-01-06", symbol=symbol, strategy="weekly", bar_date="2026-01-05",
+                     signal=1, price=10., atr=1.), **values)
+
+
+def test_archive_bulk_replacement_preserves_latest_signal_and_bounded_writes(temp_cache):
+    day = "2026-01-06"
+    rows = [signal(f"S{i:03}") for i in range(250)]
+    rows += [signal("S000", strategy="daily"), signal("s000", price=11., indicators="{}")]
+    temp_cache.save_signal(**signal("OLD"))
+    statements = []
+    temp_cache.conn.set_trace_callback(statements.append)
+    try:
+        assert temp_cache.save_archive(day, rows, {}, {}, {})
+    finally:
+        temp_cache.conn.set_trace_callback(None)
+    stored = temp_cache.query_signals()
+    assert len(stored) == 251
+    assert not temp_cache.query_signals(symbol="OLD")
+    by_strategy = {r["strategy"]: r for r in temp_cache.query_signals(symbol="s000")}
+    assert by_strategy["weekly"]["price"] == 11.
+    assert by_strategy["weekly"]["id"] > by_strategy["daily"]["id"]
+    assert by_strategy["daily"]["indicators"] == ""
+    assert sum("DELETE FROM signal_history" in s for s in statements) == 1
+    assert sum("INSERT INTO signal_history" in s for s in statements) <= 3
+
+
+def test_failed_signal_replacement_inside_batch_preserves_previous_row(temp_cache):
+    temp_cache.save_signal(**signal("AAA"))
+    temp_cache.enable_batch()
+    temp_cache.save_metadata("pending", "ok")
+    with pytest.raises(sqlite3.IntegrityError):
+        temp_cache.save_signal(**signal("aaa", signal=None))
+    temp_cache.commit_batch()
+    assert temp_cache.load_metadata("pending") == "ok"
+    assert [row["price"] for row in temp_cache.query_signals()] == [10.]
+
+
+def test_signal_write_does_not_commit_callers_transaction(temp_cache):
+    temp_cache.init_schema()
+    temp_cache.conn.execute("BEGIN IMMEDIATE")
+    temp_cache.save_signal(**signal("AAA"))
+    assert temp_cache.conn.in_transaction
+    temp_cache.conn.rollback()
+    assert not temp_cache.query_signals()
+
+
+def test_late_archive_failure_preserves_all_previous_data(temp_cache):
+    day = "2026-01-06"
+    temp_cache.save_archive(day, [signal("AAA")], {}, {}, {"version": 1})
+    rows = [signal(f"S{i:03}") for i in range(205)]
+    rows[-1]["signal"] = None
+    with pytest.raises(sqlite3.IntegrityError):
+        temp_cache.save_archive(day, rows, {}, {}, {"version": 2}, replace=True)
+    assert [row["symbol"] for row in temp_cache.query_signals()] == ["AAA"]
+    assert temp_cache.conn.execute("SELECT payload FROM market_state_history").fetchone()[0] == '{"version": 1}'
+
+
+def test_archive_refuses_pending_transaction_without_rolling_it_back(temp_cache):
+    temp_cache.init_schema()
+    db = temp_cache.conn
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("INSERT INTO ohlcv_daily(symbol,date) VALUES ('AAA','2026-01-06')")
+    with pytest.raises(RuntimeError, match="transaction"):
+        temp_cache.save_archive("2026-01-06", [], {}, {}, {})
+    assert db.in_transaction
+    assert temp_cache.date_range("AAA") == ("2026-01-06", "2026-01-06")
+    db.rollback()
