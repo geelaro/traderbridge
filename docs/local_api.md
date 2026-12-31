@@ -20,7 +20,7 @@
 
 ## 启动
 
-在项目根目录运行。使用 Python 3.10、Pipenv 和 Node.js 24。下方命令从源码构建当前 `pios_core 0.22.0`。已安装[兼容 wheel](../native/README.md#独立构建及离线安装) 时可跳过 `install-core`，仍需运行 `check-core`。
+在项目根目录运行。使用 Python 3.10、Pipenv 和 Node.js 24。下方命令从源码构建当前 `pios_core 0.28.2`。已安装[兼容 wheel](../native/README.md#独立构建及离线安装) 时可跳过 `install-core`，仍需运行 `check-core`。
 
 ```bash
 pipenv install --dev

@@ -2,6 +2,14 @@
 
 > [目录索引](../README.md#项目结构) · [启动及接口](local_api.md) · [多空信号](directional_signals.md)
 
+## 全项目架构图
+
+[![工作台、批处理、离线实验、时点档案和交易守护进程的输入、处理与输出](architecture.png)](architecture.svg)
+
+[放大查看 SVG](architecture.svg) · [下载 PNG](architecture.png) · [开发与验收进度](pios/pios-progress.md#当前进度)
+
+从左向右读每一行。工作台与交易守护进程可以分别运行。中间三行均为独立脚本，分别用于日常研究、冻结实验和行情取证。底部列出可复用模块，具体依赖见第二节。
+
 ## 项目定位
 
 TraderBridge 在一套代码库内提供三个相互隔离的入口：本机投资工作台、研究与批处理工具、交易守护进程。它们共用行情和分析模块，但使用不同的记账与执行路径。网页中的真实持仓来自用户登记的流水，策略持仓来自回放，模拟成交不会写入交易守护进程的订单表。
@@ -17,6 +25,9 @@ TraderBridge 在一套代码库内提供三个相互隔离的入口：本机投�
 | `scripts/daily_scan.py` | 扫描、归档、历史查询及动作通知 |
 | `scripts/daily_report.py` | 收盘简报预览及可选飞书发送 |
 | `scripts/optimize.py` | 滚动优化预览及显式更新配置 |
+| [scripts/pios_r18.py](../scripts/pios_r18.py) | A–D 冻结实验、离线验证、结果与重放证据 |
+| [scripts/vix_history.py](../scripts/vix_history.py) | 显式回填 Cboe 历史价格，保留实际批次采集时间 |
+| [scripts/pit_archive.py](../scripts/pit_archive.py) | 手动采集、历史证据抢救、截点查询、回执校验和独立备份 |
 | `live_trader.py` | 交易桥梁，独立运行 |
 | `scripts/` | 周报、诊断、研究及本地手动控制 |
 
@@ -36,6 +47,8 @@ engine/daily_grid.py -> native/daily_grid/ (TBG1)
 scripts/daily_report.py -> api/services/ + utils/notify.py
 scripts/optimize.py -> engine/optimize.py
 scripts/daily_scan.py -> data/ + strategy/ + utils/
+scripts/pios_r18.py -> data/pios_validation_* + analysis/pios_validation.py -> pios_core
+scripts/pit_archive.py -> data/pit_archive.py + data/pit_rescue.py -> pios_core
 live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 ```
 
@@ -48,6 +61,40 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 - [原生计算](../native/README.md)不写账本。Python 负责数据接入和事务，已有收益率分析共用 `analysis/returns.py` 清洗输入。
 - `analysis/` 不依赖 `live/` 或 `broker/`。交易状态由交易层写入，分析快照单独存放。
 - 边界测试见 [核心分层](../tests/test_layer_boundaries.py) 和 [网页接口](../tests/web/test_boundaries.py)。
+
+### 组件之间如何协作
+
+下图按调用方向连接主要模块。前端只通过 HTTP 访问工作台。共享计算模块可以同时接受多个入口的调用，各入口各自负责权限与持久化。
+
+```mermaid
+flowchart TD
+    UI["React / TypeScript"] -->|HTTP| API["FastAPI · 本机访问控制"]
+    API --> Routes["routes · schemas · dependencies"] --> Services["api/services"]
+    Batch["扫描、日报、优化脚本"] --> Services
+    Batch --> Engine["engine · 回测与优化"]
+    Services --> Analysis["analysis · 风险与绩效"]
+    Analysis --> Engine --> Strategy["strategy · 策略信号"]
+    Engine -->|可选子进程| Grid["native/daily_grid"]
+    Services --> Data["data · 行情与持久化"]
+    Engine --> Data
+    Batch --> Data
+    Data --> Utils["utils · 公共工具"]
+    Services --> Py["pios_core · PyO3"]
+    R18["R18 实验编排"] --> Analysis
+    R18 --> Data
+    Analysis --> Py
+    PIT["PIT 采集与抢救"] --> Data
+    Data --> Py
+    Py --> Risk["pios-risk · 风险、研究与时点"]
+    Py --> Sim["pios-execution · 模拟执行"]
+    Risk --> Types["pios-types · 共享类型"]
+    Sim --> Types
+    Daemon["live_trader.py"] --> Strategy
+    Daemon --> Analysis
+    Daemon --> Live["live · 风控与订单管理"]
+    Live --> Data
+    Live --> Broker["broker · 交易适配器"]
+```
 
 ## 三、数据流(从市场到决策)
 
@@ -63,6 +110,19 @@ live_trader.py -> live/ -> broker/ + analysis/ + strategy/ + data/ + utils/
 2. 策略生成指标和信号，`engine/` 执行回测，`analysis/` 提供风险和绩效计算。日常扫描、日报和参数优化分别由独立脚本触发，不是启动交易守护进程的前置服务。
 3. [今日服务](../api/services/today_load.py)复用计算结果和策略回放。正常实例在启动后异步预热，可用 `TRADERBRIDGE_TODAY_WARMUP=0` 关闭。[TodayStore](../api/services/today_store.py) 在主库旁的 `.today-cache/<主库文件名>/` 保存可重建的检查点，不替代账本、风险快照或每日归档。
 4. `live_trader.py` 独立装配交易适配器。正常委托由 `live/order_manager.py` 提交，紧急路径在 `live/kill_switch.py`。本机手动暂停工具使用模拟券商，不提供网页交易入口。
+
+### 研究、行情取证与交易的写入边界
+
+| 路径 | 数据来源 | 允许写入的位置 |
+|---|---|---|
+| 历史价格回填 | Cboe 历史 CSV | `trading_data.db.vix.db` 中的观察版本 |
+| [R18 A–D](pios/r18/README.md) | 指定主库行情列、独立 VIX 观察库、冻结协议或隔离样本 | `output/r18/` 中的研究快照、研究库和验证报告 |
+| [前瞻 PIT](pios/r18/pit-archive.md) | Cboe VIX、Yahoo SPY 的实际响应 | `output/pit/` 中的内容对象、回执链及 `output/pit-backups/` 中的可复核副本 |
+| [历史抢救](../data/pit_rescue.py) | 只读日线、每日归档的指定 VIX 字段、独立观察版本 | `output/pit-history/` 中的旁证快照 |
+| 工作台 | 用户登记的流水、报价、策略回放和研究结果 | 分户账本、自动估值库、主库内手工记录和分析快照等，按各自权限写入 |
+| 交易守护进程 | 行情、策略信号和交易风控状态 | 由交易层写订单、成交及风险状态，适配器由独立进程入口选择 |
+
+**收盘归档与前瞻采集独立运行。** 启动 API 不会启动 PIT 采集。交易日历由 Python 提供，[Rust 选择器](../native/crates/pios-risk/src/pit.rs)按每个交易日的收盘、下一次开盘及查询截点筛选版本。迟到数据不得追溯用于此前决策，缺口中断连续性。历史旁证和前瞻档案均未接入冻结回测。工程进度和数据覆盖情况见[进度书](pios/pios-progress.md#当前进度)。
 
 ### 分户、估值与绩效
 

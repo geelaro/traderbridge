@@ -5,7 +5,7 @@ TraderBridge 是运行在本机的个人投资工作台。它把多券商记账�
 [![CI](https://github.com/geelaro/traderbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/geelaro/traderbridge/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/geelaro/traderbridge/branch/master/graph/badge.svg)](https://codecov.io/gh/geelaro/traderbridge)
 
-[快速开始](#快速开始) · [页面导航](#dashboard) · [本机权限与接口](docs/local_api.md) · [项目结构](#项目结构) · [架构](docs/architecture.md) · [验收进度](docs/pios/pios-progress.md#当前进度)
+[快速开始](#快速开始) · [页面导航](#dashboard) · [本机权限与接口](docs/local_api.md) · [项目结构](#项目结构) · [项目架构图](docs/architecture.svg) · [架构说明](docs/architecture.md) · [验收进度](docs/pios/pios-progress.md#当前进度)
 
 ## 快速开始
 
@@ -22,7 +22,7 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 打开[今日概览](http://127.0.0.1:8000/)或[接口文档](http://127.0.0.1:8000/docs)。请只绑定本机回环地址。首次构建前若已启动 API，构建后需重启才能挂载页面。开发时可另开终端运行 `npm --prefix frontend run dev`，见[开发模式](docs/local_api.md#启动)。
 
-**升级已有工作台**：先备份账本并停止旧 API，再执行上述步骤。当前仓库构建 `pios_core 0.27.0`；只更新 Python 依赖不会更新扩展。检查命令核对接口可用性，不验证账本或计算结果。正常启动默认启用今日预热和[每日收盘归档](#每日收盘归档)。
+**升级已有工作台**：先备份账本并停止旧 API，再执行上述步骤。当前仓库构建 `pios_core 0.28.2`；只更新 Python 依赖不会更新扩展。检查命令核对接口可用性，不验证账本或计算结果。正常启动默认启用今日预热和[每日收盘归档](#每日收盘归档)。
 
 ## Dashboard
 
@@ -133,6 +133,10 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 ## 项目结构
 
+[![TraderBridge 项目总览，五条运行路径与共享模块](docs/architecture.png)](docs/architecture.svg)
+
+点击图片查看矢量原图。网页和交易守护进程独立启动。R18 离线实验读取冻结快照，VIX/SPY 前瞻档案由独立 CLI 手动采集。
+
 [架构说明](docs/architecture.md) · [PIOS 长期开发计划](docs/pios/pios-v1.md) · [开发计划进度书](docs/pios/pios-progress.md) · [项目路线图](docs/ROADMAP.md)
 
 从仓库根目录运行命令。Python 业务包保持平级，网页通过 API 调用业务模块。
@@ -145,6 +149,8 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 | 调整数据处理 | `api/services/` 组合数据，`analysis/` 做纯计算，`data/` 负责行情与 SQLite |
 | 开发策略与回测 | `strategy/` 策略，`engine/` 回测与优化，`utils/` 共享工具 |
 | 日常扫描和交易 | `scripts/daily_scan.py` 扫描；`live_trader.py`、`live/`、`broker/` 独立于网页运行 |
+| 离线实验 | [R18 A–D](docs/pios/r18/README.md) 按冻结协议运行基准、成本与样本外检验 |
+| 时点档案 | [PIT 操作与恢复](docs/pios/r18/pit-archive.md) 记录收件时间、版本与备份，历史旁证独立保存 |
 | 本地工具 | `scripts/` 日报、周报、优化、手动暂停、诊断和研究脚本 |
 | 回归检查 | `pipenv run pytest tests/web -q` 检查看板，`pipenv run pytest -q` 跑全量 |
 
@@ -174,6 +180,10 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 | `trading_data.db` | 行情、策略记录、手工持仓和研究数据。[手工账本备份](docs/local_api.md#手工账本加密备份)不等于整库备份 |
 | `trading_data.db.pios.db` | [多券商分户账本](docs/local_api.md#分户账本加密备份与恢复)，与主库分开备份 |
 | `trading_data.db.pios.db.wealth-auto.db` | [每日估值归档](docs/local_api.md#每日估值归档备份与恢复)，不在分户账本备份内 |
+| `trading_data.db.vix.db` | Cboe 历史观察库，批次回填时间仅证明当时取得数据 |
+| `output/r18/` | 冻结研究快照、独立研究库和复核证据 |
+| `output/pit/`、`output/pit-backups/` | 原始响应、验证事件、回执链及独立副本，另行保留可信链头摘要 |
+| `output/pit-history/` | 只读抢救的历史证据，按内容摘要分目录 |
 | `.trading_data.db.pios.db.owner` | 网页首次设置产生的口令校验文件，需单独保管 |
 
 不要将数据库、WAL/SHM 或口令文件当作构建产物清理。`frontend/dist/` 为前端构建目录，`charts/`、`reports/`、`logs/` 分别存放图表、报告和日志。
