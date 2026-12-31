@@ -187,7 +187,13 @@ npm --prefix frontend run build
 
 [协议与操作](briefing-sync.md) · [接收端测试](../../tests/web/test_briefing_sync.py)。Linux 临时研究库使用合成 JSON 跑通 CLI 预检、确认、跨日补录、重启、确认响应丢失、并发、映射错位、精确基线、冲突拦截、撤销权限和现有 edition API 回读。GitHub 只使用模拟 HTTP。未改手工导入逻辑和页面，未启动调度。
 
-第三阶段增加[可选系统定时任务](../../deploy/briefing-sync/README.md)。Linux Python 3.12 与 pios_core 0.27.0 复跑下列范围，99 项通过、0 跳过、2 条依赖弃用警告。实际 CLI 在隔离库连续两次执行定时写入，两天四期仍为四条。模拟时钟、断网、迟到、缺当期、并发锁及撤销均通过。systemd 257 使用本机测试路径替换模板后通过用户单元语法检查，日历解析对应 UTC 01:00、07:00。未实际启用系统计划任务，Windows、真实只读远端与真实双报仍待验收。
+当前使用[PIOS 后端内置同步](../../deploy/briefing-sync/README.md)。正常部署只启动原后端，已移除试验性的系统定时任务模板。独立线程和跨 worker 互斥锁随 FastAPI 生命周期管理，未改动交易归档。Linux 隔离库实测 FastAPI 启停、双 worker、重启补录、重复时段、权限关闭、确认前撤销、中断等待与凭据隔离。以下命令覆盖原 99 项、后端同步与每日归档，共 124 项通过、0 跳过、2 条依赖弃用警告。Pipenv 锁校验通过。未启用真实后端同步，Windows、真实只读远端与真实双报仍待验收。
+
+```bash
+pipenv run python -m pytest -q tests/web/test_briefing_backend.py tests/web/test_briefing_sync.py tests/web/test_briefings.py tests/web/test_briefing_reviews.py tests/web/test_briefing_preview.py tests/test_briefing_delivery.py tests/test_daily_archive.py
+```
+
+第三阶段曾试验系统定时任务（模板已移除）。Linux Python 3.12 与 pios_core 0.27.0 复跑下列范围，99 项通过、0 跳过、2 条依赖弃用警告。实际 CLI 在隔离库连续两次执行定时写入，两天四期仍为四条。模拟时钟、断网、迟到、缺当期、并发锁及撤销均通过。systemd 257 使用本机测试路径替换模板后通过用户单元语法检查，日历解析对应 UTC 01:00、07:00。未实际启用系统计划任务，Windows、真实只读远端与真实双报仍待验收。
 
 第二阶段在 Linux Python 3.12 以同分支源码离线构建 pios_core 0.27.0，35 个接口检查通过。以下范围复跑 93 项通过、0 跳过，2 条依赖弃用警告。合成待核目录经本地 CLI 和模拟 GitHub 各预检两次，均只报告两期 not_acquired，退出码 1，无研究库及回执写入。模拟请求只下载正式清单，未下载待核正文。已关闭 CLI 常规 HTTP 请求日志。未验证接收器专用只读凭据，真实远端 dry-run、正式双报入库和 Windows 仍待验收。
 

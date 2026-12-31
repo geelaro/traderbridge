@@ -33,7 +33,7 @@ UTF-8 JSON（无 BOM）。每个新加坡业务日一个目录，如 `briefings/
 
 ## 本机配置与运行
 
-仓库根目录执行 `pipenv install --dev`（进程内 FastAPI 客户端使用 httpx）。在源码目录外创建仅本人可读写的配置。先用空的临时目录和合成数据，数据库父目录须存在。Windows 路径可用 C:/Private/ 下的绝对路径。
+仓库根目录执行 `pipenv install`（进程内 FastAPI 客户端使用运行依赖 httpx）。在源码目录外创建仅本人可读写的配置。先用空的临时目录和合成数据，数据库父目录须存在。Windows 路径可用 C:/Private/ 下的绝对路径。
 
 ```json
 {
@@ -75,7 +75,7 @@ briefings/2025-01-02/1400-v1.json pending_baseline PIOS - baseline -
 
 同库 briefing_sources 保存源端元数据与 PIOS 版本，和 research_briefings 在同一事务确认。重复正文复用已有版本，基线不同则拒绝。手工导入继续按获取时间选择晨报。独立的数据库同名后缀 .sync.sqlite 文件保存不可变文件指纹 pins 和每个路径最近一次结果 results。指纹用于检测改写，不代表已完成。断网、关机、进程退出或结果不明后重跑同一命令，先回读正文与基线再决定是否确认。保留两份数据库并一起备份。工作台使用同一 TRADERBRIDGE_DB 时可在 /research/briefings 按日期和版本查看原文。验收时仅使用隔离库。
 
-默认无调度。[Windows 任务计划程序和 Linux systemd 部署](../../deploy/briefing-sync/README.md)提供本机预检、启用、撤销、状态检查和有限补拉。定时触发不代表到期简报已归档。
+[现有 PIOS 后端内置同步](../../deploy/briefing-sync/README.md)默认关闭，支持启动补录、定时拉取和撤销授权，无需安装外部计划任务。定时触发不代表到期简报已归档。
 
 ## 待核区与正式导出的边界
 
