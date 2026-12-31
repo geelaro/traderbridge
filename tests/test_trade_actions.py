@@ -288,3 +288,39 @@ def test_stop_alert_tracks_replayed_cycles_without_weekend_duplicates(monkeypatc
     rows = temp_cache.load_alert_history(alert_type="position_stop")
     assert sorted(row["payload"]["entry_date"] for row in rows) == ["2025-01-01", "2025-01-06"]
     assert all(row["payload"]["price_as_of"] <= "2025-01-07" for row in rows)
+
+
+@pytest.mark.parametrize("strategy", [BothWays(), ShortStop()])
+def test_latest_action_matches_full_replay_on_every_prefix(strategy):
+    from strategy.actions import latest_action
+
+    bars = frame([-1, 0, 0, 1, -1, 0, 1, -1], [100, 90, 96, 102, 97, np.nan, 100, 93])
+    with pytest.raises(ValueError, match="at least one bar"):
+        latest_action(strategy, bars.iloc[:0])
+    for end in range(1, len(bars) + 1):
+        prefix = bars.iloc[:end]
+        expected = replay_actions(strategy, prefix).iloc[-1].to_dict()
+        if pd.isna(expected["entry_index"]):
+            expected["entry_index"] = None
+        assert latest_action(strategy, prefix) == expected
+
+
+def test_latest_action_needs_one_private_copy_and_no_replay_table(monkeypatch):
+    import strategy.actions as actions
+
+    class Stateful(BothWays):
+        calls = 0
+
+        def check_exit(self, *args, **kwargs):
+            self.calls += 1
+            return False, str(self.calls)
+
+    strategy = Stateful()
+    bars = frame([1] + [0] * 100)
+    copies = MagicMock(wraps=actions.deepcopy)
+    monkeypatch.setattr(actions, "deepcopy", copies)
+    monkeypatch.setattr(actions, "pd", MagicMock(DataFrame=MagicMock(side_effect=AssertionError)))
+    result = actions.latest_action(strategy, bars)
+    assert result["action_reason"] == "100"
+    assert strategy.calls == 0
+    copies.assert_called_once_with(strategy)

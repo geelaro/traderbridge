@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 import pandas as pd
 
 from strategy import STRATEGY_MAP
-from strategy.actions import replay_actions
+from strategy.actions import latest_action
 from utils import get_logger
 
 if TYPE_CHECKING:
@@ -199,7 +199,7 @@ class SignalScanner:
                 if df_sig.empty:
                     continue
                 if self.replay_cache is None:
-                    action_state = replay_actions(strategy, df_sig).iloc[-1].to_dict()
+                    action_state = latest_action(strategy, df_sig)
                 else:
                     action_state = self.replay_cache.latest(("signals", symbol, strat_name), strategy, df_sig)
             except Exception:
@@ -302,7 +302,7 @@ class SignalScanner:
 
         idx = -1
         signal = int(df_sig["Signal"].iloc[idx])
-        action_state = replay_actions(ensemble, df_sig).iloc[-1].to_dict()
+        action_state = latest_action(ensemble, df_sig)
         price = float(df_sig["Close"].iloc[idx])
         atr = float(df_sig["ATR"].iloc[idx]) if "ATR" in df_sig.columns else 0
 
