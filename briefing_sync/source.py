@@ -1,24 +1,14 @@
 """Read a local tree or a single immutable snapshot via GitHub GETs."""
 import base64
-import os
 from pathlib import Path
 import re
 
-import httpx
+from briefing_sync.runtime import check, credential
 
 LIMIT = 2_000_000
 
 
-class Rejected(Exception):
-    """Safe diagnostic without raw input."""
-
-
-def check(condition, reason):
-    if not condition:
-        raise Rejected(reason)
-
-
-def snapshot(config, client):
+def snapshot(config, client, *, stopped=lambda: False):
     repo = config.get("repository")
     if repo is None:
         root = Path(config["directory"])
@@ -35,9 +25,11 @@ def snapshot(config, client):
 
     check("directory" not in config and re.fullmatch(r"[\w-]+/[\w.-]+", repo)
           and repo.split("/")[1] not in (".", ".."), "invalid_repository")
-    token = os.environ["BRIEFING_GITHUB_TOKEN"]
+    token = credential("BRIEFING_GITHUB_TOKEN")
+    check(bool(token), "missing_credential")
 
     def get(endpoint):
+        check(not stopped(), "stopped")
         response = client.get(f"https://api.github.com/repos/{repo}{endpoint}",
                               headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
         check(response.status_code == 200, "github_unavailable")

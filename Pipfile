@@ -25,11 +25,11 @@ exchange-calendars = "*"
 statsmodels = "*"
 fastapi = "*"
 uvicorn = "*"
+httpx = "*"
 
 [dev-packages]
 pytest = "*"
 pytest-cov = "*"
-httpx = "*"
 
 [requires]
 python_version = "3.10"

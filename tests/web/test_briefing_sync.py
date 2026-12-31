@@ -319,7 +319,7 @@ def scheduled(env, monkeypatch):
     from datetime import datetime
 
     root, config, db = env
-    settings = dict(json.loads(config.read_text()), schedule_enabled=True, schedule_verified=True)
+    settings = dict(json.loads(config.read_text()), schedule_mode="os", schedule_enabled=True, schedule_verified=True)
     config.write_text(json.dumps(settings))
 
     class Clock:

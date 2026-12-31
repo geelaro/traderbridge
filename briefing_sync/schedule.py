@@ -1,17 +1,15 @@
-"""One OS-triggered run with bounded catch-up. No background service."""
-from contextlib import closing
+"""One shared scheduled pass with bounded catch-up."""
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 import json
-import os
 from pathlib import Path
 import re
-import sqlite3
 import time
 
 import httpx
 
 from api.schemas.briefings import SGT
-from briefing_sync.source import Rejected, check
+from briefing_sync.runtime import Rejected, check, exclusive
 
 
 def due(now, times):
@@ -27,34 +25,29 @@ def due(now, times):
     return {(day.isoformat(), slot) for slot in slots}
 
 
-def run(path, apply, remote, sync):
+def run(path, apply, remote, sync, *, stop=None, backend_config=None):
     config = json.loads(path.read_text("utf-8"))
     check(config.get("schedule_enabled") is True, "schedule_disabled")
+    backend = backend_config is not None
+    check(config.get("schedule_mode") == ("backend" if backend else "os"), "wrong_schedule_mode")
+    if backend:
+        check(config == backend_config and stop is not None, "schedule_changed")
+    stopped = stop.is_set if stop is not None else lambda: False
+    emit = print if not backend else lambda *args, **kwargs: None
     if apply:
         check(config.get("allow_import") is True and config.get("schedule_verified") is True,
               "schedule_not_authorized")
-    directory = os.getenv("CREDENTIALS_DIRECTORY")
-    if directory:
-        for name in ("BRIEFING_OWNER_PASSWORD", "BRIEFING_GITHUB_TOKEN"):
-            secret = Path(directory) / name
-            if secret.is_file():
-                os.environ[name] = secret.read_text("utf-8").rstrip("\r\n")
-
     target = Path(config["database"])
-    lock = target.with_name(target.name + ".schedule.lock")
-    check(target.is_absolute() and not lock.is_symlink(), "invalid_target")
-    # Cross-process OS locks released on exit, even after a crash.
-    with closing(sqlite3.connect(lock, timeout=0)) as guard:
-        try:
-            guard.execute("BEGIN EXCLUSIVE")
-        except sqlite3.OperationalError as exc:
-            if "locked" in str(exc):
-                raise Rejected("already_running") from None
-            raise
+    leadership = nullcontext() if backend else exclusive(target, ".briefing-worker.lock")
+    with leadership, exclusive(target):
         for delay in (0, 300, 900):
             if delay:
-                print("retry_in_seconds", delay, flush=True)
-                time.sleep(delay)
+                emit("retry_in_seconds", delay, flush=True)
+                if stop is None:
+                    time.sleep(delay)
+                else:
+                    stop.wait(delay)
+            check(not stopped(), "stopped")
             check(json.loads(path.read_text("utf-8")) == config, "schedule_changed")
             expected = due(datetime.now(SGT), config.get("pull_times", ["09:00", "15:00"]))
             latest = {}
@@ -67,19 +60,20 @@ def run(path, apply, remote, sync):
                         status in ("archived", "duplicate") and state.get("mapped") is True)
 
             try:
-                result = sync(path, apply, remote, observe=observe, scheduled_config=config)
+                result = sync(path, apply, remote, observe=observe, scheduled_config=config,
+                              stopped=stopped, quiet=backend)
             except (httpx.TransportError, Rejected) as exc:
                 if isinstance(exc, Rejected) and str(exc) not in ("github_unavailable", "empty_source"):
                     raise
-                print("source_unavailable")
+                emit("source_unavailable")
                 result = 2
             if not apply:
-                print("preflight_only")
+                emit("preflight_only")
                 return result
             missing = expected - {key for key, verified in latest.items() if verified}
             if not missing and result != 2:
-                print("due_verified" if not result else "due_verified_other_issues")
+                emit("due_verified" if not result else "due_verified_other_issues")
                 return result
             for day, slot in sorted(missing):
-                print(day, slot, "due_unconfirmed")
+                emit(day, slot, "due_unconfirmed")
         return result or 1
