@@ -150,7 +150,7 @@ def sync(config_path, apply, remote):
             def report(name, status, state=None):
                 nonlocal failed
                 state = state or {}
-                failed |= status not in ("archived", "duplicate", "pending_import", "not_generated")
+                failed |= status not in ("archived", "duplicate", "pending_import", "pending_prior", "not_generated")
                 print(name, status, "PIOS", state.get("version", "-"), "baseline", state.get("baseline", "-"))
                 if apply:
                     authorize()
@@ -177,6 +177,7 @@ def sync(config_path, apply, remote):
                     if any(f.startswith(prefix) and f not in names for f in files):
                         report(day + " " + slot, "unlisted_version")
                         continue
+                    waiting = False
                     for version, digest in enumerate(hashes, 1):
                         name = f"{prefix}{version}.json"
                         try:
@@ -185,7 +186,11 @@ def sync(config_path, apply, remote):
                             check(sha256(raw).hexdigest() == digest, "source_conflict")
                             item = parse(raw, day, slot, version, allowed)
                             pin(name, digest)
+                            if waiting:
+                                report(name, "pending_prior")
+                                continue
                             status, state = reconcile(client, item, apply)
+                            waiting = not apply and not state["mapped"]
                             report(name, status, state)
                         except (Rejected, ValueError, KeyError, TypeError, httpx.HTTPError) as exc:
                             reason = str(exc) if isinstance(exc, Rejected) else (

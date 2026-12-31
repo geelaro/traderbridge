@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import sqlite3
 import json
+from hashlib import sha256
 
 from analysis.briefing_delta import content_digest
 
@@ -72,6 +73,13 @@ def _mapped(db, source_id, version):
     if row and (row["digest"] != row["stored"] or row["baseline"] != row["linked"]
                 or content_digest(row["content"]) != row["digest"]):
         raise SyncConflict("archive_mismatch")
+    if row:
+        meta = json.loads(row["metadata"])
+        if (sha256(json.dumps(meta, sort_keys=True).encode()).hexdigest() != row["fingerprint"]
+                or meta["source_id"] != source_id or meta["source_version"] != version
+                or meta["day"] != row["day"] or meta["slot"] != row["slot"]
+                or meta["content_sha256"] != row["digest"]):
+            raise SyncConflict("archive_mismatch")
     return row
 
 
@@ -101,7 +109,8 @@ def _exact(db, item, state):
                          (item["day"], item["slot"], state["version"])).fetchone()
         if state["baseline"] != baseline or content_digest(row[0]) != item["digest"]:
             raise SyncConflict("source_conflict")
-    return dict(state, baseline=baseline, mapped=bool(existing))
+    return dict(state, baseline=baseline, mapped=bool(existing),
+                reference=morning["fingerprint"] if baseline is not None else None)
 
 
 def _record_source(db, item, state, now):

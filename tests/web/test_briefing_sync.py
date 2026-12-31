@@ -242,3 +242,40 @@ def test_github_retry(env, monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(fake)) as client:
         assert r.sync(config, True, client) == 0
         assert len(rows(db)) == 2
+
+
+def test_confirm_rechecks_mapping(env):
+    root, config, db = env
+    publish(root, [export()])
+    r.sync(config, True, None)
+    with r.local_client(db, lambda: None) as client:
+        token = r.post(client, "/preview", export("14:00"))["token"]
+        # Simulate an inconsistent restore between preview and confirm.
+        with sqlite3.connect(db) as connection:
+            connection.execute("UPDATE briefing_sources SET source_id='unrelated'")
+        with pytest.raises(r.Rejected, match="pending_baseline"):
+            r.post(client, "/confirm", {"token": token})
+    assert len(rows(db)) == 1
+
+
+def test_exit_after_commit(env):
+    root, config, db = env
+    publish(root, [export(), export("14:00")])
+    script = """
+from utils.bootstrap import setup_runtime
+setup_runtime()
+import os, sys
+from briefing_sync import receiver
+original = receiver.post
+def crash(*args):
+    response = original(*args)
+    if args[1] == '/confirm':
+        os._exit(42)
+    return response
+receiver.post = crash
+receiver.main()
+"""
+    assert subprocess.run([sys.executable, "-c", script, config, "--apply"]).returncode == 42
+    assert len(rows(db)) == 1
+    assert r.sync(config, True, None) == 0
+    assert len(rows(db)) == 2
