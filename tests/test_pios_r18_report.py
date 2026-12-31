@@ -99,3 +99,46 @@ def test_M05():
 def test_M06():
     for k in ['cycles','locked_cycles','trades','complete']:
         assert gate(dict(evidence(),**{k:0}))['evidence_status']=='DATA_INSUFFICIENT'
+
+
+def test_W01_actual_windows_and_missing_days():
+    from analysis.pios_validation import periods_for,path_data
+    b=bars()
+    a=matrix(P,HASH)[0]
+    r=replay(b,a)
+    path_data(b,r,a)
+    periods=periods_for(r,P)
+    assert periods['locked']==periods['F4']+periods['F5']
+    assert periods['OOS']==sum((periods['F'+str(i)] for i in range(1,6)),[])
+    assert periods['locked'][0]['index']==1009 and periods['locked'][-1]['index']==1260
+    with pytest.raises(ValueError):
+        periods_for(r[:200]+r[201:],P)
+    with pytest.raises(ValueError):
+        periods_for(r[:200]+r[199:200]+r[201:],P)
+
+
+def test_W05_prefix_replay_and_initial_cost():
+    from analysis.pios_validation import path_data,summarize
+    a=next(x for x in matrix(P,HASH) if x['name']=='L.C1.P0')
+    b=bars()
+    b[755]=(755,1,100000000,100000000,15000000,1,0,0)
+    r=replay(b,a)
+    for group in folds(P):
+        assert replay(b[:group[-1]],a)==r[:group[-1]-629]
+    path_data(b,r,a)
+    assert r[1]['ret']==pytest.approx((r[1]['interest']-r[1]['finance']-r[0]['initial_fee'])/100_000_000_000)
+    for start,end in [(1,631),(1,127),(127,253)]:
+        m=summarize(r[start:end],r,'test')
+        assert m['net_cost']==m['finance']-m['interest']+m['fee']+(r[0]['initial_fee'] if start==1 else 0)
+
+
+def test_M05_all_frozen_boundaries():
+    for k,v in evidence().items():
+        if k in ('complete','oos','locked','cycles','locked_cycles','stage1','stage2','trades','regimes'):
+            assert gate(dict(evidence(),**{k:0}))['evidence_status']=='DATA_INSUFFICIENT'
+        else:
+            assert gate(dict(evidence(),**{k:-1}))['evidence_status']=='HISTORICAL_UNSUPPORTED'
+    assert gate(dict(evidence(),sharpe0=.10,sharpe2=.10,mdd=.02,relative=.15,cagr0=-.02,
+                     cagr2=-.01,lock_cagr=-.02))['evidence_status']=='HISTORICAL_SUPPORTED'
+    for k in ['lock0','lock2','c2_sharpe','ci0','ci2']:
+        assert not gate(dict(evidence(),**{k:0}))['checks'][k]['passed']

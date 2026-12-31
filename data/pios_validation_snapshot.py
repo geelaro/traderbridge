@@ -53,8 +53,19 @@ def safe(path, root=None):
     return p
 
 
+def destination(path):
+    """Never nest a new result under an earlier run, snapshot or fixture."""
+    p=safe(path)
+    for parent in p.parents:
+        if parent==BASE:
+            break
+        if any((parent/name).exists() for name in ('manifest.json','r18.db','fixture.db','fixture.vix.db')):
+            raise ValueError('output overlaps existing research inputs')
+    return p
+
+
 def fresh(path):
-    p = safe(path)
+    p = destination(path)
     p.mkdir(parents=True)
     return p
 
@@ -80,7 +91,14 @@ def sessions():
             for i,o,cl in c.schedule.loc[:END,['open','close']].itertuples()}
 
 
-def latest(rows,cutoff):
+@lru_cache
+def deadlines():
+    cal=sessions()
+    days=list(cal)
+    return {d:(utc(cal[d][1]),utc(cal[n][0])) for d,n in zip(days,days[1:])}
+
+
+def latest(rows,cutoff,strict=False):
     out = {}
     seen = set()
     for d,x,t in rows:
@@ -90,7 +108,12 @@ def latest(rows,cutoff):
         if (d,at) in seen:
             raise ValueError('duplicate VIX version')
         seen.add((d,at))
-        if d not in out or at > utc(out[d][1]):
+        if strict and d in sessions():
+            limits=deadlines().get(d)
+            if not limits or not limits[0]<at<limits[1]:
+                out.setdefault(d,(None,at.isoformat()))
+                continue
+        if d not in out or out[d][0] is None or at > utc(out[d][1]):
             out[d] = x,at.isoformat()
     return out
 
@@ -125,7 +148,11 @@ def inspect_rows(spy,vix,synthetic,strict=False):
             if src not in ('test','futu','sina_us','yahoo_chart','tencent','yahoo','yfinance'):
                 issues.append('UNKNOWN_SOURCE')
             o,h,l,c=map(price,ohlc)
-            if not all([o,h,l,c]) or not 0 <= (volume if volume is not None else -1) < 1e18:
+            if not o:
+                issues.append('INVALID_OPEN')
+            if not isinstance(volume,(int,float)) or not 0<=volume<1e18:
+                issues.append('INVALID_VOLUME')
+            if not all([h,l,c]):
                 issues.append('INVALID')
             if c and h and l and not (Decimal(l)<=min(Decimal(o or c),Decimal(c))<=max(Decimal(o or c),Decimal(c))<=Decimal(h)):
                 issues.append('INVALID_SCALE')
@@ -133,12 +160,12 @@ def inspect_rows(spy,vix,synthetic,strict=False):
                 issues.append('CHECK_SPLIT')
         previous=c
         v,t=vix.get(d,(None,None))
-        if not price(v):
-            issues.append('VIX_INVALID' if d in vix else 'VIX_ABSENT')
-            v=None
-        elif strict and (not nxt or not utc(closing)<utc(t)<utc(nxt)):
+        if strict and t and (not nxt or not utc(closing)<utc(t)<utc(nxt)):
             v=None
             issues.append('LATE')
+        elif not price(v):
+            issues.append('VIX_INVALID' if d in vix else 'VIX_ABSENT')
+            v=None
         rows.append(dict(day=d,expected=1,open=o,high=h,low=l,close=c,volume=volume,source=src,
                          vix=str(v) if v else None,observed=t,vix_source=('fixture' if synthetic else 'Cboe') if t else None,
                          regular_open=opening,regular_close=closing,next_open=nxt,dividend=None,
@@ -164,6 +191,36 @@ def inspect_rows(spy,vix,synthetic,strict=False):
                      folds=[[days[-1261+i] for i in f] for f in p['walk_forward']['folds']])
 
 
+def verify_market(rows,m):
+    """Recheck availability and coverage, even if a manifest was re-hashed."""
+    if m.get('level') not in ('L0','L1'):
+        raise ValueError('unsupported historical level')
+    synthetic=m['level']=='L0'
+    cutoff=utc(m['snapshot_cutoff'])
+    if cutoff>datetime.now(timezone.utc):
+        raise ValueError('future cutoff')
+    strict=m.get('strict_vix',False)
+    spy,vix={},{}
+    for x in rows:
+        d=x['day']
+        t=x.get('observed')
+        if t:
+            if utc(t)>cutoff:
+                raise ValueError('observation after snapshot cutoff')
+            if x.get('vix_source')!=('fixture' if synthetic else 'Cboe'):
+                raise ValueError('VIX source')
+            vix[d]=(x['vix'],t)
+        if 'SPY_DUPLICATE' in x['issue']:
+            spy[d]=None
+        elif 'SPY_ABSENT' not in x['issue']:
+            spy[d]=tuple(x[k] for k in ('open','high','low','close','volume','source'))
+    checked,summary=inspect_rows(spy,vix,synthetic,strict)
+    if checked!=rows or any(summary[k]!=m.get(k) for k in summary if k!='wrong_session'):
+        raise ValueError('market fields or coverage inconsistent')
+    if m.get('calendar')!='XNYS '+xc.__version__ or m.get('dividends')!='unknown':
+        raise ValueError('calendar or dividends mismatch')
+
+
 def stamp(paths):
     return [(p.stat().st_size,p.stat().st_mtime_ns) if p.exists() else None
             for x in paths for p in (x,Path(str(x)+'-wal'))]
@@ -180,7 +237,7 @@ def read(path,sql,start):
         return list(db.execute(sql,(start,END)))
 
 
-def audit(cache_db,vix_db,as_of,output_dir,synthetic=False):
+def audit(cache_db,vix_db,as_of,output_dir,synthetic=False,strict=False):
     protocol()
     if as_of!=END:
         raise ValueError('cutoff')
@@ -196,16 +253,17 @@ def audit(cache_db,vix_db,as_of,output_dir,synthetic=False):
             raise FileNotFoundError(x.name)
         for suffix in ('-wal','-shm','-journal'):
             safe(str(x)+suffix,BASE if synthetic else ROOT)
+    destination(output_dir)
     before=stamp(paths)
     cutoff=datetime.now(timezone.utc)
     spy={}
     for d,*row in read(paths[0],"SELECT date,open,high,low,close,volume,source FROM ohlcv_daily WHERE symbol='SPY' AND date BETWEEN ? AND ? ORDER BY date",'2006-12-29'):
         spy[d]=row if d not in spy else None
     vtime=datetime.now(timezone.utc)
-    v=latest(read(paths[1],"SELECT day,close,observed FROM observations WHERE day BETWEEN ? AND ? ORDER BY day,observed",'1990-01-01'),cutoff)
+    v=latest(read(paths[1],"SELECT day,close,observed FROM observations WHERE day BETWEEN ? AND ? ORDER BY day,observed",'1990-01-01'),cutoff,strict)
     if before!=stamp(paths):
         raise ValueError('source changed')
-    rows,m=inspect_rows(spy,v,synthetic)
+    rows,m=inspect_rows(spy,v,synthetic,strict)
     out=fresh(output_dir)
     raw=encode(rows)
     (out/'market.json').write_bytes(raw)
@@ -214,7 +272,8 @@ def audit(cache_db,vix_db,as_of,output_dir,synthetic=False):
     m.update(snapshot_cutoff=cutoff.isoformat(),vix_read_at=vtime.isoformat(),source_versions=before,
              content_sha256=digest(raw),protocol_hash=HASH,rules_hash=RULES,calendar='XNYS '+xc.__version__,
              timezone='America/New_York',as_of=END,level='L0' if synthetic else 'L1',
-             availability='assumed after close before next open, SPY PIT unavailable',
+             strict_vix=strict,availability=('VIX observed before next open, SPY PIT unavailable' if strict else
+                                             'assumed after close before next open, SPY PIT unavailable'),
              split='cache scale unverified',dividends='unknown',fallback=False,
              commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip())
     m['snapshot_id']=digest(encode(m))

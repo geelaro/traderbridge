@@ -28,6 +28,8 @@ def inputs(snapshot,config):
         raise ValueError('session mismatch')
     if any((x['source']=='test')!=(m['level']=='L0') for x in rows if x['source']):
         raise ValueError('source mismatch')
+    from data.pios_validation_snapshot import verify_market
+    verify_market(rows,m)
     return p,m,rows
 
 
@@ -46,7 +48,7 @@ def calculate(out,p,m,rows,experiments):
     work=[dict(a) for a in experiments]
     main=rows[-1260:]
     paths={}
-    if any(not x['close'] or not x['vix'] or (x['issue'] and (x['open'] or x['issue']!='INVALID')) for x in main):
+    if any(not x['close'] or not x['vix'] or (x['issue'] and (x['open'] or x['issue']!='INVALID_OPEN')) for x in main):
         for a in work:
             if a['status']=='REGISTERED':
                 a['status']='DATA_INSUFFICIENT'
@@ -159,14 +161,14 @@ def build_meta(m,experiments):
 
 def run(snapshot,protocol,output_dir):
     from analysis.pios_validation import matrix
-    from data.pios_validation_snapshot import safe,HASH
+    from data.pios_validation_snapshot import safe,HASH,destination
     from data.pios_validation_runs import execute,status
     from pathlib import Path
     import uuid
     p,m,rows=inputs(snapshot,protocol)
     experiments=matrix(p,HASH)
     meta=build_meta(m,experiments)
-    out=safe(output_dir)
+    out=destination(output_dir)
     if out.is_relative_to(Path(snapshot).absolute().parent):
         raise ValueError('separate output required')
     f=out/'r18.db'
@@ -267,7 +269,9 @@ def main():
             for field in fields.split():
                 sub.add_argument('--'+field,required=True)
             return sub
-        command('audit',audit,'cache-db vix-db as-of output-dir').add_argument('--synthetic',action='store_true')
+        audit_cmd=command('audit',audit,'cache-db vix-db as-of output-dir')
+        audit_cmd.add_argument('--synthetic',action='store_true')
+        audit_cmd.add_argument('--strict',action='store_true',help='Enforce VIX observation deadlines only. No SPY PIT claim.')
         command('run',run,'snapshot protocol output-dir')
         command('status',show,'run-id research-db')
         command('replay',replay,'run-id research-db output-dir')

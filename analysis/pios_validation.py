@@ -148,7 +148,7 @@ def path_data(b,rows,experiment):
                  exposure=x['market']/x['nav'],cash_ratio=x['cash']/x['nav'])
 
 
-def summarize(rows,bench,period):
+def summarize(rows,bench,period,initial_fee=None):
     def series(key):
         return [x[key] for x in rows]
     def count(key):
@@ -168,12 +168,34 @@ def summarize(rows,bench,period):
               'cancel','buffer','restore','drift','missing'):
         m[k]=sum(series(k))
     m['suppressed']=count('suppressed')
-    m['net_cost']=m['fee']+m['finance']-m['interest']
+    # The first return uses pre-charge NAV. Attribute the opening fee to
+    # every diagnostic window containing that return, never to a later fold.
+    m['initial_fee']=(bench[0]['initial_fee'] if initial_fee is None else initial_fee) if rows[0]['index']==631 else 0
+    m['net_cost']=m['initial_fee']+m['fee']+m['finance']-m['interest']
     m['cost_bp_pa']=m['net_cost']/rows[0]['base']*10000*252/n
     return m
 
 
+def periods_for(r,p):
+    wf=p['walk_forward']
+    mark=wf['initial_mark_session']
+    end=p['calendar']['expected_sessions']
+    groups=folds(p)
+    if ([x['index'] for x in r]!=list(range(mark,end+1)) or
+            any(a['day']>=b['day'] or (b['index']>mark+1 and a['nav']!=b['base'])
+                for a,b in zip(r,r[1:])) or
+            [j for group in groups for j in group]!=list(range(mark+1,end+1)) or
+            groups[3]+groups[4]!=list(range(wf['locked'][0],wf['locked'][1]+1)) or
+            wf['folds'][3][:4]!=wf['folds'][4][:4]):
+        raise ValueError('non-contiguous OOS or lock violation')
+    periods={'OOS':r[1:],'locked':r[wf['locked'][0]-mark:]}
+    periods.update({f'F{i+1}':[r[j-mark] for j in g] for i,g in enumerate(groups)})
+    return periods
+
+
 def evaluate(p,experiments,paths,complete):
+    if {a['name'] for a in experiments if a['status']!='NOT_TESTED'}!=set(paths):
+        raise ValueError('incomplete experiment matrix')
     metrics=[]
     lookup={}
     for a in experiments:
@@ -183,8 +205,7 @@ def evaluate(p,experiments,paths,complete):
         r=paths[name]
         base=a['side']+'.'+a['cost']+'.'
         bench=paths[base+'B1']
-        periods={'OOS':r[1:],'locked':r[379:]}
-        periods.update({f'F{i+1}':[r[j-630] for j in f] for i,f in enumerate(folds(p))})
+        periods=periods_for(r,p)
         for year in sorted({x['day'][:4] for x in r[1:]}):
             periods[year]=[x for x in r[1:] if x['day'].startswith(year)]
         for k in (-1,0,1):
@@ -193,7 +214,7 @@ def evaluate(p,experiments,paths,complete):
         for period,part in periods.items():
             if not part:
                 continue
-            m=summarize(part,bench,period)
+            m=summarize(part,bench,period,r[0]['initial_fee'])
             if period=='OOS':
                 m.update(initial_fee=r[0]['initial_fee'],initial_notional=r[0]['initial_notional'],
                          conversion_fee_delta=r[0]['initial_fee']-paths[base+'B0'][0]['initial_fee'])
@@ -228,7 +249,10 @@ def evaluate(p,experiments,paths,complete):
         b0=lookup[prefix+'B0','OOS']
         pairs=[lookup[a['name'],'OOS'] for a in experiments if a['side']==s and any(k.startswith('pair_') for k in a['labels'])]
         main=paths[primary][1:]
-        regimes=Counter(x['regime'] for x in main)
+        if len(pairs)!=p['gate']['total_threshold_pairs']:
+            raise ValueError('missing sensitivity denominator')
+        regimes=Counter(x['regime'] for x in main if x['regime'] in (-1,0,1))
+        eligible=complete and all(not x['cancel'] and not x['missing'] for x in main)
         samples=[[x['ret'] for x in paths[prefix+arm][1:]] for arm in ('P0',*COMPARISONS)]
         ci[s]=intervals(samples,[x['rf'] for x in main],p)
         def lower(k):
@@ -238,7 +262,7 @@ def evaluate(p,experiments,paths,complete):
             return m['dSharpe_B0'] is not None and m['dSharpe_B0']>0
         gates[s]=gate(dict(oos=len(main),locked=int(lock['n']),cycles=o['completed'],locked_cycles=lock['completed'],
                            stage1=o['stage1'],stage2=o['stage2'],trades=o['trades'],regimes=sum(v>=60 for v in regimes.values()),
-                           complete=complete,sharpe0=o['dSharpe_B0'],sharpe2=o['dSharpe_B2'],mdd=o['MDD_reduction_B0'],
+                           complete=eligible,sharpe0=o['dSharpe_B0'],sharpe2=o['dSharpe_B2'],mdd=o['MDD_reduction_B0'],
                            relative=o['MDD_reduction_B0']/b0['mdd'] if b0['mdd'] else None,
                            cagr0=o['dCAGR_B0'],cagr2=o['dCAGR_B2'],
                            positive=sum(positive(lookup[primary,f'F{i}']) for i in range(1,6)),
