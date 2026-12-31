@@ -3,6 +3,14 @@
 from dataclasses import dataclass, fields
 
 
+def gross_exposure(positions: dict) -> float:
+    """Count both signed shorts and longs. Unknown values invalidate the check."""
+    try:
+        return sum(abs(float(p.market_value)) for p in positions.values())
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return float("nan")
+
+
 @dataclass
 class RiskLimits:
     """Safety limits — checked before every order submission."""

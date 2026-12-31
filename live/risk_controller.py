@@ -2,11 +2,13 @@
 
 import json
 from datetime import date, datetime
+from math import isfinite, isinf
 from typing import Dict
 
 from broker import Order, OrderSide
 from live.kill_switch import KillSwitch
 from utils import get_logger
+from utils.risk import gross_exposure
 from utils.sizing import calc_risk_budget_qty
 
 logger = get_logger("live")
@@ -39,6 +41,8 @@ class RiskController:
         self.restore_state()
 
     def init_risk(self, account):
+        if not isfinite(account.total_equity) or account.total_equity <= 0:
+            return
         today = date.today().isoformat()
         if self.risk._date != today:
             self.risk._daily_trade_count = 0
@@ -125,19 +129,16 @@ class RiskController:
         equity = float(getattr(account, "total_equity", 0.0) or 0.0)
         day_start = float(self.risk._day_start_equity or 0.0)
         peak = float(self.risk._peak_equity or 0.0)
-        exposure = sum(
-            float(getattr(position, "market_value", 0.0) or 0.0)
-            for position in (positions or {}).values()
-            if float(getattr(position, "market_value", 0.0) or 0.0) > 0
-        )
+        exposure = gross_exposure(positions or {})
+        valid_equity = isfinite(equity) and equity > 0
         return {
             "as_of": date.today().isoformat(),
-            "equity": round(equity, 2),
+            "equity": round(equity, 2) if isfinite(equity) else None,
             "day_start_equity": round(day_start, 2),
             "peak_equity": round(peak, 2),
-            "daily_pnl_pct": round((equity / day_start - 1) * 100, 2) if day_start > 0 else None,
-            "drawdown_pct": round((equity / peak - 1) * 100, 2) if peak > 0 else None,
-            "exposure_pct": round(exposure / equity * 100, 2) if equity > 0 else 0.0,
+            "daily_pnl_pct": round((equity / day_start - 1) * 100, 2) if valid_equity and day_start > 0 else None,
+            "drawdown_pct": round((equity / peak - 1) * 100, 2) if valid_equity and peak > 0 else None,
+            "exposure_pct": round(exposure / equity * 100, 2) if valid_equity and isfinite(exposure) else None,
             "daily_trade_count": int(self.risk._daily_trade_count),
             "consecutive_losses": int(self.risk._consecutive_losses),
             "limits": {
@@ -166,6 +167,9 @@ class RiskController:
         reason = ""
         if paused:
             reason = "Kill Switch: " + manual["reason"]
+        elif not isfinite(equity) or equity <= 0:
+            paused = True
+            reason = "账户权益无效"
         elif r._day_start_equity > 0 and equity < r._day_start_equity * (1 - r.max_daily_loss_pct):
             loss_pct = (r._day_start_equity - equity) / r._day_start_equity * 100
             paused = True
@@ -178,9 +182,11 @@ class RiskController:
             paused = True
             reason = f"连续亏损熔断 ({r._consecutive_losses}/{r.max_consecutive_losses})"
         elif positions:
-            total_exposure = sum(p.market_value for p in positions.values() if p.market_value > 0)
-            exposure_pct = total_exposure / equity if equity > 0 else 0
-            if exposure_pct > r.max_total_exposure_pct:
+            exposure_pct = gross_exposure(positions) / equity
+            if not isfinite(exposure_pct):
+                paused = True
+                reason = "持仓市值无效"
+            elif exposure_pct > r.max_total_exposure_pct:
                 paused = True
                 reason = f"总敞口超限 ({exposure_pct*100:.1f}% > {r.max_total_exposure_pct*100:.0f}%)"
 
@@ -227,6 +233,15 @@ class RiskController:
             return False
 
         order_value = signal.get("price", 0) * qty
+        if not isfinite(equity) or equity <= 0 or not isfinite(order_value) or order_value <= 0 or qty <= 0:
+            self.cache.log_ops("risk_reject", symbol=signal.get("symbol", ""),
+                               detail="invalid_order_value", level="WARN")
+            return False
+        cash = getattr(account, "available_cash", equity)
+        if not isfinite(cash) or order_value > min(cash, equity * r.max_position_pct):
+            self.cache.log_ops("risk_reject", symbol=signal.get("symbol", ""),
+                               detail="cash_or_position_cap", level="WARN")
+            return False
         if order_value < r.min_order_value:
             self.cache.log_ops("risk_reject", symbol=signal.get("symbol", ""),
                                detail="min_order_value", level="WARN")
@@ -254,7 +269,9 @@ class RiskController:
         *total_equity* (optional) caps the position as a fraction of
         total portfolio value — prevents over-concentration.
         """
-        if price <= 0:
+        if (not all(map(isfinite, (capital, price, total_equity)))
+                or capital < price or price <= 0 or total_equity < 0
+                or (atr is not None and isinf(atr))):
             return 0
 
         r = self.risk
@@ -268,7 +285,7 @@ class RiskController:
 
         ref = total_equity if total_equity > 0 else capital
         max_qty = int(ref * r.max_position_pct / price)
-        return max(1, min(raw_qty, max_qty))
+        return max(0, min(raw_qty, max_qty, int(capital / price)))
 
     def on_trade_filled(self, order: Order):
         r = self.risk

@@ -5,9 +5,11 @@ LiveTrader, keeping the main flow lean.
 """
 
 from dataclasses import dataclass, field
+from math import isfinite
 import re
 from typing import Dict, List, Optional, Tuple
 
+from utils.risk import gross_exposure
 from utils.market_state import (
     MarketRegime, Volatility, MarketState,
     is_trend_strategy, is_mean_reversion_strategy,
@@ -71,11 +73,15 @@ class SignalGate:
         # Exposure cap
         qty = sig.get("_qty", 0)
         price = sig.get("price", 0)
-        if qty > 0 and price > 0 and account is not None:
+        if account is not None and "_qty" in sig:
+            if (not all(map(isfinite, (qty, price, reserved_value)))
+                    or qty <= 0 or price <= 0 or reserved_value < 0):
+                return False, "INVALID_ORDER_VALUE"
             new_value = price * qty
-            current = sum(p.market_value for p in positions.values() if p.market_value > 0)
+            current = gross_exposure(positions)
             equity = getattr(account, "total_equity", 0)
-            if equity <= 0 or current + reserved_value + new_value > equity * self.max_total_exposure_pct:
+            if (not isfinite(equity) or equity <= 0 or not isfinite(current)
+                    or current + reserved_value + new_value > equity * self.max_total_exposure_pct):
                 return False, "EXPOSURE_CAP_EXCEEDED"
 
         return True, ""
