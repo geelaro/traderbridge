@@ -110,3 +110,32 @@ def test_failed_fx_refresh_blocks_exposure_but_allows_closing(tmp_path, monkeypa
     order, = trader.run()
     assert trader.risk_ctrl.trading_paused
     assert order.side == OrderSide.SELL and order.quantity == 10
+
+
+def test_auto_refresh_keeps_current_manual_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "auto.db"))
+    config = tmp_path / "auto.toml"
+    config.write_text('[execution.fx]\nauto=true\nas_of="2001-01-01"\nHKDUSD="2"')
+    trader = LiveTrader(_broker(), config_path=str(config), dry_run=True)
+    query = MagicMock(side_effect=["0.125", None])
+    monkeypatch.setattr("live_trader.direct_usd_quote", query)
+    assert trader._tick_rates(_account())["HKDUSD"] == "0.125"
+    assert "HKDUSD" not in trader._tick_rates(_account())
+    config.write_text(f'[execution.fx]\nauto=true\nas_of="{date.today()}"\nHKDUSD="0.13"')
+    assert trader._tick_rates(_account())["HKDUSD"] == "0.13"
+    assert query.call_count == 2
+
+
+def test_yahoo_direct_rate_requires_exact_pair_currency_and_date(monkeypatch):
+    import time
+    from data import realtime
+
+    session = MagicMock()
+    monkeypatch.setattr(realtime, "_realtime_session", lambda: session)
+    meta = dict(symbol="HKDUSD=X", currency="USD", regularMarketTime=int(time.time()),
+                regularMarketPrice=Decimal("0.125"))
+    for change in ({}, {"symbol": "USDHKD=X"}, {"currency": "HKD"}, {"regularMarketTime": 1},
+                   {"regularMarketTime": int(time.time()) + 600}, {"regularMarketPrice": "NaN"},
+                   {"regularMarketPrice": "-1"}, {"regularMarketPrice": "0.00000000001"}):
+        session.get.return_value.json.return_value = {"chart": {"result": [{"meta": dict(meta, **change)}]}}
+        assert realtime.direct_usd_quote("HKDUSD", str(date.today())) == (None if change else "0.125")

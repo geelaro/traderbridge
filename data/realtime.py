@@ -301,3 +301,35 @@ def _extract_latest_quote(data: dict) -> Optional[float]:
         return _last_close(result["indicators"]["quote"][0]["close"])
     except (KeyError, IndexError, TypeError):
         return None
+
+
+def direct_usd_quote(pair: str, day: str, timeout: float = 3.0) -> str | None:
+    """Read an explicitly identified, same-local-day Yahoo direct FX quote."""
+    from datetime import datetime
+    from decimal import Decimal, InvalidOperation
+
+    if pair not in {"HKDUSD", "CNHUSD"}:
+        raise ValueError("Unsupported direct FX pair")
+    symbol = pair + "=X"
+    try:
+        response = _realtime_session().get(
+            f"https://query2.finance.yahoo.com/v8/finance/chart/{symbol}",
+            params={"interval": "1m", "range": "1d"}, timeout=timeout,
+        )
+        response.raise_for_status()
+        chart = response.json(parse_float=Decimal)["chart"]
+        if chart.get("error"):
+            return None
+        meta = chart["result"][0]["meta"]
+        stamp = meta["regularMarketTime"]
+        if (meta["symbol"] != symbol or meta["currency"] != "USD"
+                or not isinstance(stamp, int) or stamp > time.time()
+                or datetime.fromtimestamp(stamp).date().isoformat() != day):
+            return None
+        quote = Decimal(str(meta["regularMarketPrice"]))
+        if quote.is_finite() and quote > 0 and quote.as_tuple().exponent >= -10 and quote.adjusted() < 20:
+            return format(quote, "f")
+    except (requests.RequestException, InvalidOperation, ValueError, TypeError, KeyError,
+            IndexError, AttributeError, OSError, OverflowError) as exc:
+        logger.warning("FX query failed for %s: %s", pair, type(exc).__name__)
+    return None

@@ -32,6 +32,7 @@ import pandas as pd
 
 from data import DataProvider
 from data.cache import CacheManager
+from data.realtime import direct_usd_quote
 from strategy import STRATEGY_MAP, SIGNAL_LABEL
 from broker import (
     Broker,
@@ -342,7 +343,22 @@ class LiveTrader:
             return {}
         try:
             config = self._load_config(self._config_path)
-            return config.get("execution", {}).get("fx", {})
+            fx = config.get("execution", {}).get("fx", {})
+            if fx.get("auto") is not True or account.currency != "USD":
+                return fx
+            day = date.today().isoformat()
+            rates = dict(fx) if str(fx.get("as_of")) == day else {"as_of": day}
+            for currency in sorted(account.funding):
+                pair = currency + "USD"
+                if currency not in {"HKD", "CNH"} or pair in rates:
+                    continue
+                rate = direct_usd_quote(pair, day)
+                if rate is None:
+                    self.cache.log_ops("fx_unavailable", symbol=pair, detail=day, level="WARN")
+                else:
+                    rates[pair] = rate
+                    self.cache.log_ops("fx_quote", symbol=pair, detail=f"Yahoo {day} {rate}")
+            return rates
         except (OSError, ValueError, AttributeError) as exc:
             logger.warning("无法读取本轮汇率，暂停依赖汇率的开仓: %s", exc)
             return {}
