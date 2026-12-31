@@ -35,6 +35,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(reward_risk, module)?)?;
     module.add_function(wrap_pyfunction!(stress_balance, module)?)?;
     module.add_function(wrap_pyfunction!(original_value, module)?)?;
+    module.add_function(wrap_pyfunction!(usd_value, module)?)?;
     module.add_function(wrap_pyfunction!(size_long, module)?)?;
     module.add_function(wrap_pyfunction!(check_long_band, module)?)?;
     module.add_function(wrap_pyfunction!(replay_long_order, module)?)?;
@@ -285,6 +286,11 @@ fn look_through(
     }
     out.set_item("groups", groups)?;
     Ok(out.unbind())
+}
+
+#[pyfunction]
+fn usd_value(currency: &str, amount: &str, rate: &str) -> PyResult<String> {
+    pios_types::usd_value(currency, amount, rate).map_err(PyValueError::new_err)
 }
 
 #[pyfunction]

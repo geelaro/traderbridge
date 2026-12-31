@@ -7,7 +7,7 @@ import sys
 FEATURES = {
     "持仓与复盘": ("holding_totals", "holding_breakdown", "holding_cycles", "current_holdings",
                   "holding_summary", "intraday_report"),
-    "券商资产": ("broker_portfolio", "account_assets", "currency_assets"),
+    "券商资产": ("broker_portfolio", "account_assets", "currency_assets", "usd_value"),
     "估值与绩效": ("sum_amounts", "portfolio_returns", "return_attribution"),
     "交易核对": ("reconcile_fills", "compare_positions", "compare_fills"),
     "研究与提醒": ("evidence_notices", "sim_notice_runs", "scenario_calibration",
