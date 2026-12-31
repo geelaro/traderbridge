@@ -1,11 +1,24 @@
 """Read a local tree or a single immutable snapshot via GitHub GETs."""
 import base64
+import logging
 from pathlib import Path
 import re
 
-from briefing_sync.runtime import check, credential
+from briefing_sync.runtime import Rejected, check, credential
 
 LIMIT = 2_000_000
+logger = logging.getLogger("briefing_sync")
+
+
+class GitHubReadError(Rejected):
+    """Retain only safe diagnostics and the receiver's retryable error code."""
+
+    def __init__(self, stage, response):
+        super().__init__("github_unavailable")
+        self.stage = stage
+        self.status = response.status_code
+        self.limited = self.status == 429 or (self.status == 403 and (
+            response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers))
 
 
 def snapshot(config, client, *, stopped=lambda: False, token=None):
@@ -29,17 +42,21 @@ def snapshot(config, client, *, stopped=lambda: False, token=None):
         token = credential("BRIEFING_GITHUB_TOKEN")
     check(bool(token), "missing_credential")
 
-    def get(endpoint):
+    def get(stage, endpoint):
         check(not stopped(), "stopped")
         response = client.get(f"https://api.github.com/repos/{repo}{endpoint}",
                               headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
-        check(response.status_code == 200, "github_unavailable")
+        if response.status_code != 200:
+            error = GitHubReadError(stage, response)
+            logger.warning("briefing_sync github_unavailable", extra={
+                "stage": stage, "status": error.status, "rate_limited": error.limited})
+            raise error
         return response.json()
 
-    info = get("")
+    info = get("repository", "")
     check(info["private"] is True and info["full_name"].lower() == repo.lower()
           and info["id"] == config["repository_id"], "unauthorized_repository")
-    tree = get("/git/trees/HEAD?recursive=1")
+    tree = get("tree", "/git/trees/HEAD?recursive=1")
     check(tree["truncated"] is False, "truncated_tree")
     files = {entry["path"]: entry for entry in tree["tree"]
              if entry["path"].startswith("briefings/") and entry["path"].endswith(".json")}
@@ -48,7 +65,7 @@ def snapshot(config, client, *, stopped=lambda: False, token=None):
         entry = files[name]
         check(entry["mode"] == "100644" and entry["size"] <= LIMIT
               and re.fullmatch("[a-f0-9]{40}", entry["sha"]), "invalid_blob")
-        blob = get("/git/blobs/" + entry["sha"])
+        blob = get("blob", "/git/blobs/" + entry["sha"])
         check(blob["encoding"] == "base64" and blob["sha"] == entry["sha"], "invalid_blob")
         data = base64.b64decode(blob["content"].replace("\n", ""), validate=True)
         check(len(data) == entry["size"], "truncated_blob")

@@ -77,7 +77,9 @@ def update(body, header):
     with remote() as client:
         files, _ = source.snapshot(config, client, token=token)
     if body.action == "test":
-        return f"已连接私有仓库，正式目录有 {len(files)} 个 JSON 文件。尚未导入。"
+        editions = sum(bool(re.fullmatch(r"briefings/\d{4}-\d\d-\d\d/(0800|1400)-v[1-9]\d*\.json", f))
+                       for f in files)
+        return f"已连接私有仓库，正式目录有 {editions} 个简报版本文件。测试连接不会导入。"
     check(bool(config["allowed_sources"]), "missing_sources")
     value = dict(config=config, token=token)
     if body.automatic:
@@ -92,6 +94,7 @@ def run(target, state, header, stop=None):
     automatic = stop is not None
     config = state["config"]
     counts = Counter()
+    failure = ""
 
     def current():
         live = vault.load(target).get("config")
@@ -99,6 +102,8 @@ def run(target, state, header, stop=None):
         return live
 
     def receive(*args, observe=None, **kwargs):
+        nonlocal failure
+        failure = ""
         counts.clear()
 
         def record(name, result, item):
@@ -106,7 +111,12 @@ def run(target, state, header, stop=None):
             if observe:
                 observe(name, result, item)
 
-        return receiver.sync(*args, **kwargs, token=state["token"], owner_header=header, observe=record)
+        try:
+            return receiver.sync(*args, **kwargs, token=state["token"], owner_header=header, observe=record)
+        except Rejected as exc:
+            # Scheduled jobs convert retryable failures to a numeric result.
+            failure = reason(exc)
+            raise
 
     try:
         with remote() as client:
@@ -115,7 +125,12 @@ def run(target, state, header, stop=None):
             else:
                 with exclusive(target):
                     code = receive(current, True, client, quiet=True)
-        issue = "到期简报尚未全部确认" if code == 1 else "同步失败，请检查网络和令牌" if code else ""
+        if code == 1 and set(counts) == {"not_acquired"}:
+            issue = f"已连接 GitHub，源端清单有 {counts['not_acquired']} 期尚未取得正式简报（not_acquired），等待发布。"
+        elif code == 1:
+            issue = "到期简报尚未全部确认"
+        else:
+            issue = (failure or "同步失败，请检查网络和令牌") if code else ""
     except Rejected as exc:
         if str(exc) in ("already_running", "schedule_changed", "stopped"):
             raise
@@ -133,6 +148,19 @@ def run(target, state, header, stop=None):
 
 
 def reason(exc):
+    if isinstance(exc, source.GitHubReadError):
+        stage = {"repository": "仓库信息", "tree": "目录", "blob": "文件"}[exc.stage]
+        if exc.limited:
+            hint = "请求受限，请稍后重试"
+        elif exc.status == 401:
+            hint = "请核对令牌是否有效或已过期"
+        elif exc.status == 404 and exc.stage == "repository":
+            hint = "请核对仓库名称以及令牌是否获准访问该私有仓库"
+        elif exc.status in (403, 404):
+            hint = "请核对仓库内容及令牌的 Contents 只读权限"
+        else:
+            hint = "请稍后重试或检查代理"
+        return f"GitHub 读取{stage}失败（HTTP {exc.status}），{hint}"
     return {
         "missing_config": "请先保存配置",
         "missing_credential": "请填写有效的 GitHub 令牌。更换仓库时须重新填写。",

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from api import briefing_scheduler
 from api.main import create_app
 from api.services import briefing_settings as service, briefing_vault as vault
+from briefing_sync.runtime import Rejected, exclusive
 from .test_briefing_sync import URL, env, export, mock_repository, publish, rows
 from .test_briefings import HOST, READER
 
@@ -39,6 +40,103 @@ def test_owner_and_secret_redaction(dashboard):
     assert c.post(PATH, json=BODY, headers={"Origin":""}).status_code == 403
     bad = c.post(PATH, json=dict(BODY, action="save", allowed_sources=["bad"]))
     assert bad.status_code == 422 and TOKEN not in bad.text
+
+
+@pytest.mark.parametrize("status,headers,stage,hint", [
+    (401, {}, "仓库信息", "过期"),
+    (404, {}, "仓库信息", "私有仓库"),
+    (403, {}, "目录", "Contents"),
+    (403, {"X-RateLimit-Remaining": "0"}, "目录", "请求受限"),
+    (429, {}, "目录", "请求受限"),
+    (503, {}, "目录", "稍后重试"),
+])
+def test_github_diagnostics(status, headers, stage, hint, caplog):
+    def respond(request):
+        if stage == "目录" and request.url.path.endswith("/data"):
+            return httpx.Response(200, json=dict(private=True, full_name="org/data", id=42))
+        return httpx.Response(status, headers=headers, text=TOKEN)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(Rejected, match="github_unavailable") as caught:
+            service.source.snapshot(BODY, client, token=TOKEN)
+    message = service.reason(caught.value)
+    assert stage in message and hint in message and str(status) in message
+    assert TOKEN not in message + caplog.text
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
+def test_managed_github_error_after_retries(dashboard, monkeypatch):
+    c, db = dashboard
+    saved = c.post(PATH, json=dict(BODY, action="save", automatic=True))
+    rev = saved.json()["state"]["revision"]
+    requests = []
+
+    def missing(request):
+        requests.append(request.method)
+        return httpx.Response(404, text=TOKEN)
+
+    monkeypatch.setattr(service, "remote", lambda: httpx.Client(transport=httpx.MockTransport(missing)))
+    test = c.post(PATH, json=dict(BODY, action="test", revision=rev, token=""))
+    assert test.status_code == 409 and "HTTP 404" in test.json()["detail"] and TOKEN not in test.text
+    stop = Event()
+    monkeypatch.setattr(stop, "wait", lambda seconds: stop.set() if seconds == 10 else False)
+    briefing_scheduler.managed_worker(stop)
+    last = c.get(PATH).json()["last"]
+    assert last["automatic"] and last["code"] == 2 and last["issue"] == test.json()["detail"]
+    assert requests == ["GET"] * 4 and not db.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
+def test_manifest_alone_is_not_an_edition(dashboard, tmp_path, monkeypatch):
+    c, db = dashboard
+    repo = tmp_path / "upstream"
+    publish(repo, [])
+    config = repo / "config.json"
+    config.write_text('{"directory":"unused"}')
+    transport = mock_repository(repo, config, monkeypatch, [])
+    monkeypatch.setattr(service, "remote", lambda: httpx.Client(transport=transport))
+    result = c.post(PATH, json=dict(BODY, action="test"))
+    assert "0 个简报版本文件" in result.json()["message"]
+    rev = c.post(PATH, json=dict(BODY, action="save")).json()["state"]["revision"]
+    last = c.post(PATH, json=dict(action="sync", revision=rev)).json()["state"]["last"]
+    assert last["code"] == 1 and last["counts"] == {"not_acquired": 2}
+    assert "not_acquired" in last["issue"] and not db.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
+def test_managed_manual_sync_during_backoff(dashboard, monkeypatch):
+    c, db = dashboard
+    saved = c.post(PATH, json=dict(BODY, action="save", automatic=True))
+    rev = saved.json()["state"]["revision"]
+    stop = Event()
+    original = service.receiver.sync
+    passes = []
+
+    def receive(*args, **kwargs):
+        with pytest.raises(Rejected, match="already_running"):
+            with exclusive(db):
+                pass
+        passes.append("scheduled_config" in kwargs)
+        return original(*args, **kwargs)
+
+    def wait(seconds):
+        if seconds == 10:
+            stop.set()
+        elif len(passes) == 1:
+            with pytest.raises(Rejected, match="already_running"):
+                with exclusive(db, ".briefing-worker.lock"):
+                    pass
+            manual = c.post(PATH, json=dict(action="sync", revision=rev))
+            assert manual.json()["state"]["last"]["counts"] == {"duplicate": 2}
+        return stop.is_set()
+
+    monkeypatch.setattr(service.receiver, "sync", receive)
+    monkeypatch.setattr(service.schedule, "due", lambda *_: {("2099-01-01", "08:00")})
+    monkeypatch.setattr(stop, "wait", wait)
+    briefing_scheduler.managed_worker(stop)
+    assert passes == [True, False, True, True]
+    assert len(rows(db)) == 2
+    assert c.get(PATH).json()["last"]["automatic"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows managed scheduler")

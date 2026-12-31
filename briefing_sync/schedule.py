@@ -39,14 +39,18 @@ def run(path, apply, remote, sync, *, stop=None, backend_config=None):
               "schedule_not_authorized")
     target = Path(config["database"])
     leadership = nullcontext() if backend else exclusive(target, ".briefing-worker.lock")
-    with leadership, exclusive(target):
+    # Dashboard jobs already hold the worker lock. Let the owner sync manually
+    # during backoff, but keep every receiver pass exclusive. File jobs retain
+    # their existing full-run lock for CLI coordination.
+    managed = backend and callable(path)
+    with leadership, (nullcontext() if managed else exclusive(target)):
         for delay in (0, 300, 900):
             if delay:
                 emit("retry_in_seconds", delay, flush=True)
                 if stop is None:
                     time.sleep(delay)
                 else:
-                    # Release the sync lock promptly when the owner disables or revises the job.
+                    # Stop promptly when the owner disables or revises the job.
                     for _ in range(delay // 5):
                         if stop.wait(5):
                             break
@@ -64,8 +68,9 @@ def run(path, apply, remote, sync, *, stop=None, backend_config=None):
                         status in ("archived", "duplicate") and state.get("mapped") is True)
 
             try:
-                result = sync(path, apply, remote, observe=observe, scheduled_config=config,
-                              stopped=stopped, quiet=backend)
+                with exclusive(target) if managed else nullcontext():
+                    result = sync(path, apply, remote, observe=observe, scheduled_config=config,
+                                  stopped=stopped, quiet=backend)
             except (httpx.TransportError, Rejected) as exc:
                 if isinstance(exc, Rejected) and str(exc) not in ("github_unavailable", "empty_source"):
                     raise
