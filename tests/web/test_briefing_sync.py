@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import httpx
+import httpx2
 import pytest
 
 from analysis.briefing_delta import content_digest
@@ -110,7 +111,8 @@ def test_invalid(change):
         r.parse(json.dumps(dict(export(), **change)).encode(), DAY, "08:00", 1, [URL])
 
 
-def test_restart(env, monkeypatch):
+@pytest.mark.parametrize("timeout", [httpx.ReadTimeout, httpx2.ReadTimeout])
+def test_restart(env, monkeypatch, timeout):
     root, config, db = env
     publish(root, [export(), export("14:00")])
     original = r.post
@@ -118,7 +120,7 @@ def test_restart(env, monkeypatch):
     def lost(*args):
         result = original(*args)
         if args[1] == "/confirm":
-            raise httpx.ReadTimeout("lost")
+            raise timeout("lost")
         return result
 
     monkeypatch.setattr(r, "post", lost)

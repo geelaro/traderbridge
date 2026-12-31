@@ -11,6 +11,7 @@ import sqlite3
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import httpx
+import httpx2
 from pydantic import ValidationError
 
 from api.access import DashboardAccess
@@ -202,10 +203,12 @@ def sync(config_path, apply, remote, *, observe=None, scheduled_config=None, sto
                             status, state = reconcile(client, item, apply)
                             waiting = not apply and not state["mapped"]
                             report(name, status, state)
-                        except (Rejected, ValueError, KeyError, TypeError, httpx.HTTPError) as exc:
-                            reason = str(exc) if isinstance(exc, Rejected) else (
-                                "retry" if isinstance(exc, httpx.HTTPError) else "invalid_export")
-                            report(name, reason)
+                        except (httpx.HTTPError, httpx2.HTTPError):
+                            # GitHub and the in-process Starlette client use distinct exception types.
+                            report(name, "retry")
+                            break
+                        except (Rejected, ValueError, KeyError, TypeError) as exc:
+                            report(name, str(exc) if isinstance(exc, Rejected) else "invalid_export")
                             break
     return int(failed)
 

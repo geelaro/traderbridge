@@ -26,6 +26,8 @@ statsmodels = "*"
 fastapi = "*"
 uvicorn = "*"
 httpx = "*"
+# Starlette TestClient is also used by the in-process briefing receiver on Python 3.10.
+httpx2 = "==2.14.0"
 
 [dev-packages]
 pytest = "*"

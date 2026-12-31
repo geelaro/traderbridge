@@ -7,7 +7,7 @@ setup_runtime()
 from briefing_sync.receiver import main
 
 # Keep private repository URLs and timestamped HTTP traces out of CLI output.
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("httpcore").setLevel(logging.WARNING)
+for name in ("httpx", "httpcore", "httpx2", "httpcore2"):
+    logging.getLogger(name).setLevel(logging.WARNING)
 
 raise SystemExit(main())
