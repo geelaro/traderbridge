@@ -316,3 +316,31 @@ def test_scan_keeps_frames_only_until_last_use(scanner, mock_provider, synthetic
     assert [row["symbol"] for row in rows] == symbols
     assert live == [("AAPL", set(), set()), ("MSFT", {"AAPL"}, {"AAPL"}), ("NVDA", set(), set())]
     assert not scanner._data_cache and not scanner._weekly_cache
+
+
+@pytest.mark.parametrize("proxy_first", [False, True])
+def test_ensemble_shares_spy_and_excludes_future_proxy_bars(
+    mock_provider, synthetic_ohlcv, temp_cache, monkeypatch, proxy_first,
+):
+    from strategy.ensemble import StrategyEnsemble
+
+    cutoff = "2021-01-03"  # Sunday, with later bars present in the provider response.
+    seen = []
+    calculate = StrategyEnsemble.calculate_indicators
+
+    def observe(self, df, **kwargs):
+        seen.append(self._classifier.df.index[-1])
+        return calculate(self, df, **kwargs)
+
+    monkeypatch.setattr(StrategyEnsemble, "calculate_indicators", observe)
+    items = [{"symbol": "SPY", "active": "weekly_macd"},
+             {"symbol": "AAA", "active": ["weekly_macd", "turtle_trading"]}]
+    if not proxy_first:
+        items.reverse()
+    results = SignalScanner(mock_provider, temp_cache).scan({"watchlist": items}, cutoff)
+    assert seen == [synthetic_ohlcv.loc[:cutoff].index[-1]]
+    assert sum(c.args[0] == "SPY" for c in mock_provider.get_daily.call_args_list) == 1
+    ensemble, = [r for r in results if r["strategy"] == "ensemble"]
+    stored, = temp_cache.query_signals(symbol="AAA")
+    assert ensemble["bar_date"] == stored["bar_date"] == "2021-01-01"
+    assert ensemble["signal"] == stored["signal"]

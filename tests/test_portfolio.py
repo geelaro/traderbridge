@@ -899,3 +899,17 @@ def test_portfolio_releases_signal_frames_after_run(ohlcv, monkeypatch, interrup
         engine.run("2020-01-01", "2021-03-01", provider)
     gc.collect()
     assert refs[0]() is None
+
+
+@pytest.mark.parametrize("missing", [None, "outside"])
+def test_missing_leg_prices_are_shared_only_within_one_run(ohlcv, missing):
+    from unittest.mock import Mock
+
+    provider = Mock()
+    provider.get_daily.side_effect = [None if missing is None else ohlcv.iloc[-1:], ohlcv]
+    engine = PortfolioBacktest([Leg("AAA", "weekly_macd"), Leg("AAA", "turtle_trading")])
+    with pytest.raises(RuntimeError, match="所有标的均无数据"):
+        engine.run("2020-01-01", "2020-12-31", provider)
+    result = engine.run("2020-01-01", "2020-12-31", provider)
+    assert result.equity_history
+    assert provider.get_daily.call_count == 2

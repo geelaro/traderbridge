@@ -279,9 +279,10 @@ class SignalScanner:
         if df is None or df.empty:
             return []
 
-        # Lazy-fetch proxy data once per scan pass
-        if self._proxy_cache is None:
-            self._proxy_cache = self.provider.get_daily("SPY", start=start, end=target_date)
+        proxy = self._read_daily("SPY", start, target_date)
+        if proxy is None:
+            logger.warning("[%s] SPY 代理行情不可用，跳过集成策略", symbol)
+            return []
 
         from strategy.ensemble import StrategyEnsemble
         from strategy import STRATEGY_MAP as _SMAP
@@ -304,7 +305,7 @@ class SignalScanner:
 
         ep = item.get("ensemble_params") or {}
         ensemble = StrategyEnsemble(
-            members=pairs, proxy_df=self._proxy_cache, **ep,
+            members=pairs, proxy_df=proxy, **ep,
         )
         df_sig = ensemble.calculate_indicators(df)
         df_sig = df_sig.loc[df_sig.index <= pd.Timestamp(target_date)]
@@ -343,6 +344,18 @@ class SignalScanner:
             "bar_date": bar_date, "indicators": indicators, "orphan": is_orphan,
         }]
 
+    def _read_daily(self, symbol: str, start: str, end: str) -> Optional[pd.DataFrame]:
+        # The ensemble classifier consumes the last proxy bar. Enforce the
+        # same cutoff even if a provider returns its entire cached series.
+        if symbol == "SPY" and self._proxy_cache is not None:
+            return self._proxy_cache
+        frame = self.provider.get_daily(symbol, start=start, end=end)
+        if frame is not None and not frame.empty:
+            frame = frame.loc[frame.index <= pd.Timestamp(end)]
+        if symbol == "SPY":
+            self._proxy_cache = frame
+        return frame
+
     def _fetch_data(
         self, symbol: str, start: str, end: str
     ) -> Optional[pd.DataFrame]:
@@ -350,17 +363,17 @@ class SignalScanner:
         if symbol not in self._data_cache:
             logger.info("[%s] 请求日线 %s 至 %s", symbol, start, end)
             try:
-                frame = self.provider.get_daily(symbol, start=start, end=end)
+                frame = self._read_daily(symbol, start, end)
             except Exception:
                 logger.exception("[%s] 读取日线失败，跳过该标的", symbol)
                 frame = None
             else:
-                if frame is not None and not frame.empty:
-                    frame = frame.loc[frame.index <= pd.Timestamp(end)]
                 if frame is None or frame.empty:
                     logger.warning("[%s] %s 至 %s 行情为空，跳过该标的", symbol, start, end)
                     frame = None
                 else:
+                    if symbol == "SPY":
+                        frame = frame.copy()  # Keep the proxy private from strategy callbacks.
                     logger.info("[%s] 读取 %d 根日线，最新交易日 %s",
                                 symbol, len(frame), frame.index[-1].date())
             self._data_cache[symbol] = frame
