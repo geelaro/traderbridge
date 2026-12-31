@@ -301,7 +301,7 @@ pipenv run python scripts/kill_switch.py status
 pipenv run python scripts/kill_switch.py preview --reason "本地演练"
 ```
 
-`trigger` 和 `reset` 需要原因与交互确认，会修改共享暂停状态。详情见[操作说明](docs/local_api.md)。
+`trigger` 和 `reset` 需要原因与交互确认，会修改共享暂停状态。暂停生效后守护进程拒绝新的开仓请求。**暂停不会撤销此前已登记或发出的委托**，恢复前请核对未决委托、成交和持仓。详情见[操作说明](docs/local_api.md)。
 
 VIX 和回撤只用于风险分析，不自动触发 Kill Switch。
 
@@ -596,4 +596,6 @@ proxy_symbol = "SPY"
 
 收到「未决委托回报异常」时，先核对券商订单号、标的、方向、原始委托数量与累计成交数量。部分成交后，`order_log.qty` 保存累计成交数量，`risk_state` 的 `pending_order_qty:<券商名>` 保存原始委托数量。撤单请求被接受后，守护进程仍会等券商确认最终状态。收到一致的终态回报后，系统自动对账并清除未决标记。详见[交易风控与委托恢复](docs/architecture.md#order-recovery)。
 
-本机演练可用 `pipenv run python live_trader.py --broker mock --dry-run`。这是独立的命令行入口，仍可能读取行情和记录日志。新增券商适配器需实现 `broker/base.py` 中的 `Broker` 接口，不要从网页路由调用。
+本机演练可用 `pipenv run python live_trader.py --broker mock --dry-run`。请保留 `--dry-run`，单独使用 `--broker mock` 仍会写入持久化交易状态。演练从当前风控计数和持仓成本开始，模拟成交、盈亏和决策记录只保留在本次会话的内存中。演练仍会读写行情缓存、检查共享手动暂停状态并记录日志。启用 `--notify` 仍可能发送通知。
+
+富途港股请使用带市场前缀的代码，如 `HK.00700`。行情、持仓、平仓和回报使用相同标识。已有的无前缀记录请按券商原始回报核实市场。新增券商适配器需实现 `broker/base.py` 中的 `Broker` 接口，不要从网页路由调用。

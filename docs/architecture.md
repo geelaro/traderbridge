@@ -115,6 +115,10 @@ live_trader.py -> strategy/signal_scanner.py + strategy/signal_gate.py
 
 [信号门控](../strategy/signal_gate.py)、[风控控制器](../live/risk_controller.py)和监控快照按持仓市值绝对值合计总敞口。生成同一批买单时，已分配的金额占用本批剩余额度。仓位受风险预算、可用现金和单标的上限约束，不足一股时跳过。每次提交开仓单前用当前账户快照复核，异常权益或持仓市值会阻止新开仓，平仓和空头回补保留独立路径。
 
+[本机演练](../live_trader.py)使用 `--dry-run` 时，[缓存管理器](../data/cache.py)在同一读事务中复制风控计数、权益基准、暂停信息和持仓成本，交给独立的内存数据库。每个交易器实例独立累计模拟结果，不恢复正式未决委托。行情缓存仍共享，每次全局风控检查都读取共享手动暂停状态。
+
+[手动暂停](../live/kill_switch.py)先用 SQLite 写事务核对并更新开关状态，提交后再读取持仓、发起平仓。并发触发只有一个调用方能取得执行权。开仓请求在登记委托意图的同一写事务中复查开关。行情扫描期间不持有跨请求的批量写事务。暂停前已登记的委托仍需对账，暂停后保留平仓和空头回补路径。若触发后进程中断，手动核实券商记录后再重置开关。
+
 [订单管理器](../live/order_manager.py)按券商名称维护一笔未决委托。SQLite 写事务只覆盖本地核对和持久化，提交、查询、等待、撤单和获取账户快照都在事务外进行。
 
 | 阶段 | 本地状态和恢复方式 |
@@ -125,7 +129,7 @@ live_trader.py -> strategy/signal_scanner.py + strategy/signal_gate.py
 | 超时 | 轮询等待使用单调时钟。查询耗时占用等待预算，已开始的券商调用可能超过预算。撤单后再查一次，未确认终态则下轮继续对账。 |
 | 终态 | 在同一事务写入最终成交、更新风控并清空未决标记。部分成交后撤单按实际成交量记账。事务失败后恢复内存状态，下次对账可重试。 |
 
-离线检查覆盖[风控边界](../tests/test_risk_controller.py)、[中断恢复](../tests/test_order_manager.py)和[富途模拟回报](../tests/test_futu.py)。
+离线检查覆盖[演练隔离](../tests/test_live.py)、[并发暂停与恢复](../tests/test_kill_switch.py)、[风控边界](../tests/test_risk_controller.py)、[中断恢复](../tests/test_order_manager.py)和[富途模拟回报](../tests/test_futu.py)。
 
 #### 行情缓存与补缺
 
