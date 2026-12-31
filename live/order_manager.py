@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from broker import Order, OrderSide, OrderStatus, OrderType
 from data.asset_catalog import indicator_only
+from live.account_scope import PendingOrders, broker_scope
 from live.kill_switch import KillSwitch
 from utils import get_logger
 
@@ -207,13 +208,15 @@ class OrderManager:
         return orders
 
     @property
-    def _pending_key(self):
-        return "pending_order:" + self.broker.name
-
-    @property
-    def _quantity_key(self):
-        # order_log.qty holds cumulative fills once a partial report arrives.
-        return "pending_order_qty:" + self.broker.name
+    def store(self):
+        scope = broker_scope(self.broker)
+        if scope is None:
+            if isinstance(getattr(self.broker, "trading_accounts", None), dict):
+                raise RuntimeError("券商账户尚未初始化，禁止提交与对账")
+            return PendingOrders(self.cache, self.broker.name)
+        if scope != self.risk_ctrl.scope:
+            raise RuntimeError("券商账户发生变化，请重新初始化风控")
+        return PendingOrders(self.cache, self.broker.name, portfolio=scope.name, members=scope.members)
 
     def _reserve(self, order, pending, qty, price, status, *, opening=False):
         with self.cache.write_transaction():
@@ -221,15 +224,11 @@ class OrderManager:
             # for an existing order must still be recorded while paused.
             if opening and KillSwitch.read_state(self.cache)["active"]:
                 raise EntryPaused("手动暂停已生效，停止开仓")
-            if self.cache.load_risk_state(self._pending_key):
+            store = self.store
+            if store.pending():
                 raise RuntimeError("未决委托尚未核实，禁止重复提交")
-            self.cache.conn.execute(
-                "INSERT INTO order_log VALUES (?,?,?,?,?,?,?)",
-                (pending, order.symbol, order.side.value, qty, price, status.value, order.created_at),
-            )
-            self.cache.save_risk_state_many({
-                self._pending_key: pending, self._quantity_key: str(order.quantity),
-            })
+            store.insert(pending, order.symbol, order.side.value, qty, price, status.value, order.created_at)
+            store.reserve(pending, order.quantity)
 
     def submit_and_wait(self, order: Order, *, position_qty: int = 0) -> Order:
         if indicator_only(order.symbol):
@@ -245,20 +244,16 @@ class OrderManager:
             with self.cache.write_transaction():
                 rowid, symbol, previous = self._match(intent, result)
                 if (not result.order_id.strip() or result.order_id.startswith("intent:")
-                        or self._active_rows(result.order_id)):
+                        or self.store.active_rows(result.order_id)):
                     raise _InvalidReport("券商委托编号无效或重复")
                 status, qty, price = OrderStatus.SUBMITTED, result.quantity, result.price
                 if result.status not in TERMINAL:
                     result = _validated_report(result, symbol, previous)
                     if result.status == OrderStatus.PARTIAL:
                         status, qty, price = result.status, result.filled_qty, result.avg_fill_price
-                updated = self.cache.conn.execute(
-                    "UPDATE order_log SET order_id=?, status=?, qty=?, price=? WHERE rowid=?",
-                    (result.order_id, status.value, qty, price, rowid),
-                )
-                if updated.rowcount != 1:
-                    raise _InvalidReport("未能确认委托回执")
-                self.cache.save_risk_state(self._pending_key, result.order_id)
+                store = self.store
+                store.acknowledge(rowid, result.order_id, status.value, qty, price)
+                self.cache.save_risk_state(store.pending_key, result.order_id)
         elif result.status not in TERMINAL:
             logger.warning("未收到委托编号，暂停提交，请人工核对: %s %s", order.symbol, intent)
             return result
@@ -280,10 +275,10 @@ class OrderManager:
                 break
 
         # A cancellation acknowledgement is not a final execution report.
-        if self.cache.load_risk_state(self._pending_key) != pending:
+        if self.store.pending() != pending:
             raise _InvalidReport("未决委托已变化，停止撤单")
         try:
-            accepted = self.broker.cancel_order(pending)
+            accepted = self.broker.cancel_order(pending, **self._route(pending))
         except Exception:
             logger.warning("撤单请求异常: %s", pending, exc_info=True)
             accepted = False
@@ -295,29 +290,32 @@ class OrderManager:
         logger.warning("撤单终态待核实: %s %s accepted=%s", order.symbol, pending, accepted)
         return result
 
+    def _route(self, order_id):
+        store = self.store
+        if not store.member_keys:
+            return {}
+        rows = store.active_rows(order_id)
+        if len(rows) != 1:
+            raise _InvalidReport("无法确定未决委托的账户和市场")
+        return {"symbol": rows[0][1]}
+
     def _query(self, order_id):
         try:
-            return self.broker.get_order(order_id)
+            return self.broker.get_order(order_id, **self._route(order_id))
         except Exception:
             logger.warning("委托状态查询失败: %s", order_id, exc_info=True)
             return None
 
-    def _active_rows(self, pending):
-        return self.cache.conn.execute(
-            "SELECT rowid, symbol, side, status, qty FROM order_log "
-            "WHERE order_id=? AND status IN (?,?,?) LIMIT 2",
-            (pending, OrderStatus.PENDING.value, OrderStatus.SUBMITTED.value, OrderStatus.PARTIAL.value),
-        ).fetchall()
-
     def _match(self, pending, order):
         """Validate against the original request inside the writer transaction."""
-        if self.cache.load_risk_state(self._pending_key) != pending:
+        store = self.store
+        if store.pending() != pending:
             raise _InvalidReport("未决委托已变化，请重新核对")
-        rows = self._active_rows(pending)
+        rows = store.active_rows(pending)
         if len(rows) != 1:
             raise _InvalidReport("未决委托日志缺失或重复")
         rowid, symbol, side, status, qty = rows[0]
-        requested = self.cache.load_risk_state(self._quantity_key)
+        requested = self.cache.load_risk_state(store.quantity_key)
         # Older installations only retained the request size before partial fills.
         previous = qty if status == OrderStatus.PARTIAL else 0
         expected = int(requested) if requested else (qty if status != OrderStatus.PARTIAL else 0)
@@ -337,19 +335,13 @@ class OrderManager:
                 order = _validated_report(order, symbol, previous)
                 if order.status not in TERMINAL and order.filled_qty == previous:
                     return order
-                updated = self.cache.conn.execute(
-                    "UPDATE order_log SET status=?, qty=?, price=? WHERE rowid=?",
-                    (order.status.value, order.filled_qty, order.avg_fill_price, rowid),
-                )
-                if updated.rowcount != 1:
-                    raise _InvalidReport("未能更新未决委托日志")
+                self.store.update(rowid, order.status.value, order.filled_qty, order.avg_fill_price)
                 if order.status in TERMINAL:
                     if order.filled_qty:
                         if account is not None:
                             self.risk_ctrl.init_risk(account)
                         self.risk_ctrl.on_trade_filled(order)
-                    self.cache.save_risk_state(self._pending_key, "")
-                    self.cache.save_risk_state(self._quantity_key, "")
+                    self.store.clear()
                 return order
         except _InvalidReport:
             raise
@@ -360,7 +352,11 @@ class OrderManager:
 
     def reconcile(self) -> bool:
         """Do not duplicate an unresolved order on the next tick or restart."""
-        order_id = self.cache.load_risk_state(self._pending_key)
+        try:
+            order_id = self.store.pending()
+        except RuntimeError as exc:
+            logger.warning("暂停委托恢复: %s", exc)
+            return False
         if not order_id:
             return True
         if order_id.startswith("intent:"):
@@ -385,14 +381,9 @@ class OrderManager:
         slippage = (order.avg_fill_price - signal_price) / signal_price
         self.cache.log_ops("slippage", symbol=order.symbol,
                            detail=f"{slippage*100:+.2f}%", value=slippage*100)
-        self.cache.init_schema()
-        self.cache.conn.execute(
-            "INSERT INTO slippage_log VALUES (?,?,?,?,?,?,?)",
-            [order.order_id, order.symbol, order.side.value,
-             signal_price, order.avg_fill_price, round(slippage * 100, 4),
-             order.created_at],
-        )
-        self.cache._commit()
+        with self.cache.write_transaction():
+            self.store.slippage(order.order_id, order.symbol, order.side.value, signal_price,
+                                order.avg_fill_price, round(slippage * 100, 4), order.created_at)
 
     def log_order(self, order: Order):
         if order.status not in TERMINAL:
@@ -400,14 +391,9 @@ class OrderManager:
                 raise ValueError("未决委托缺少编号")
             self._reserve(order, order.order_id, order.filled_qty, order.avg_fill_price, order.status)
             return
-        self.cache.init_schema()
-        self.cache.conn.execute(
-            "INSERT INTO order_log VALUES (?,?,?,?,?,?,?)",
-            [order.order_id, order.symbol, order.side.value,
-             order.filled_qty, order.avg_fill_price,
-             order.status.value, order.created_at],
-        )
-        self.cache._commit()
+        with self.cache.write_transaction():
+            self.store.insert(order.order_id, order.symbol, order.side.value, order.filled_qty,
+                              order.avg_fill_price, order.status.value, order.created_at)
 
     @staticmethod
     def print_order(order: Order):

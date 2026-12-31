@@ -482,3 +482,33 @@ class StateStore(_CacheBase):
             rows = self.conn.execute(query, params).fetchall()
         return [dict(zip(["symbol","side","qty","entry_price","exit_price",
                          "pnl","pnl_pct","exit_date","order_id"], row)) for row in rows]
+
+
+class AccountEntries:
+    """Account-specific entry prices and trade records."""
+
+    def __init__(self, cache, scope):
+        self.cache = cache
+        self.scope = scope
+
+    def load_all_entry_prices(self):
+        with self.cache._read_snapshot() as db:
+            rows = db.execute(
+                "SELECT symbol, price, entry_date FROM account_entry_prices WHERE scope=?", (self.scope,),
+            )
+            return {symbol: (price, day) for symbol, price, day in rows}
+
+    def save_entry_price(self, symbol, price, day):
+        with self.cache._atomic_write() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO account_entry_prices (scope,symbol,price,entry_date) VALUES (?,?,?,?)",
+                (self.scope, symbol.upper(), price, day),
+            )
+
+    def delete_entry_price(self, symbol):
+        with self.cache._atomic_write() as db:
+            db.execute("DELETE FROM account_entry_prices WHERE scope=? AND symbol=?",
+                       (self.scope, symbol.upper()))
+
+    def save_trade_pnl(self, symbol, side, qty, entry, price, day, order_id):
+        self.cache.save_trade_pnl(symbol, side, qty, entry, price, day, self.scope + ":" + order_id)

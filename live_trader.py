@@ -172,6 +172,8 @@ class LiveTrader:
                 f"{self.broker.name} broker warmup failed; refusing to trade on incomplete state"
             )
 
+        self.risk_ctrl.bind_accounts()
+
         # 2. Prime market prices before broker snapshots.  Some broker
         # adapters compute position market value from last_prices.
         self._refresh_market_prices()

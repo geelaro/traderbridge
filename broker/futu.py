@@ -183,6 +183,7 @@ class FutuBroker(Broker):
         for ctx in self._trade_ctxs.values():
             ctx.close()
         self._trade_ctxs.clear()
+        self._acc_ids.clear()
 
     def __del__(self):
         try:
@@ -258,6 +259,10 @@ class FutuBroker(Broker):
     # ------------------------------------------------------------------
     # Account
     # ------------------------------------------------------------------
+
+    @property
+    def trading_accounts(self):
+        return {str(m): self._acc_id_for(m) for m in self._trade_ctxs}
 
     def warmup(self, symbols: List[str]) -> bool:
         """Pre-create trade contexts for the markets of given symbols.
@@ -475,9 +480,15 @@ class FutuBroker(Broker):
 
         return order
 
-    def cancel_order(self, order_id: str) -> bool:
+    def _order_contexts(self, symbol):
+        if symbol is None:
+            return list(self._trade_ctxs.items())
+        market = _to_market(symbol)
+        return [(market, self._trade_ctxs.get(market))]
+
+    def cancel_order(self, order_id: str, *, symbol=None) -> bool:
         """Cancel a pending order."""
-        for market, ctx in list(self._trade_ctxs.items()):
+        for market, ctx in self._order_contexts(symbol):
             if ctx is None:
                 continue
             try:
@@ -493,9 +504,9 @@ class FutuBroker(Broker):
                 continue
         return False
 
-    def get_order(self, order_id: str) -> Optional[Order]:
+    def get_order(self, order_id: str, *, symbol=None) -> Optional[Order]:
         """Query order status from Futu."""
-        for market, ctx in list(self._trade_ctxs.items()):
+        for market, ctx in self._order_contexts(symbol):
             if ctx is None:
                 continue
             try:

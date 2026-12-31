@@ -50,6 +50,10 @@ _SCHEMA_DDL = [
         price      REAL NOT NULL,
         entry_date TEXT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS account_entry_prices (
+        scope TEXT NOT NULL, symbol TEXT NOT NULL, price REAL NOT NULL,
+        entry_date TEXT NOT NULL, PRIMARY KEY (scope, symbol)
+    )""",
     """CREATE TABLE IF NOT EXISTS order_log (
         order_id   TEXT,
         symbol     TEXT,

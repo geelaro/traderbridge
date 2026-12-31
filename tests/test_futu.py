@@ -158,6 +158,27 @@ class TestFutuBrokerInterface:
             assert query.call_args.kwargs["trd_env"] == TrdEnv.SIMULATE
             assert query.call_args.kwargs["acc_id"] == 123
 
+    def test_recovery_routes_by_logged_symbol_not_first_matching_id(self):
+        import pandas as pd
+        from broker.middleware import RetryingBroker
+
+        broker = FutuBroker()
+        us, hk = MagicMock(), MagicMock()
+        broker._trade_ctxs.update({TrdMarket.US: us, TrdMarket.HK: hk})
+        broker._acc_ids.update({TrdMarket.US: 101, TrdMarket.HK: 202})
+        hk.order_list_query.return_value = (0, pd.DataFrame([dict(
+            code="HK.00700", qty=10, trd_side=TrdSide.BUY, order_id="same-id",
+        )]))
+        hk.modify_order.return_value = (0, None)
+        adapter = RetryingBroker(broker)
+        assert adapter.get_order("same-id", symbol="HK.00700").symbol == "HK.00700"
+        assert adapter.cancel_order("same-id", symbol="HK.00700")
+        us.order_list_query.assert_not_called()
+        us.modify_order.assert_not_called()
+        assert hk.modify_order.call_args.kwargs["acc_id"] == 202
+        broker.disconnect()
+        assert not adapter.trading_accounts and not broker._acc_ids
+
     def test_current_orders_require_one_matching_id_and_known_side(self):
         import pandas as pd
         from broker.middleware import RetryingBroker

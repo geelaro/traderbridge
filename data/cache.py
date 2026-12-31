@@ -78,11 +78,15 @@ class CacheManager(OhlcvCache, StateStore, AnalysisSnapshotStore, MetadataStore,
                 source.execute(
                     "SELECT key, value FROM risk_state WHERE key IN "
                     "('date','day_start_equity','peak_equity','daily_trade_count',"
-                    "'consecutive_losses','trading_paused','pause_reason')"
+                    "'consecutive_losses','trading_paused','pause_reason') OR key LIKE 'portfolio:%'"
                 ),
             )
             preview.conn.executemany(
                 "INSERT INTO entry_prices (symbol, price, entry_date) VALUES (?, ?, ?)",
                 source.execute("SELECT symbol, price, entry_date FROM entry_prices"),
+            )
+            preview.conn.executemany(
+                "INSERT INTO account_entry_prices (scope, symbol, price, entry_date) VALUES (?, ?, ?, ?)",
+                source.execute("SELECT scope, symbol, price, entry_date FROM account_entry_prices"),
             )
         return preview
