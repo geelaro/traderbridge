@@ -87,6 +87,7 @@ class LiveTrader:
     ):
         self.broker = broker
         self.dry_run = dry_run
+        self.incident = ""
         self._config_path = Path(config_path).resolve()
         self.config = self._load_config(config_path)
         # Market data and the manual stop remain shared. Preview fills, alerts
@@ -154,10 +155,24 @@ class LiveTrader:
         if target_date is None:
             target_date = date.today().isoformat()
 
+        self.incident = ""
         try:
             return self._run_cycle(target_date)
+        except Exception as exc:
+            self._incident("cycle_error", type(exc).__name__)
+            raise
         finally:
             self.cache.commit_batch()
+
+    def _incident(self, code, detail):
+        self.incident = code
+        logger.warning("交易异常 %s: %s", code, detail)
+        try:
+            from utils import metrics_server
+            metrics_server.incr("trading_incidents_total", {"reason": code})
+            self.cache.log_ops(code, detail=detail, level="WARN")
+        except Exception:
+            logger.exception("交易异常记录失败")
 
     def _run_cycle(self, target_date: str) -> List[Order]:
         """Execute the tick with cache writes batched by :meth:`run`."""
@@ -181,8 +196,11 @@ class LiveTrader:
         self._refresh_market_prices()
 
         # Resolve prior fills before taking the position snapshot for this tick.
-        if not self.dry_run and not self.order_mgr.reconcile():
-            return []
+        if not self.dry_run:
+            if not self.order_mgr.reconcile():
+                self._incident("order_unresolved", "等待券商终态或人工核实")
+                return []
+            self.order_mgr.begin_snapshot()
 
         # 3. Get broker state. If there are orphan positions outside the
         # watchlist, refresh those prices too and re-read broker state so risk
@@ -195,6 +213,11 @@ class LiveTrader:
             all_positions = self.broker.get_positions()
         valuation = RiskValuation(self.broker, account, self._tick_rates(account))
         positions = valuation.positions(all_positions)
+        if not self.dry_run:
+            gap = self.order_mgr.verify_positions(positions)
+            if gap:
+                self._incident("position_mismatch", gap)
+                return []
         self.risk_ctrl.init_risk(account)
 
         self.risk_ctrl.check_global(account, positions)
@@ -279,7 +302,7 @@ class LiveTrader:
                         order, position_qty=getattr(positions.get(order.symbol), "quantity", 0),
                     )
                 except EntryPaused as exc:
-                    self.cache.log_ops("gate_reject", symbol=order.symbol, detail=str(exc), level="WARN")
+                    self._incident("reservation_blocked", str(exc))
                     break
                 submitted.append(result)
                 status = "✓" if result.status == OrderStatus.FILLED else "✗"
@@ -289,6 +312,7 @@ class LiveTrader:
                 print(f"  {msg}")
                 logger.info("订单: %s", msg)
                 if result.status not in TERMINAL:
+                    self._incident("order_unresolved", msg)
                     self.notifier.error("委托状态待核实，暂停提交", msg)
                     break
                 if result.filled_qty:
@@ -307,7 +331,11 @@ class LiveTrader:
                 if account.currency != valuation.base:
                     raise RuntimeError("本轮账户币种发生变化，停止后续提交")
                 positions = valuation.positions(self.broker.get_positions())
-                self.risk_ctrl.check_global(account, positions)
+                gap = "" if self.dry_run else self.order_mgr.verify_positions(positions)
+                if gap:
+                    self._incident("position_mismatch", gap)
+                else:
+                    self.risk_ctrl.check_global(account, positions)
                 # Capture decision context — risk-light + portfolio snapshot
                 # at exactly the moment of the fill, for later complaince /
                 # framework-validation review.
@@ -325,6 +353,9 @@ class LiveTrader:
                         "dry_run": self.dry_run,
                     },
                 )
+
+                if gap:
+                    break
 
         if not orders:
             print("\n  无新订单 — 信号与持仓一致")
@@ -354,7 +385,7 @@ class LiveTrader:
                     continue
                 rate = direct_usd_quote(pair, day)
                 if rate is None:
-                    self.cache.log_ops("fx_unavailable", symbol=pair, detail=day, level="WARN")
+                    self._incident("fx_unavailable", pair + " " + day)
                 else:
                     rates[pair] = rate
                     self.cache.log_ops("fx_quote", symbol=pair, detail=f"Yahoo {day} {rate}")
@@ -587,13 +618,17 @@ class LiveTrader:
                 if any(alert_summary.values()):
                     logger.info("风险告警触发: %s", alert_summary)
                 _health_state["last_tick"] = datetime.now().isoformat()
-                _health_state["paused"] = self.risk_ctrl.trading_paused
-                _health_state["status"] = "paused" if self.risk_ctrl.trading_paused else "ok"
+                _health_state.update(
+                    paused=self.risk_ctrl.trading_paused, incident=self.incident,
+                    status="degraded" if self.incident else ("paused" if self.risk_ctrl.trading_paused else "ok"),
+                )
 
             except KeyboardInterrupt:
                 print("\n  用户中断，退出守护模式")
                 break
             except Exception:
+                _health_state.update(status="error", incident=self.incident or "daemon_error",
+                                     last_tick=datetime.now().isoformat())
                 logger.exception("守护进程异常")
 
             if shutdown:
@@ -749,6 +784,7 @@ def main():
 _health_state = {
     "status": "ok",
     "last_tick": None,
+    "incident": "",
     "paused": False,
 }
 
@@ -779,6 +815,7 @@ def start_health_server(port: int = 8080):
                     "daemon_paused",
                     1.0 if _health_state.get("paused") else 0.0,
                 )
+                metrics.set_gauge("daemon_degraded", float(_health_state["status"] in ("error", "degraded")))
                 payload = metrics.render().encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; version=0.0.4")

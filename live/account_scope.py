@@ -34,20 +34,28 @@ class PendingOrders(OrderStore):
         super().__init__(cache, portfolio)
         self.owner = portfolio or broker_name
         self.pending_key = "pending_order:" + self.owner
+        self.before_key = "position_before:" + self.owner
+        self.check_key = "position_check:" + self.owner
         self.quantity_key = "pending_order_qty:" + self.owner
         self.member_keys = tuple("pending_owner:" + key for key in members)
         name = broker_name.removeprefix("retrying:")
         self.legacy_keys = ("pending_order:" + name, "pending_order:retrying:" + name) if portfolio else ()
 
+    def generation(self):
+        # Include every member so switching market sets cannot replay an old decision.
+        keys = tuple("generation:" + key for key in (self.member_keys or (self.owner,)))
+        values = self.cache.load_risk_state_many(keys)
+        return {key: values.get(key, "") for key in keys}
+
     def pending(self):
         if not self.member_keys:
             return self.cache.load_risk_state(self.pending_key)
-        keys = (self.pending_key,) + self.legacy_keys + self.member_keys
+        keys = (self.pending_key, self.check_key) + self.legacy_keys + self.member_keys
         state = self.cache.load_risk_state_many(keys)
         if any(state.get(key) for key in self.legacy_keys):
             raise RuntimeError("旧版未决委托缺少账户信息，请先人工核对")
         pending = state.get(self.pending_key)
-        expected = self.owner if pending else ""
+        expected = self.owner if pending or state.get(self.check_key) else ""
         if any(state.get(key, "") != expected for key in self.member_keys):
             raise RuntimeError("账户存在其他组合的未决委托或标记不完整，请先核对")
         return pending
@@ -58,9 +66,17 @@ class PendingOrders(OrderStore):
             **dict.fromkeys(self.member_keys, self.owner),
         })
 
-    def clear(self):
+    def clear(self, check=None):
         self.cache.save_risk_state(self.pending_key, "")
-        self.cache.save_risk_state_many(dict.fromkeys((self.quantity_key,) + self.member_keys, ""))
+        values = {self.quantity_key: "", self.before_key: ""}
+        if check:
+            values[self.check_key] = json.dumps(check)
+        else:
+            values.update(dict.fromkeys(self.member_keys, ""))
+        self.cache.save_risk_state_many(values)
+
+    def confirm(self):
+        self.cache.save_risk_state_many(dict.fromkeys((self.check_key,) + self.member_keys, ""))
 
 
 class PortfolioState(AccountEntries):

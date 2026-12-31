@@ -104,3 +104,51 @@ def test_account_binding_after_warmup_and_rollback(temp_cache, monkeypatch):
     assert not mgr.risk_ctrl.entry_prices and mgr.risk_ctrl.risk._daily_trade_count == 0
     assert mgr.reconcile() and mgr.reconcile()
     assert mgr.risk_ctrl.risk._daily_trade_count == 1
+
+
+def test_stale_snapshot_cannot_replay_completed_order(temp_cache):
+    pytest.importorskip("pios_core")
+    from data.cache import CacheManager
+    from live.order_manager import EntryPaused
+
+    other = CacheManager(temp_cache.db_path)
+    first, broker = manager(temp_cache, {"US": 101})
+    stale, duplicate = manager(other, {"US": 101})
+    first.begin_snapshot()
+    stale.begin_snapshot()
+    order = submitted()
+    broker.submit_order.return_value = replace(order, status=OrderStatus.FILLED,
+                                                filled_qty=10, avg_fill_price=105)
+    first.submit_and_wait(order)
+    assert not first.verify_positions({"AAPL": MagicMock(quantity=10)})
+    with pytest.raises(EntryPaused, match="旧持仓"):
+        stale.submit_and_wait(order)
+    duplicate.submit_order.assert_not_called()
+    other.close()
+
+
+@pytest.mark.parametrize("before,side,expected", [(0, OrderSide.BUY, 4), (-10, OrderSide.BUY, -6),
+                                                  (10, OrderSide.SELL, 6)])
+def test_partial_fill_must_match_positions_after_restart(temp_cache, before, side, expected):
+    pytest.importorskip("pios_core")
+    from live.order_manager import EntryPaused
+
+    first, broker = manager(temp_cache, {"US": 101})
+    order = replace(submitted(), side=side)
+    broker.submit_order.return_value = replace(order, status=OrderStatus.CANCELLED,
+                                               filled_qty=4, avg_fill_price=105)
+    first.begin_snapshot()
+    first.risk_ctrl.init_risk(broker.get_account())
+    first.submit_and_wait(order, position_qty=before)
+    temp_cache.close()
+    recovered, other = manager(temp_cache, {"US": 101}, retry=True)
+    assert recovered.reconcile()
+    recovered.begin_snapshot()
+    assert recovered.verify_positions({"AAPL": MagicMock(quantity=before)})
+    with pytest.raises(EntryPaused, match="尚未核实"):
+        recovered.submit_and_wait(order)
+    other.submit_order.assert_not_called()
+    assert not recovered.verify_positions({"AAPL": MagicMock(quantity=expected)})
+    assert not temp_cache.load_risk_state(recovered.store.check_key)
+    assert not recovered.store.pending()
+    assert recovered.risk_ctrl.risk._daily_trade_count == 1

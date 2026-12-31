@@ -1,5 +1,6 @@
 """OrderManager — order generation, submission, logging, slippage tracking."""
 
+import json
 import time
 from dataclasses import replace
 from math import isfinite
@@ -69,6 +70,7 @@ class OrderManager:
         self.gate = gate
         self.risk_ctrl = risk_ctrl
         self.dry_run = dry_run
+        self._generation = None
 
     def generate_orders(
         self, signals: List[dict], positions: Dict[str, any], account
@@ -218,7 +220,31 @@ class OrderManager:
             raise RuntimeError("券商账户发生变化，请重新初始化风控")
         return PendingOrders(self.cache, self.broker.name, portfolio=scope.name, members=scope.members)
 
-    def _reserve(self, order, pending, qty, price, status, *, opening=False):
+    def begin_snapshot(self):
+        """Capture the decision version before querying broker positions."""
+        store = self.store
+        with self.cache.write_transaction():
+            if store.pending():
+                raise EntryPaused("已有未决委托，等待下一轮对账")
+            self._generation = store.generation()
+            if store.member_keys:
+                self.risk_ctrl.restore_state()
+
+    def verify_positions(self, positions):
+        store = self.store
+        with self.cache.write_transaction():
+            if store.generation() != self._generation or store.pending():
+                return "委托已变化，需重新读取券商持仓"
+            raw = self.cache.load_risk_state(store.check_key)
+            if raw:
+                symbol, expected = json.loads(raw)
+                actual = getattr(positions.get(symbol), "quantity", 0)
+                if expected != actual:
+                    return f"{symbol} 成交后应持有 {expected} 股，券商返回 {actual} 股"
+                store.confirm()
+        return ""
+
+    def _reserve(self, order, pending, qty, price, status, *, opening=False, before=None):
         with self.cache.write_transaction():
             # Serialize entry admission with KillSwitch._set_active. A report
             # for an existing order must still be recorded while paused.
@@ -227,8 +253,20 @@ class OrderManager:
             store = self.store
             if store.pending():
                 raise RuntimeError("未决委托尚未核实，禁止重复提交")
+            if self.cache.load_risk_state(store.check_key):
+                raise EntryPaused("成交后持仓尚未核实")
+            generation = store.generation()
+            if self._generation is not None and generation != self._generation:
+                raise EntryPaused("已有更新的委托，放弃旧持仓生成的订单")
+            updated = dict.fromkeys(generation, pending)
+            self.cache.save_risk_state_many(updated)
+            if before is not None:
+                self._position_after_fill()  # Require reconciliation capability before broker I/O.
+                self.cache.save_risk_state(store.before_key, str(before))
             store.insert(pending, order.symbol, order.side.value, qty, price, status.value, order.created_at)
             store.reserve(pending, order.quantity)
+        if self._generation is not None:
+            self._generation = updated
 
     def submit_and_wait(self, order: Order, *, position_qty: int = 0) -> Order:
         if indicator_only(order.symbol):
@@ -236,7 +274,13 @@ class OrderManager:
         # Brokers may mutate the input. Persist the request before network I/O.
         intent = "intent:" + uuid4().hex
         opening = order.side == OrderSide.BUY and order.quantity > -position_qty
-        self._reserve(order, intent, order.quantity, order.price, OrderStatus.PENDING, opening=opening)
+        before = None
+        if self.store.member_keys:
+            before = int(position_qty)
+            if before != position_qty:
+                raise ValueError("持仓股数必须为整数")
+        self._reserve(order, intent, order.quantity, order.price, OrderStatus.PENDING,
+                      opening=opening, before=before)
         result = self.broker.submit_order(order)
         pending = result.order_id or intent
         if result.order_id:
@@ -326,6 +370,16 @@ class OrderManager:
             raise _InvalidReport("委托标的、方向或数量不符")
         return rowid, symbol, previous
 
+    @staticmethod
+    def _position_after_fill():
+        try:
+            import pios_core
+            if pios_core.API_VERSION == 1 and callable(pios_core.position_after_fill):
+                return pios_core.position_after_fill
+        except (ImportError, AttributeError, OSError):
+            pass
+        raise RuntimeError("成交对账需要 pios_core 0.29.0 或更新版本")
+
     def _record_result(self, pending, order, *, account=None):
         if order.order_id != pending and not (pending.startswith("intent:") and not order.order_id):
             raise _InvalidReport("委托编号不符")
@@ -341,7 +395,13 @@ class OrderManager:
                         if account is not None:
                             self.risk_ctrl.init_risk(account)
                         self.risk_ctrl.on_trade_filled(order)
-                    self.store.clear()
+                    store = self.store
+                    before = self.cache.load_risk_state(store.before_key)
+                    check = None
+                    if before and order.filled_qty:
+                        expected = self._position_after_fill()(int(before), order.side.value, order.filled_qty)
+                        check = (order.symbol, expected)
+                    store.clear(check)
                 return order
         except _InvalidReport:
             raise

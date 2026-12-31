@@ -1220,3 +1220,24 @@ class TestRunIntegration:
         orders = trader.run(target_date="2021-03-01")
         sells = [o for o in orders if o.side == OrderSide.SELL]
         assert len(sells) >= 1
+
+
+def test_unresolved_tick_is_reported_and_recovers(tmp_path, monkeypatch):
+    from utils import metrics_server
+
+    monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "health.db"))
+    trader = LiveTrader(MockBroker(), dry_run=False, notifier=MagicMock())
+    trader._refresh_market_prices = lambda *_: None
+    trader._classify_market_state = lambda *_: None
+    trader._scan_signals = lambda *_: []
+    trader.order_mgr.reconcile = MagicMock(side_effect=[False, True, True])
+    with patch.object(metrics_server, "incr") as incr:
+        assert trader.run() == []
+        assert trader.incident == "order_unresolved"
+        incr.assert_any_call("trading_incidents_total", {"reason": "order_unresolved"})
+        assert trader.run() == []
+        assert not trader.incident
+    trader.broker.get_positions = MagicMock(side_effect=ConnectionError("unavailable"))
+    with pytest.raises(ConnectionError):
+        trader.run()
+    assert trader.incident == "cycle_error"
