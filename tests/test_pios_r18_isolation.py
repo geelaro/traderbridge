@@ -89,7 +89,7 @@ def test_P03(store,monkeypatch):
         for n in ast.walk(ast.parse(src)):
             if isinstance(n,(ast.Import,ast.ImportFrom)):
                 modules=[n.module] if isinstance(n,ast.ImportFrom) else [a.name for a in n.names]
-                assert all(x.split('.')[0] not in {'broker','live','requests','socket','httpx','api'} for x in modules)
+                assert all(x.split('.')[0] not in {'broker','live','requests','socket','httpx','httpx2','api'} for x in modules)
         assert not any(k in src for k in ['watchlist.toml','submit_order','kill_switch','account_ledger','utils.notify','schtasks'])
 
 

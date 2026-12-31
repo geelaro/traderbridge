@@ -10,15 +10,15 @@ import sqlite3
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-import httpx
 import httpx2
+import requests
 from pydantic import ValidationError
 
 from api.access import DashboardAccess
 from api.book_setup import LocalOwner, book_path
 from api.routes.briefing_sync import router
 from api.schemas.briefing_sync import Export
-from briefing_sync.source import snapshot
+from briefing_sync.source import GitHubSession, snapshot
 from briefing_sync.runtime import Rejected, check, credential, exclusive, read_config
 
 HOST = "http://127.0.0.1:8000"
@@ -203,7 +203,7 @@ def sync(config_path, apply, remote, *, observe=None, scheduled_config=None, sto
                             status, state = reconcile(client, item, apply)
                             waiting = not apply and not state["mapped"]
                             report(name, status, state)
-                        except (httpx.HTTPError, httpx2.HTTPError):
+                        except (requests.RequestException, httpx2.HTTPError):
                             # GitHub and the in-process Starlette client use distinct exception types.
                             report(name, "retry")
                             break
@@ -220,7 +220,7 @@ def main():
     parser.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        with httpx.Client(trust_env=False, timeout=20) as remote:
+        with GitHubSession(timeout=20) as remote:
             if args.scheduled:
                 from briefing_sync.schedule import run
                 return run(args.config, args.apply, remote, sync)

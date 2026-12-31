@@ -25,7 +25,7 @@ exchange-calendars = "*"
 statsmodels = "*"
 fastapi = "*"
 uvicorn = "*"
-httpx = "*"
+requests = "*"
 # Starlette TestClient is also used by the in-process briefing receiver on Python 3.10.
 httpx2 = "==2.14.0"
 

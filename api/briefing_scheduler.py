@@ -37,8 +37,7 @@ def load_enabled(path, target):
 def supervise(path, stop):
     # Delay client imports until the owner opts in.
     try:
-        import httpx
-        from briefing_sync import receiver, schedule
+        from briefing_sync import receiver, schedule, source
         from briefing_sync.runtime import Rejected, exclusive
     except ImportError:
         logger.error("briefing_sync missing_dependencies")
@@ -61,7 +60,7 @@ def supervise(path, stop):
                     next_run = upcoming(now, times)
                     if slot != last:
                         try:
-                            with httpx.Client(trust_env=False, timeout=10) as remote:
+                            with source.GitHubSession(timeout=10) as remote:
                                 code = schedule.run(path, True, remote, receiver.sync,
                                                     stop=stop, backend_config=config)
                         except Rejected as exc:

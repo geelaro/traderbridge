@@ -1,15 +1,15 @@
 import os
 from threading import Event
 
-import httpx
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from api import briefing_scheduler
 from api.main import create_app
 from api.services import briefing_settings as service, briefing_vault as vault
 from briefing_sync.runtime import Rejected, exclusive
-from .test_briefing_sync import URL, env, export, mock_repository, publish, rows
+from .test_briefing_sync import URL, env, export, github_client, github_response, mock_repository, publish, rows
 from .test_briefings import HOST, READER
 
 PATH = "/api/v1/config/briefing-sync"
@@ -25,7 +25,7 @@ def dashboard(env, monkeypatch):
     monkeypatch.setenv("TRADERBRIDGE_READER_PASSWORD", READER[1])
     publish(root, [export(), export("14:00")])
     transport = mock_repository(root, config, monkeypatch, [])
-    monkeypatch.setattr(service, "remote", lambda: httpx.Client(transport=transport))
+    monkeypatch.setattr(service, "remote", lambda: github_client(transport))
     client = TestClient(create_app(), base_url=HOST, client=("127.0.0.1", 5555),
                         headers={"Origin": HOST, "X-TraderBridge-Action": "confirm"})
     client.auth = ("owner", "synthetic-owner-only")
@@ -42,6 +42,42 @@ def test_owner_and_secret_redaction(dashboard):
     assert bad.status_code == 422 and TOKEN not in bad.text
 
 
+def test_github_session_proxy_timeout_and_redirect(monkeypatch):
+    proxy = "http://127.0.0.1:7897"
+    monkeypatch.setenv("HTTPS_PROXY", proxy)
+    monkeypatch.setenv("ALL_PROXY", "http://unused.invalid")
+    calls = []
+
+    def send(request, **kwargs):
+        calls.append(request.url)
+        assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+        assert kwargs["proxies"] == {"https": proxy}
+        assert kwargs["timeout"] == 15 and kwargs["allow_redirects"] is False
+        return github_response(302, {}, {"Location": "https://other.invalid/"})
+
+    with service.remote() as client:
+        assert isinstance(client, requests.Session) and not client.trust_env
+        monkeypatch.setattr(client, "send", send)
+        with pytest.raises(service.source.GitHubReadError) as error:
+            service.source.snapshot(BODY, client, token=TOKEN)
+    assert error.value.status == 302 and calls == ["https://api.github.com/repos/org/data"]
+    with service.source.GitHubSession(timeout=10) as direct:
+        assert not direct.trust_env and not direct.proxies
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
+def test_github_connection_timeout_is_redacted(dashboard, monkeypatch):
+    c, db = dashboard
+
+    def timeout(request):
+        raise requests.ConnectTimeout(TOKEN)
+
+    monkeypatch.setattr(service, "remote", lambda: github_client(timeout))
+    result = c.post(PATH, json=dict(BODY, action="test"))
+    assert result.status_code == 502 and TOKEN not in result.text
+    assert not db.exists() and not vault.location(db).exists()
+
+
 @pytest.mark.parametrize("status,headers,stage,hint", [
     (401, {}, "仓库信息", "过期"),
     (404, {}, "仓库信息", "私有仓库"),
@@ -52,11 +88,11 @@ def test_owner_and_secret_redaction(dashboard):
 ])
 def test_github_diagnostics(status, headers, stage, hint, caplog):
     def respond(request):
-        if stage == "目录" and request.url.path.endswith("/data"):
-            return httpx.Response(200, json=dict(private=True, full_name="org/data", id=42))
-        return httpx.Response(status, headers=headers, text=TOKEN)
+        if stage == "目录" and request.url.endswith("/data"):
+            return github_response(200, dict(private=True, full_name="org/data", id=42))
+        return github_response(status, TOKEN, headers)
 
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+    with github_client(respond) as client:
         with pytest.raises(Rejected, match="github_unavailable") as caught:
             service.source.snapshot(BODY, client, token=TOKEN)
     message = service.reason(caught.value)
@@ -69,13 +105,13 @@ def test_managed_github_error_after_retries(dashboard, monkeypatch):
     c, db = dashboard
     saved = c.post(PATH, json=dict(BODY, action="save", automatic=True))
     rev = saved.json()["state"]["revision"]
-    requests = []
+    methods = []
 
     def missing(request):
-        requests.append(request.method)
-        return httpx.Response(404, text=TOKEN)
+        methods.append(request.method)
+        return github_response(404, TOKEN)
 
-    monkeypatch.setattr(service, "remote", lambda: httpx.Client(transport=httpx.MockTransport(missing)))
+    monkeypatch.setattr(service, "remote", lambda: github_client(missing))
     test = c.post(PATH, json=dict(BODY, action="test", revision=rev, token=""))
     assert test.status_code == 409 and "HTTP 404" in test.json()["detail"] and TOKEN not in test.text
     stop = Event()
@@ -83,7 +119,7 @@ def test_managed_github_error_after_retries(dashboard, monkeypatch):
     briefing_scheduler.managed_worker(stop)
     last = c.get(PATH).json()["last"]
     assert last["automatic"] and last["code"] == 2 and last["issue"] == test.json()["detail"]
-    assert requests == ["GET"] * 4 and not db.exists()
+    assert methods == ["GET"] * 4 and not db.exists()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
@@ -94,7 +130,7 @@ def test_manifest_alone_is_not_an_edition(dashboard, tmp_path, monkeypatch):
     config = repo / "config.json"
     config.write_text('{"directory":"unused"}')
     transport = mock_repository(repo, config, monkeypatch, [])
-    monkeypatch.setattr(service, "remote", lambda: httpx.Client(transport=transport))
+    monkeypatch.setattr(service, "remote", lambda: github_client(transport))
     result = c.post(PATH, json=dict(BODY, action="test"))
     assert "0 个简报版本文件" in result.json()["message"]
     rev = c.post(PATH, json=dict(BODY, action="save")).json()["state"]["revision"]

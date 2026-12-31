@@ -5,10 +5,11 @@ import os
 import sqlite3
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
-import httpx
 import httpx2
 import pytest
+import requests
 
 from analysis.briefing_delta import content_digest
 from briefing_sync import receiver as r
@@ -111,7 +112,7 @@ def test_invalid(change):
         r.parse(json.dumps(dict(export(), **change)).encode(), DAY, "08:00", 1, [URL])
 
 
-@pytest.mark.parametrize("timeout", [httpx.ReadTimeout, httpx2.ReadTimeout])
+@pytest.mark.parametrize("timeout", [requests.ReadTimeout, httpx2.ReadTimeout])
 def test_restart(env, monkeypatch, timeout):
     root, config, db = env
     publish(root, [export(), export("14:00")])
@@ -159,10 +160,32 @@ def test_access(env, monkeypatch):
     assert not db.exists()
 
 
-def test_private(env):
-    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(
-            200, json={"private": False}))) as client, pytest.MonkeyPatch.context() as patch:
-        patch.setenv("BRIEFING_GITHUB_TOKEN", "synthetic")
+def github_response(status, data, headers=None):
+    response = requests.Response()
+    response.status_code = status
+    response.headers.update(headers or {})
+    response._content = json.dumps(data).encode()
+    return response
+
+
+def github_client(respond):
+    client = r.GitHubSession(timeout=20)
+
+    def send(request, **kwargs):
+        assert request.method == "GET"
+        assert urlsplit(request.url).netloc == "api.github.com"
+        assert request.url.startswith("https://")
+        assert request.headers["Authorization"].startswith("Bearer ")
+        assert kwargs["allow_redirects"] is False and kwargs["timeout"] == 20
+        return respond(request)
+
+    client.send = send
+    return client
+
+
+def test_private(env, monkeypatch):
+    monkeypatch.setenv("BRIEFING_GITHUB_TOKEN", "synthetic")
+    with github_client(lambda req: github_response(200, {"private": False})) as client:
         with pytest.raises(r.Rejected, match="unauthorized"):
             r.snapshot({"repository": "sample/private"}, client)
 
@@ -219,8 +242,7 @@ def mock_repository(root, config, monkeypatch, fetched):
     blobs = {f"{i:040x}": p for i, p in enumerate(p for p in root.rglob("*.json") if p != config)}
 
     def fake(request):
-        assert request.method == "GET" and request.url.host == "api.github.com"
-        path = request.url.path
+        path = urlsplit(request.url).path
         if path.endswith("/data"):
             data = dict(private=True, full_name="org/data", id=42)
         elif "/trees/" in path:
@@ -231,9 +253,9 @@ def mock_repository(root, config, monkeypatch, fetched):
             key = path.split("/")[-1]
             fetched.append(blobs[key].relative_to(root).as_posix())
             data = dict(sha=key, encoding="base64", content=base64.b64encode(blobs[key].read_bytes()).decode())
-        return httpx.Response(200, json=data)
+        return github_response(200, data)
 
-    return httpx.MockTransport(fake)
+    return fake
 
 
 def test_github_retry(env, monkeypatch):
@@ -242,13 +264,13 @@ def test_github_retry(env, monkeypatch):
     transport = mock_repository(root, config, monkeypatch, [])
 
     def offline(request):
-        raise httpx.ConnectError("offline")
+        raise requests.ConnectionError("offline")
 
-    with httpx.Client(transport=httpx.MockTransport(offline)) as client:
-        with pytest.raises(httpx.ConnectError):
+    with github_client(offline) as client:
+        with pytest.raises(requests.ConnectionError):
             r.sync(config, True, client)
         assert not db.exists()
-    with httpx.Client(transport=transport) as client:
+    with github_client(transport) as client:
         assert r.sync(config, True, client) == 0
         assert len(rows(db)) == 2
 
@@ -308,7 +330,7 @@ def test_pending_only_dry_run(env, monkeypatch, capsys):
 
     fetched = []
     transport = mock_repository(root, config, monkeypatch, fetched)
-    with httpx.Client(transport=transport) as client:
+    with github_client(transport) as client:
         for _ in range(2):
             assert r.sync(config, False, client) == 1
             assert capsys.readouterr().out.splitlines() == expected
@@ -393,7 +415,7 @@ def test_scheduled_offline_revoke(env, monkeypatch, capsys):
     delays = []
 
     def offline(*args, **kwargs):
-        raise httpx.ConnectError("secret-not-for-logs")
+        raise requests.ConnectionError("secret-not-for-logs")
 
     monkeypatch.setattr(schedule.time, "sleep", delays.append)
     assert schedule.run(config, True, None, offline) == 2

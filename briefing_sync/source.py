@@ -4,10 +4,23 @@ import logging
 from pathlib import Path
 import re
 
+import requests
+
 from briefing_sync.runtime import Rejected, check, credential
 
 LIMIT = 2_000_000
 logger = logging.getLogger("briefing_sync")
+
+
+class GitHubSession(requests.Session):
+    """Use only the explicitly selected proxy and never load credentials from netrc."""
+
+    def __init__(self, *, timeout, proxy=None):
+        super().__init__()
+        self.trust_env = False
+        self.timeout = timeout
+        if proxy:
+            self.proxies["https"] = proxy
 
 
 class GitHubReadError(Rejected):
@@ -45,7 +58,8 @@ def snapshot(config, client, *, stopped=lambda: False, token=None):
     def get(stage, endpoint):
         check(not stopped(), "stopped")
         response = client.get(f"https://api.github.com/repos/{repo}{endpoint}",
-                              headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
+                              headers={"Authorization": f"Bearer {token}"},
+                              timeout=client.timeout, allow_redirects=False)
         if response.status_code != 200:
             error = GitHubReadError(stage, response)
             logger.warning("briefing_sync github_unavailable", extra={

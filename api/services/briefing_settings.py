@@ -5,7 +5,7 @@ import os
 import re
 from uuid import uuid4
 
-import httpx
+import requests
 from fastapi import HTTPException
 
 from api.schemas.briefings import SGT
@@ -20,7 +20,7 @@ def external():
 
 
 def remote():
-    return httpx.Client(trust_env=False, proxy=os.getenv("HTTPS_PROXY") or None, timeout=15)
+    return source.GitHubSession(proxy=os.getenv("HTTPS_PROXY"), timeout=15)
 
 
 def status():
@@ -181,7 +181,7 @@ def process(body, header):
         return dict(message=update(body, header), state=status())
     except Rejected as exc:
         raise HTTPException(409, reason(exc)) from None
-    except httpx.HTTPError:
+    except requests.RequestException:
         raise HTTPException(502, "无法连接 GitHub，请检查网络和代理") from None
     except Exception:
         raise HTTPException(503, "无法处理同步配置，请检查本机加密存储和网络") from None

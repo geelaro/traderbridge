@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import time
 
-import httpx
+import requests
 
 from api.schemas.briefings import SGT
 from briefing_sync.runtime import Rejected, check, exclusive, read_config
@@ -71,7 +71,7 @@ def run(path, apply, remote, sync, *, stop=None, backend_config=None):
                 with exclusive(target) if managed else nullcontext():
                     result = sync(path, apply, remote, observe=observe, scheduled_config=config,
                                   stopped=stopped, quiet=backend)
-            except (httpx.TransportError, Rejected) as exc:
+            except (requests.RequestException, Rejected) as exc:
                 if isinstance(exc, Rejected) and str(exc) not in ("github_unavailable", "empty_source"):
                     raise
                 emit("source_unavailable")

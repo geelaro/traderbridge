@@ -43,7 +43,7 @@ UTF-8 JSON（无 BOM）。每个新加坡业务日一个目录，如 `briefings/
 
 ### 文件配置与命令行
 
-仓库根目录执行 `pipenv install`。接收器使用 `httpx` 读取 GitHub，进程内 FastAPI 客户端使用 `httpx2`。在源码目录外创建仅本人可读写的配置。先用空的临时目录和合成数据，数据库父目录须存在。Windows 路径可用 C:/Private/ 下的绝对路径。
+仓库根目录执行 `pipenv install`。接收器使用 `requests` 读取 GitHub，进程内 FastAPI 客户端使用 `httpx2`。在源码目录外创建仅本人可读写的配置。先用空的临时目录和合成数据，数据库父目录须存在。Windows 路径可用 C:/Private/ 下的绝对路径。
 
 ```json
 {
