@@ -1,0 +1,12 @@
+[Unit]
+Description=PIOS briefing receiver (user session)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/traderbridge
+LoadCredential=BRIEFING_OWNER_PASSWORD:%h/.config/briefing-sync/owner
+LoadCredential=BRIEFING_GITHUB_TOKEN:%h/.config/briefing-sync/github
+ExecStart=%h/traderbridge/.venv/bin/python -m briefing_sync %h/.config/briefing-sync/sync.json --scheduled
+UMask=0077
+TimeoutStartSec=50min
+NoNewPrivileges=yes

@@ -312,3 +312,123 @@ def test_pending_only_dry_run(env, monkeypatch, capsys):
             assert capsys.readouterr().out.splitlines() == expected
             assert not db.exists() and not list(root.glob("*.sqlite"))
     assert fetched == [f"briefings/{DAY}/manifest-v1.json"] * 2
+
+
+def scheduled(env, monkeypatch):
+    from briefing_sync import schedule
+    from datetime import datetime
+
+    root, config, db = env
+    settings = dict(json.loads(config.read_text()), schedule_enabled=True, schedule_verified=True)
+    config.write_text(json.dumps(settings))
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return datetime.fromisoformat(DAY+"T07:00:00Z").astimezone(tz)
+
+    monkeypatch.setattr(schedule, "datetime", Clock)
+    return schedule, config, settings
+
+
+def test_due_singapore():
+    from briefing_sync.schedule import due
+    from datetime import datetime
+
+    times = ["09:00", "15:00"]
+    am = (DAY, "08:00")
+    assert due(datetime.fromisoformat(DAY+"T01:00:00Z"), times) == {am}
+    assert due(datetime.fromisoformat(DAY+"T07:00:00Z"), times) == {am, (DAY, "14:00")}
+    assert due(datetime.fromisoformat(DAY+"T07:00:00Z"), ["09:10", "15:30"]) == {am}
+    assert due(datetime.fromisoformat(DAY+"T00:59:00Z"), times) == {
+        ("2025-01-01", slot) for slot in r.SLOTS}
+
+
+def test_scheduled_cli(env, monkeypatch):
+    root, config, db = env
+    publish(root, [export(), export("14:00")])
+    cmd = [sys.executable, "-m", "briefing_sync", config, "--scheduled"]
+
+    def invoke(*args):
+        result = subprocess.run(cmd + list(args), capture_output=True, text=True)
+        assert "synthetic-owner-only" not in result.stdout + result.stderr
+        assert "https://chatgpt.com" not in result.stdout + result.stderr
+        return result.stdout
+
+    assert "schedule_disabled" in invoke("--apply")
+    _, _, cfg = scheduled(env, monkeypatch)
+    cfg["schedule_verified"] = False
+    config.write_text(json.dumps(cfg))
+    assert "preflight_only" in invoke()
+    assert "schedule_not_authorized" in invoke("--apply")
+    assert not db.exists()
+
+
+def test_scheduled_restart_and_lock(env, monkeypatch, capsys):
+    root, config, db = env
+    schedule, _, _ = scheduled(env, monkeypatch)
+    publish(root, [export()])
+    delays = []
+
+    def wait(seconds):
+        delays.append(seconds)
+        with pytest.raises(r.Rejected, match="already_running"):
+            schedule.run(config, True, None, r.sync)
+        if len(delays) == 2:
+            publish(root, [export(), export("14:00")], 2)
+
+    monkeypatch.setattr(schedule.time, "sleep", wait)
+    for _ in range(2):
+        assert schedule.run(config, True, None, r.sync) == 0
+    assert delays == [300, 900]
+    assert len(rows(db)) == 2
+    assert "due_verified" in capsys.readouterr().out
+
+
+def test_scheduled_offline_revoke(env, monkeypatch, capsys):
+    root, config, db = env
+    schedule, _, cfg = scheduled(env, monkeypatch)
+    delays = []
+
+    def offline(*args, **kwargs):
+        raise httpx.ConnectError("secret-not-for-logs")
+
+    monkeypatch.setattr(schedule.time, "sleep", delays.append)
+    assert schedule.run(config, True, None, offline) == 2
+    assert delays == [300, 900]
+    assert "secret-not-for-logs" not in capsys.readouterr().out
+    monkeypatch.setattr(schedule.time, "sleep", lambda _: config.write_text(
+        json.dumps(dict(cfg, allow_import=False))))
+    with pytest.raises(r.Rejected, match="schedule_changed"):
+        schedule.run(config, True, None, offline)
+    assert not db.exists()
+
+
+def test_scheduled_missing_today(env, monkeypatch):
+    root, config, db = env
+    schedule, _, _ = scheduled(env, monkeypatch)
+    day = "2025-01-01"
+    publish(root, [export(day=day), export("14:00", day=day)], day=day)
+    delays = []
+    monkeypatch.setattr(schedule.time, "sleep", delays.append)
+    assert schedule.run(config, True, None, r.sync) == 1
+    assert delays == [300, 900] and len(rows(db)) == 2
+
+
+def test_scheduled_apply_subprocess(env, monkeypatch):
+    from datetime import datetime, timedelta
+    from api.schemas.briefings import SGT
+
+    root, config, db = env
+    scheduled(env, monkeypatch)
+    today = datetime.now(SGT).date()
+    for day in (today - timedelta(days=1), today):
+        stamp = day.isoformat() + "T00:00:00+08:00"
+        publish(root, [dict(export(slot, day=day.isoformat()), event_at=stamp,
+                            acquired_at=stamp, published_at=stamp) for slot in r.SLOTS],
+                day=day.isoformat())
+    cmd = [sys.executable, "-m", "briefing_sync", config, "--scheduled", "--apply"]
+    for _ in range(2):
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=40)
+        assert result.returncode == 0 and "due_verified" in result.stdout
+        assert len(rows(db)) == 4

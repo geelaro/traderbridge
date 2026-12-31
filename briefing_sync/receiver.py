@@ -105,8 +105,10 @@ def manifests(files, read, day, pin):
     return previous
 
 
-def sync(config_path, apply, remote):
+def sync(config_path, apply, remote, *, observe=None, scheduled_config=None):
     config = json.loads(config_path.read_text("utf-8"))
+    if scheduled_config is not None:
+        check(config == scheduled_config, "schedule_changed")
     target = Path(config["database"])
     check(target.is_absolute() and not target.name.endswith(".pios.db")
           and not target.is_symlink() and target.parent.is_dir(), "invalid_target")
@@ -150,6 +152,8 @@ def sync(config_path, apply, remote):
             def report(name, status, state=None):
                 nonlocal failed
                 state = state or {}
+                if observe:
+                    observe(name, status, state)
                 failed |= status not in ("archived", "duplicate", "pending_import", "pending_prior", "not_generated")
                 print(name, status, "PIOS", state.get("version", "-"), "baseline", state.get("baseline", "-"))
                 if apply:
@@ -204,9 +208,13 @@ def main():
     parser = argparse.ArgumentParser(prog="python -m briefing_sync")
     parser.add_argument("config", type=Path)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--scheduled", action="store_true", help="one guarded OS scheduler invocation")
     args = parser.parse_args()
     try:
         with httpx.Client(trust_env=False, timeout=20) as remote:
+            if args.scheduled:
+                from briefing_sync.schedule import run
+                return run(args.config, args.apply, remote, sync)
             return sync(args.config, args.apply, remote)
     except Rejected as exc:
         print(exc)
