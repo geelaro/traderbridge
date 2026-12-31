@@ -159,3 +159,15 @@ def test_invalid_yahoo_envelope_still_marks_source_failure(monkeypatch, payload)
     frame = sources.YahooChartSource().fetch("AAPL", "2025-01-06", "2025-01-08")
     assert frame.empty and frame.attrs["source_error"] == "ValueError"
     session.close.assert_called_once_with()
+
+
+def test_bad_timestamp_does_not_shift_next_quote(monkeypatch):
+    payload = chart(dict(open=[10, 11, 12], high=[12, 13, 14], low=[9, 10, 11],
+                         close=[11, 12, 13], volume=[100, 200, 300]))
+    payload["chart"]["result"][0]["timestamp"][1] = None
+    session = MagicMock()
+    session.get.return_value.json.return_value = payload
+    monkeypatch.setattr(sources, "_yahoo_session", lambda: session)
+    frame = sources.YahooChartSource().fetch("AAPL", "2025-01-06", "2025-01-08")
+    assert frame.index.strftime("%Y-%m-%d").tolist() == ["2025-01-06", "2025-01-08"]
+    assert frame.Close.tolist() == [11., 13.]
