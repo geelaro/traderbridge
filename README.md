@@ -594,4 +594,6 @@ proxy_symbol = "SPY"
 
 守护进程在提交前记录委托意图，收到编号后按券商编号恢复对账。若日志提示「委托回执未知」，说明本地只有 `intent:` 编号，无法判断券商是否受理。此时会暂停该券商的后续提交，重启也不会重发。请先停守护进程，按 `order_log` 中的时间、标的、方向和数量核对券商委托、成交及持仓。未确认前不要清除 `risk_state` 的 `pending_order:<券商名>` 标记或手工重发。
 
+收到「未决委托回报异常」时，先核对券商订单号、标的、方向、原始委托数量与累计成交数量。部分成交后，`order_log.qty` 保存累计成交数量，`risk_state` 的 `pending_order_qty:<券商名>` 保存原始委托数量。撤单请求被接受后，守护进程仍会等券商确认最终状态。收到一致的终态回报后，系统自动对账并清除未决标记。详见[交易风控与委托恢复](docs/architecture.md#order-recovery)。
+
 本机演练可用 `pipenv run python live_trader.py --broker mock --dry-run`。这是独立的命令行入口，仍可能读取行情和记录日志。新增券商适配器需实现 `broker/base.py` 中的 `Broker` 接口，不要从网页路由调用。
