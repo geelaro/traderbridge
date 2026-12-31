@@ -17,6 +17,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(holding_totals, module)?)?;
     module.add_function(wrap_pyfunction!(holding_breakdown, module)?)?;
     module.add_function(wrap_pyfunction!(reconcile_fills, module)?)?;
+    module.add_function(wrap_pyfunction!(position_after_fill, module)?)?;
     module.add_function(wrap_pyfunction!(compare_positions, module)?)?;
     module.add_function(wrap_pyfunction!(compare_fills, module)?)?;
     module.add_function(wrap_pyfunction!(evidence_notices, module)?)?;
@@ -830,4 +831,9 @@ fn continuous_review(
         out.set_item(key, value.to_string())?;
     }
     Ok(out.unbind())
+}
+
+#[pyfunction]
+fn position_after_fill(before: i64, side: &str, filled: i64) -> PyResult<i64> {
+    pios_execution::reconcile::position_after_fill(before, side, filled).map_err(PyValueError::new_err)
 }

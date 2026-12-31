@@ -9,7 +9,7 @@ FEATURES = {
                   "holding_summary", "intraday_report"),
     "券商资产": ("broker_portfolio", "account_assets", "currency_assets", "usd_value"),
     "估值与绩效": ("sum_amounts", "portfolio_returns", "return_attribution"),
-    "交易核对": ("reconcile_fills", "compare_positions", "compare_fills"),
+    "交易核对": ("position_after_fill", "reconcile_fills", "compare_positions", "compare_fills"),
     "研究与提醒": ("evidence_notices", "sim_notice_runs", "scenario_calibration",
                   "earnings_gap", "pe_rank", "event_returns", "reward_risk"),
     "组合风险": ("vix_market", "vix_simulation", "candidate_risk", "risk_contribution", "look_through", "original_value", "stress_balance"),
