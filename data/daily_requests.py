@@ -1,35 +1,47 @@
 """Coordinate overlapping reads and writes for one provider's daily cache."""
 from concurrent.futures import Future
-from threading import Condition
+from threading import Condition, Lock
+
+
+class _Read:
+    def __init__(self, window, registry_lock):
+        self.window = window
+        self.task = Future()
+        self.finished = Condition(registry_lock)
+        self.copy_lock = Lock()
 
 
 class DailyRequests:
     """Share identical reads. Recheck coverage after a different range finishes."""
 
     def __init__(self):
-        self._changed = Condition()
+        self._lock = Lock()
         self._active = {}
 
     def run(self, symbol, window, load):
-        with self._changed:
-            while symbol in self._active and self._active[symbol][0] != window:
-                self._changed.wait()
-            owner = symbol not in self._active
+        with self._lock:
+            current = self._active.get(symbol)
+            while current is not None and current.window != window:
+                # A different range needs the committed cache, not this result.
+                current.finished.wait()
+                current = self._active.get(symbol)
+            owner = current is None
             if owner:
-                task = Future()
-                self._active[symbol] = (window, task)
-            else:
-                task = self._active[symbol][1]
+                current = self._active[symbol] = _Read(window, self._lock)
 
         if owner:
             try:
-                task.set_result(load())
+                current.task.set_result(load())
             except BaseException as exc:
-                task.set_exception(exc)
+                current.task.set_exception(exc)
                 raise
             finally:
-                with self._changed:
+                with self._lock:
                     del self._active[symbol]
-                    self._changed.notify_all()
-        # The published frame stays private, including from the first caller.
-        return task.result().copy()
+                    current.finished.notify_all()
+
+        frame = current.task.result()
+        # pandas copies of one shared frame need serialization. Never hold the
+        # registry lock while copying, so unrelated symbols can progress.
+        with current.copy_lock:
+            return frame.copy()

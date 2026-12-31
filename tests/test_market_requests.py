@@ -264,3 +264,46 @@ def test_empty_batch_throttles_individual_gaps_and_respects_force_refresh(temp_c
     provider.get_daily("AAPL", "2025-01-14", "2025-01-14", True)
     assert len(provider.get_daily("AAPL", "2025-01-13", "2025-01-17")) == 4
     assert src.fetch.call_count == 2
+
+
+def test_daily_completion_only_notifies_waiters_for_its_own_symbol(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Condition, Event
+    import data.daily_requests as daily
+
+    started, waiting, release = Event(), Event(), Event()
+    notifications = []
+
+    class TrackedCondition(Condition):
+        def wait(self, timeout=None):
+            self.waiting = True
+            waiting.set()
+            return super().wait(timeout)
+
+        def notify_all(self):
+            if getattr(self, "waiting", False):
+                notifications.append(self)
+            return super().notify_all()
+
+    def load():
+        started.set()
+        assert release.wait(5)
+        raise OSError("failed write")
+
+    monkeypatch.setattr(daily, "Condition", TrackedCondition)
+    requests = daily.DailyRequests()
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(requests.run, "AAPL", "short", load)
+        assert started.wait(5)
+        longer = pool.submit(requests.run, "AAPL", "long", lambda: bars("2025-01-07"))
+        try:
+            assert waiting.wait(5)
+            for symbol in ("SPY", "MSFT", "NVDA"):
+                assert len(requests.run(symbol, "short", lambda: bars("2025-01-06"))) == 1
+            assert not notifications
+        finally:
+            release.set()
+        assert isinstance(first.exception(5), OSError)
+        assert len(longer.result(5)) == 1
+    assert len(notifications) == 1
+    assert not requests._active
