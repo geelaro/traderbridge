@@ -111,6 +111,8 @@ class BaseStrategy(ABC):
     params: StrategyParams  # set by __init_subclass__ or constructor
     regime: Optional[str] = None  # "trend", "mean_reversion", or None for mixed
     long_only: bool = True  # set False to enable short entries
+    # Existing extensions receive the configured weekly frame unless they opt out.
+    uses_weekly_bars = True
 
     def __init__(self, params: Optional[StrategyParams] = None):
         if params is not None:

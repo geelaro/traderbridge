@@ -55,6 +55,7 @@ class RSI2MeanReversion(BaseStrategy):
         is auto-fetched once (or skipped when ``use_spy_filter=False``).
     """
 
+    uses_weekly_bars = False
     regime = "mean_reversion"
     long_only = True
 

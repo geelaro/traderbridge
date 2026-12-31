@@ -267,3 +267,52 @@ def test_failed_ensemble_does_not_reuse_proxy_on_next_scan(scanner, mock_provide
             scanner.scan(config, target_date=day)
     assert [call.kwargs["end"] for call in mock_provider.get_daily.call_args_list
             if call.args[0] == "SPY"] == ["2021-01-04", "2021-01-05"]
+
+
+def test_only_weekly_consumers_request_resampling(scanner, monkeypatch):
+    import strategy.signal_scanner as module
+
+    calls = []
+    original = scanner._fetch_weekly
+
+    def weekly(symbol, start, end):
+        calls.append(symbol)
+        return original(symbol, start, end)
+
+    monkeypatch.setattr(scanner, "_fetch_weekly", weekly)
+    items = [
+        {"symbol": "ONE", "active": "rsi2_mean_reversion", "monitor": ["turtle_trading"]},
+        {"symbol": "TWO", "active": "daily_macd_kdj", "monitor": ["weekly_macd"]},
+        {"symbol": "THREE", "active": "weekly_macd_kdj"},
+    ]
+    assert len(scanner.scan({"watchlist": items}, "2021-01-04")) == 5
+    assert calls == ["THREE"]
+
+    class Extension:
+        def __init__(self, **kwargs):
+            pass
+
+        def calculate_indicators(self, df, df_weekly=None):
+            calls.append(df_weekly.index.freqstr)
+            return df.iloc[:0]
+
+    monkeypatch.setitem(module.STRATEGY_MAP, "extension", Extension)
+    scanner.weekly_anchor = "W-WED"
+    scanner.scan({"watchlist": [{"symbol": "NEW", "active": "extension"}]}, "2021-01-04")
+    assert calls[-2:] == ["NEW", "W-WED"]
+
+
+def test_scan_keeps_frames_only_until_last_use(scanner, mock_provider, synthetic_ohlcv):
+    live = []
+
+    def fetch(symbol, **kwargs):
+        live.append((symbol, set(scanner._data_cache), set(scanner._weekly_cache)))
+        return synthetic_ohlcv
+
+    mock_provider.get_daily.side_effect = fetch
+    symbols = ["AAPL", "MSFT", "AAPL", "NVDA"]
+    config = {"watchlist": [{"symbol": s, "active": "weekly_macd_kdj"} for s in symbols]}
+    rows = scanner.scan(config, "2021-01-04")
+    assert [row["symbol"] for row in rows] == symbols
+    assert live == [("AAPL", set(), set()), ("MSFT", {"AAPL"}, {"AAPL"}), ("NVDA", set(), set())]
+    assert not scanner._data_cache and not scanner._weekly_cache

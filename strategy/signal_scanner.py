@@ -8,6 +8,7 @@ collect the last-bar signal/price/ATR/indicators snapshot.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from datetime import date
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
@@ -93,20 +94,31 @@ class SignalScanner:
 
     def _scan_pass(self, config, start, target_date, orphan_positions, monitors):
         results: List[dict] = []
-        # --- watchlist symbols -------------------------------------------------
-        for item in config.get("watchlist", []):
+        watchlist = tuple(config.get("watchlist", ()))
+        orphans = tuple(orphan_positions or ())
+        remaining = Counter(item["symbol"] for item in watchlist)
+        remaining.update(item["symbol"] for item in orphans)
+
+        def release(symbol):
+            remaining[symbol] -= 1
+            if not remaining[symbol]:
+                self._data_cache.pop(symbol, None)
+                self._weekly_cache.pop(symbol, None)
+
+        for item in watchlist:
             results.extend(
                 self._scan_symbol(
                     {**item, "_strategy_params": config.get("strategy", {})},
                     start, target_date, active_first=monitors,
                 )
             )
+            release(item["symbol"])
 
-        # --- orphan positions --------------------------------------------------
-        if orphan_positions:
+        if orphans:
             scanned = {r["symbol"] for r in results}
-            for op in orphan_positions:
+            for op in orphans:
                 if op["symbol"] in scanned:
+                    release(op["symbol"])
                     continue  # already scanned via watchlist
                 item = {
                     "symbol": op["symbol"],
@@ -116,6 +128,7 @@ class SignalScanner:
                 }
                 rows = self._scan_symbol(item, start, target_date, active_first=False)
                 results.extend(rows)
+                release(op["symbol"])
                 scanned.update(r["symbol"] for r in rows)
 
         return results
@@ -153,14 +166,10 @@ class SignalScanner:
         if df is None or df.empty:
             return []
 
-        df_weekly = self._fetch_weekly(symbol, start, target_date)
-
-        if target_date not in df.index.strftime("%Y-%m-%d"):
+        cutoff = pd.Timestamp(target_date)
+        if cutoff not in df.index:
             logger.warning("[%s] %s 无 K 线数据, 使用最新 bar %s",
                            symbol, target_date, df.index[-1].strftime("%Y-%m-%d"))
-            bar_date = df.index[-1].strftime("%Y-%m-%d")
-        else:
-            bar_date = target_date
 
         results: List[dict] = []
         for strat_name in strategy_names:
@@ -194,8 +203,10 @@ class SignalScanner:
                 strat_params = {**strat_params, "spy_df": self._spy_history[since]}
             strategy = STRATEGY_MAP[strat_name](**strat_params)
             try:
-                df_sig = strategy.calculate_indicators(df, df_weekly=df_weekly)
-                df_sig = df_sig.loc[df_sig.index <= pd.Timestamp(target_date)]
+                weekly = (self._fetch_weekly(symbol, start, target_date)
+                          if getattr(strategy, "uses_weekly_bars", True) else None)
+                df_sig = strategy.calculate_indicators(df, df_weekly=weekly)
+                df_sig = df_sig.loc[df_sig.index <= cutoff]
                 if df_sig.empty:
                     continue
                 if self.replay_cache is None:
@@ -306,10 +317,7 @@ class SignalScanner:
         price = float(df_sig["Close"].iloc[idx])
         atr = float(df_sig["ATR"].iloc[idx]) if "ATR" in df_sig.columns else 0
 
-        bar_date = (
-            target_date if target_date in df_sig.index.strftime("%Y-%m-%d")
-            else df_sig.index[-1].strftime("%Y-%m-%d")
-        )
+        bar_date = df_sig.index[-1].date().isoformat()
 
         indicators: Dict[str, float] = {}
         for col in df_sig.columns:

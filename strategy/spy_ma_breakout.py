@@ -59,6 +59,7 @@ class SPYMABreakout(BaseStrategy):
     Stop-loss:    Close < MA (trend broken)
     """
 
+    uses_weekly_bars = False
     regime = "trend"
     long_only = True
 
