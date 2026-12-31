@@ -7,8 +7,10 @@ import json
 import logging
 import re
 from abc import ABC
+from contextlib import closing
 from datetime import datetime
-from typing import Optional
+from threading import Lock
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -32,6 +34,18 @@ def _source_error(exc: Exception) -> pd.DataFrame:
     return frame
 
 
+# Requests applies these limits to connect and read inactivity separately.
+_DAILY_TIMEOUT = (5, 15)
+
+
+def _daily_get(url, **kwargs):
+    # Non-streaming requests buffer the response before closing the pool.
+    with closing(_make_session()) as session:
+        response = session.get(url, timeout=_DAILY_TIMEOUT, **kwargs)
+        response.raise_for_status()
+        return response
+
+
 def _make_session() -> requests.Session:
     s = requests.Session()
     s.trust_env = False
@@ -53,23 +67,14 @@ def _et_today_naive() -> pd.Timestamp:
     return pd.Timestamp.now(tz=_ET).normalize().tz_localize(None)
 
 
-_YAHOO_SESSION: Optional[requests.Session] = None
+_YAHOO_COOKIES = None
+_YAHOO_RETRY_AT = 0.0
+_YAHOO_LOCK = Lock()
 
 
 def _yahoo_session() -> requests.Session:
-    """Return a requests.Session with Yahoo cookie set.
-
-    Yahoo Finance requires a cookie from fc.yahoo.com before serving
-    chart endpoints.  The session is cached per process.
-
-    Honours ``HTTPS_PROXY`` / ``HTTP_PROXY`` env vars so users behind a
-    local proxy (Clash / V2Ray) can reach Yahoo.  Set ``trust_env=True``
-    is the default for requests, but we make it explicit here because
-    some earlier version of this code disabled it.
-    """
-    global _YAHOO_SESSION
-    if _YAHOO_SESSION is not None:
-        return _YAHOO_SESSION
+    """Share a cookie snapshot, never a mutable session across chart requests."""
+    global _YAHOO_COOKIES, _YAHOO_RETRY_AT
     s = requests.Session()
     s.trust_env = True
     s.headers.update({
@@ -78,11 +83,22 @@ def _yahoo_session() -> requests.Session:
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         ),
     })
-    try:
-        s.get("https://fc.yahoo.com", timeout=10)
-    except requests.RequestException:
-        pass
-    _YAHOO_SESSION = s
+    with _YAHOO_LOCK:
+        if _YAHOO_COOKIES is not None:
+            _YAHOO_COOKIES.clear_expired_cookies()
+        if _YAHOO_COOKIES:
+            s.cookies.update(_YAHOO_COOKIES)
+        elif monotonic() >= _YAHOO_RETRY_AT:
+            try:
+                # fc.yahoo.com may set the cookie even on a 404 response.
+                s.get("https://fc.yahoo.com", timeout=(5, 5))
+            except requests.RequestException:
+                pass  # Try the chart directly. A later request can warm again.
+            if s.cookies:
+                _YAHOO_COOKIES = s.cookies.copy()
+            else:
+                # Avoid serial warmup timeouts for queued symbols during outages.
+                _YAHOO_RETRY_AT = monotonic() + 60
     return s
 
 
@@ -180,9 +196,7 @@ class TencentSource(DataSource):
 
         params = {"param": f"{code},day,{start},,2000,qfq"}
         try:
-            s = _make_session()
-            r = s.get(self.URL, params=params, timeout=30)
-            r.raise_for_status()
+            r = _daily_get(self.URL, params=params)
             data = r.json()
         except (requests.RequestException, ValueError, KeyError) as e:
             logger.warning("Tencent fetch error for %s: %s", sym, e)
@@ -250,9 +264,7 @@ class SinaSource(DataSource):
         code = self._normalise_symbol(symbol)
         params = {"symbol": code, "scale": "240", "ma": "no", "datalen": "2000"}
         try:
-            s = _make_session()
-            r = s.get(self.URL, params=params, timeout=30)
-            r.raise_for_status()
+            r = _daily_get(self.URL, params=params)
             data = json.loads(r.text)
         except (requests.RequestException, json.JSONDecodeError, KeyError) as e:
             logger.warning("Sina fetch error for %s: %s", symbol, e)
@@ -434,10 +446,7 @@ class SinaUSSource(DataSource):
         sym = symbol.upper()
         params = {"symbol": sym, "num": 5000}
         try:
-            s = _make_session()
-            r = s.get(self.URL, params=params,
-                      headers={"Referer": "https://finance.sina.com.cn/"}, timeout=30)
-            r.raise_for_status()
+            r = _daily_get(self.URL, params=params, headers={"Referer": "https://finance.sina.com.cn/"})
         except requests.RequestException as e:
             logger.warning("SinaUS fetch error for %s: %s", sym, e)
             return _source_error(e)
@@ -513,14 +522,14 @@ class YahooChartSource(DataSource):
             "period2": t2,
         }
         try:
-            s = _yahoo_session()
-            r = s.get(f"{self.URL}/{yahoo_sym}", params=params, timeout=30)
-            r.raise_for_status()
+            with closing(_yahoo_session()) as session:
+                r = session.get(f"{self.URL}/{yahoo_sym}", params=params, timeout=_DAILY_TIMEOUT)
+                r.raise_for_status()
+                data = r.json()
         except (requests.RequestException, ValueError) as e:
             logger.warning("YahooChart fetch error for %s: %s", sym, e)
             return _source_error(e)
 
-        data = r.json()
         chart = data.get("chart", {}).get("result", [{}])
         if not chart or chart[0] is None:
             return pd.DataFrame(columns=OHLCV_COLUMNS)
@@ -582,9 +591,7 @@ class CBOEVixSource(DataSource):
     def fetch(self, symbol: str, start: str, end: str) -> pd.DataFrame:
         import io
         try:
-            s = _make_session()
-            r = s.get(self.URL, timeout=30)
-            r.raise_for_status()
+            r = _daily_get(self.URL)
         except requests.RequestException as e:
             logger.warning("CBOE fetch error for %s: %s", symbol, e)
             return _source_error(e)
