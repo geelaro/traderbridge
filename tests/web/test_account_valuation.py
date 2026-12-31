@@ -9,9 +9,16 @@ import pytest
 from api.dependencies import get_cache, get_config, get_provider
 from api.services import local_actions
 from utils.env import load_toml
+from utils.market_calendar import us_reference_close
 from .test_accounts import BASE, HEADER, READER, book, connect, preview, register
 
 URL = BASE + "/valuation"
+
+
+def stale_us_day():
+    # Yesterday can still be the valid reference close on a holiday or weekend.
+    reference = date.fromisoformat(us_reference_close(date.today()))
+    return date.fromisoformat(us_reference_close(reference - timedelta(days=1)))
 
 
 @pytest.fixture
@@ -74,7 +81,7 @@ def test_closed_account_and_stale_price(portfolio):
 
     class Stale:
         def get_daily(self, symbol, start, end):
-            return pd.DataFrame({"Close": [110.]}, index=pd.to_datetime([date.today()-timedelta(days=1)]))
+            return pd.DataFrame({"Close": [110.]}, index=pd.to_datetime([stale_us_day()]))
     c.app.dependency_overrides[get_provider] = Stale
     add(c, "乙", [f"GOOGL,{date.today()},opening,2,110,0"])
     assert c.get(URL).json()["missing"] == ["GOOGL"]
@@ -182,7 +189,7 @@ def test_fund_assets_missing_cash_or_quote(portfolio, price_cache, monkeypatch):
     assert missing["market_value"] == "110.00" and missing["holding_pnl"] == "10.00"
     assert missing["cash"] is missing["assets"] is None
     add_fund(c, account, "opening", 250, "start", debt="10")
-    stale = query(date.today()-timedelta(days=1))
+    stale = query(stale_us_day())
     assert stale["cash"] == "240.00" and stale["missing"] == ["GOOGL"]
     assert stale["assets"] is stale["market_value"] is stale["holding_pnl"] is None
     monkeypatch.setattr(funds, "import_module", lambda _: None)
