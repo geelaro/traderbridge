@@ -208,15 +208,13 @@ def test_missing_and_unknown_source(env, capsys):
     assert "missing_version" in capsys.readouterr().out
 
 
-def test_github_retry(env, monkeypatch):
+def mock_repository(root, config, monkeypatch, fetched):
     import base64
-    root, config, db = env
-    publish(root, [export(), export("14:00")])
     settings = json.loads(config.read_text())
     del settings["directory"]
     config.write_text(json.dumps(dict(settings, repository="org/data", repository_id=42)))
     monkeypatch.setenv("BRIEFING_GITHUB_TOKEN", "fake")
-    blobs = {f"{i:040x}": p for i, p in enumerate((root / "briefings").rglob("*.json"))}
+    blobs = {f"{i:040x}": p for i, p in enumerate(p for p in root.rglob("*.json") if p != config)}
 
     def fake(request):
         assert request.method == "GET" and request.url.host == "api.github.com"
@@ -229,8 +227,17 @@ def test_github_retry(env, monkeypatch):
                 for k, p in blobs.items()])
         else:
             key = path.split("/")[-1]
+            fetched.append(blobs[key].relative_to(root).as_posix())
             data = dict(sha=key, encoding="base64", content=base64.b64encode(blobs[key].read_bytes()).decode())
         return httpx.Response(200, json=data)
+
+    return httpx.MockTransport(fake)
+
+
+def test_github_retry(env, monkeypatch):
+    root, config, db = env
+    publish(root, [export(), export("14:00")])
+    transport = mock_repository(root, config, monkeypatch, [])
 
     def offline(request):
         raise httpx.ConnectError("offline")
@@ -239,7 +246,7 @@ def test_github_retry(env, monkeypatch):
         with pytest.raises(httpx.ConnectError):
             r.sync(config, True, client)
         assert not db.exists()
-    with httpx.Client(transport=httpx.MockTransport(fake)) as client:
+    with httpx.Client(transport=transport) as client:
         assert r.sync(config, True, client) == 0
         assert len(rows(db)) == 2
 
@@ -279,3 +286,29 @@ receiver.main()
     assert len(rows(db)) == 1
     assert r.sync(config, True, None) == 0
     assert len(rows(db)) == 2
+
+
+def test_pending_only_dry_run(env, monkeypatch, capsys):
+    root, config, db = env
+    config.write_text(json.dumps(dict(json.loads(config.read_text()), allow_import=False)))
+    publish(root, [])
+    pending = root / "pending" / DAY
+    pending.mkdir(parents=True)
+    for slot in ("0800", "1400"):
+        (pending / f"{slot}-raw-v1.json").write_text("synthetic sentinel")
+    expected = [f"{DAY} {slot} not_acquired PIOS - baseline -" for slot in r.SLOTS]
+    for _ in range(2):
+        result = subprocess.run([sys.executable, "-m", "briefing_sync", config],
+                                capture_output=True, text=True)
+        assert result.returncode == 1
+        assert result.stdout.splitlines() == expected
+        assert not db.exists() and not list(root.glob("*.sqlite"))
+
+    fetched = []
+    transport = mock_repository(root, config, monkeypatch, fetched)
+    with httpx.Client(transport=transport) as client:
+        for _ in range(2):
+            assert r.sync(config, False, client) == 1
+            assert capsys.readouterr().out.splitlines() == expected
+            assert not db.exists() and not list(root.glob("*.sqlite"))
+    assert fetched == [f"briefings/{DAY}/manifest-v1.json"] * 2

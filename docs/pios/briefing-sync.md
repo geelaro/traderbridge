@@ -76,3 +76,15 @@ briefings/2025-01-02/1400-v1.json pending_baseline PIOS - baseline -
 同库 briefing_sources 保存源端元数据与 PIOS 版本，和 research_briefings 在同一事务确认。重复正文复用已有版本，基线不同则拒绝。手工导入继续按获取时间选择晨报。独立的数据库同名后缀 .sync.sqlite 文件保存不可变文件指纹 pins 和每个路径最近一次结果 results。指纹用于检测改写，不代表已完成。断网、关机、进程退出或结果不明后重跑同一命令，先回读正文与基线再决定是否确认。保留两份数据库并一起备份。工作台使用同一 TRADERBRIDGE_DB 时可在 /research/briefings 按日期和版本查看原文。验收时仅使用隔离库。
 
 默认无调度。手工验收后可选用本机 cron 或 Windows 任务计划程序，在本机登录后每小时从仓库根目录运行上述 --apply 命令，禁止重叠运行，凭据只从受保护环境读取。停止时先撤销 allow_import 再禁用计划。不要将口令放在命令行。
+
+## 待核区与正式导出的边界
+
+资料不足时，导出器可在私有仓库的 pending/YYYY-MM-DD/ 下保留待核材料。接收器仅消费 briefings/ 下的清单和对应版本。GitHub 递归目录树可包含待核文件名，但不会请求其 blob。正式目录只有清单且两期均为 not_acquired 时，dry-run 输出两行 not_acquired，退出码 1 表示待核。重复运行不写研究库和回执。不要把原始待核文件移入正式目录。
+
+生成端应在形成简报时同步保留以下证据，缺失时维持待核状态。
+
+1. 明确写下实际资料截止时间 event_at（含时区），原发布时点 published_at 及取得时点 acquired_at 各自独立。禁止以聊天出稿时间或计划时间倒填截止时间。
+2. 保存原消息身份、稳定期次 ID、源版本与完整 Markdown，来源须有可点击的原始 URL。只有内部引用标记时无法证明链接完整。以原消息核实字节数和抓取完成状态，再计算规范摘要。
+3. 午报生成时记录实际使用的晨报 source_id、source_version 和规范摘要，分别导出为 baseline_source_id、baseline_source_version、baseline_sha256。新导出三者一并提供，接收端仍兼容 v1 省略摘要。不得以当天最新晨报猜测。
+
+待证据齐全后，追加正式版本和下一份清单，保留旧清单。该契约不自动变更云端生成任务或本机调度。
