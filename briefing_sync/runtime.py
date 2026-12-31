@@ -1,12 +1,18 @@
 """Process-local credential lookup and a crash-safe per-target lock."""
 from contextlib import closing, contextmanager
 import os
+import json
 from pathlib import Path
 import sqlite3
 
 
 class Rejected(Exception):
     """Safe diagnostic without raw input."""
+
+
+def read_config(path):
+    # The dashboard provides a live reader for encrypted settings.
+    return path() if callable(path) else json.loads(path.read_text("utf-8"))
 
 
 def check(condition, reason):

@@ -18,13 +18,13 @@ from api.book_setup import LocalOwner, book_path
 from api.routes.briefing_sync import router
 from api.schemas.briefing_sync import Export
 from briefing_sync.source import snapshot
-from briefing_sync.runtime import Rejected, check, credential, exclusive
+from briefing_sync.runtime import Rejected, check, credential, exclusive, read_config
 
 HOST = "http://127.0.0.1:8000"
 SLOTS = ("08:00", "14:00")
 
 
-def local_client(target, authorize):
+def local_client(target, authorize, owner_header=None):
     app = FastAPI()
     path = book_path()
     setup = LocalOwner(path) if path else None
@@ -34,7 +34,10 @@ def local_client(target, authorize):
     app.include_router(router)
     client = TestClient(app, base_url=HOST, headers={
         "Origin": HOST, "X-TraderBridge-Action": "confirm"})
-    client.auth = ("owner", credential("BRIEFING_OWNER_PASSWORD"))
+    if owner_header is None:
+        client.auth = ("owner", credential("BRIEFING_OWNER_PASSWORD"))
+    else:
+        client.headers["Authorization"] = owner_header
     return client
 
 
@@ -105,8 +108,9 @@ def manifests(files, read, day, pin):
     return previous
 
 
-def sync(config_path, apply, remote, *, observe=None, scheduled_config=None, stopped=lambda: False, quiet=False):
-    config = json.loads(config_path.read_text("utf-8"))
+def sync(config_path, apply, remote, *, observe=None, scheduled_config=None, stopped=lambda: False,
+         quiet=False, token=None, owner_header=None):
+    config = read_config(config_path)
     if scheduled_config is not None:
         check(config == scheduled_config, "schedule_changed")
     target = Path(config["database"])
@@ -117,12 +121,12 @@ def sync(config_path, apply, remote, *, observe=None, scheduled_config=None, sto
 
     def authorize():
         check(not stopped(), "stopped")
-        current = json.loads(config_path.read_text("utf-8"))
+        current = read_config(config_path)
         check(apply and current == config and current.get("allow_import") is True, "disabled")
 
     if apply:
         authorize()
-    files, read = snapshot(config, remote, stopped=stopped)
+    files, read = snapshot(config, remote, stopped=stopped, token=token)
     days = set()
     for name in files:
         match = re.fullmatch(r"briefings/(\d{4}-\d\d-\d\d)/(manifest|0800|1400)-v[1-9]\d{0,5}\.json", name)
@@ -132,7 +136,7 @@ def sync(config_path, apply, remote, *, observe=None, scheduled_config=None, sto
     journal = target.with_name(target.name + ".sync.sqlite")
     check(not journal.is_symlink(), "invalid_journal")
     failed = False
-    with local_client(target, authorize) as client:
+    with local_client(target, authorize, owner_header) as client:
         post(client, "/authorize", {})
         location = journal if apply else (
             journal.as_uri() + "?mode=ro" if journal.exists() else ":memory:")

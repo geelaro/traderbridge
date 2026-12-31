@@ -1,0 +1,24 @@
+.sync-nav,.sync-panel header,.sync-summary,.sync-panel footer,.sync-panel .sync-auto {
+  display:flex; align-items:center; flex-wrap:wrap; gap:12px;
+}
+.sync-nav {border-bottom:1px solid var(--line);margin:0 0 22px}
+.sync-nav button {background:none;border:0;border-radius:0;border-bottom:2px solid transparent;padding:10px 4px;color:var(--muted)}
+.sync-nav button[aria-pressed=true] {color:var(--accent);border-color:currentColor}
+.sync-panel {max-width:880px;min-width:0;overflow-wrap:anywhere}
+.sync-panel header,.sync-summary {justify-content:space-between}
+.sync-panel h2,.sync-panel legend {font-weight:600;font-size:17px}
+.sync-summary {background:var(--wash);padding:16px;margin-top:14px;border-radius:8px}
+.sync-summary strong {display:block;margin-top:5px;font-size:14px;font-variant-numeric:tabular-nums}
+.sync-panel small,.sync-panel p {color:var(--muted);font-size:13px;line-height:1.6;margin:10px 0}
+.sync-panel fieldset {border:0;min-width:0;padding:0;margin:22px 0}
+.sync-panel label {display:grid;gap:6px;font-size:14px;min-width:0;margin-top:16px}
+.sync-grid {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px}
+.sync-panel :is(input:not([type=checkbox]),textarea) {min-width:0;width:100%;font:inherit;border:1px solid var(--line);background:transparent;color:inherit;border-radius:6px;padding:9px;box-sizing:border-box}
+.sync-panel :focus-visible,.sync-nav :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.sync-panel footer {margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}
+.sync-panel [role=status] {color:var(--accent)}
+.sync-panel [role=alert] {color:#bb463e}
+@media(max-width:620px) {
+  .sync-grid {grid-template-columns:minmax(0,1fr);gap:0}
+  .sync-summary {align-items:flex-start;flex-direction:column}
+}

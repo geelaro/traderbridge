@@ -30,6 +30,10 @@ output/
 *.db-shm
 *.db-wal
 *.db-journal
+*.db.briefing-*.lock*
+*.db.schedule.lock*
+*.db.sync.sqlite
+*.db.sync.sqlite-*
 *.tbvault
 
 # IDE

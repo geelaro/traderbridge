@@ -88,9 +88,52 @@ def supervise(path, stop):
             return
 
 
+def managed_worker(stop):
+    from api.services import briefing_settings as service
+    from briefing_sync.runtime import Rejected, exclusive
+
+    target = default_db_path()
+    try:
+        with exclusive(target, ".briefing-worker.lock"):
+            last = None
+            while not stop.is_set():
+                state = service.vault.load(target)
+                config = state.get("config", {})
+                if not config.get("schedule_enabled") or not config.get("schedule_verified"):
+                    return
+                slot = (config["revision"], service.schedule.due(datetime.now(SGT), config["pull_times"]))
+                if slot != last:
+                    service.run(target, state, state["owner"], stop)
+                    last = slot
+                stop.wait(10)
+    except Rejected:
+        return
+
+
+async def managed_loop(stop):
+    from api.services import briefing_vault
+    while not stop.is_set():
+        try:
+            if briefing_vault.location(default_db_path()).exists():
+                await asyncio.to_thread(managed_worker, stop)
+        except Exception:
+            logger.warning("briefing_sync settings_unavailable")
+        await asyncio.sleep(10)
+
+
 @asynccontextmanager
 async def lifespan(app):
     value = os.getenv("TRADERBRIDGE_BRIEFING_SYNC_CONFIG")
+    if not value and os.name == "nt":
+        stop = Event()
+        task = asyncio.create_task(managed_loop(stop))
+        try:
+            yield
+        finally:
+            stop.set()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        return
     if not value or not Path(value).is_absolute():
         yield
         return

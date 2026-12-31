@@ -1,7 +1,7 @@
 """One shared scheduled pass with bounded catch-up."""
 from contextlib import nullcontext
 from datetime import datetime, timedelta
-import json
+
 from pathlib import Path
 import re
 import time
@@ -9,7 +9,7 @@ import time
 import httpx
 
 from api.schemas.briefings import SGT
-from briefing_sync.runtime import Rejected, check, exclusive
+from briefing_sync.runtime import Rejected, check, exclusive, read_config
 
 
 def due(now, times):
@@ -26,7 +26,7 @@ def due(now, times):
 
 
 def run(path, apply, remote, sync, *, stop=None, backend_config=None):
-    config = json.loads(path.read_text("utf-8"))
+    config = read_config(path)
     check(config.get("schedule_enabled") is True, "schedule_disabled")
     backend = backend_config is not None
     check(config.get("schedule_mode") == ("backend" if backend else "os"), "wrong_schedule_mode")
@@ -46,9 +46,13 @@ def run(path, apply, remote, sync, *, stop=None, backend_config=None):
                 if stop is None:
                     time.sleep(delay)
                 else:
-                    stop.wait(delay)
+                    # Release the sync lock promptly when the owner disables or revises the job.
+                    for _ in range(delay // 5):
+                        if stop.wait(5):
+                            break
+                        check(read_config(path) == config, "schedule_changed")
             check(not stopped(), "stopped")
-            check(json.loads(path.read_text("utf-8")) == config, "schedule_changed")
+            check(read_config(path) == config, "schedule_changed")
             expected = due(datetime.now(SGT), config.get("pull_times", ["09:00", "15:00"]))
             latest = {}
 

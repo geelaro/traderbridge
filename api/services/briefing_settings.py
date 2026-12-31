@@ -1,0 +1,159 @@
+"""Owner-managed Windows sync. All remote requests use the existing receiver."""
+from collections import Counter
+from datetime import datetime
+import os
+import re
+from uuid import uuid4
+
+import httpx
+from fastapi import HTTPException
+
+from api.schemas.briefings import SGT
+from api.services import briefing_vault as vault
+from briefing_sync import receiver, schedule, source
+from briefing_sync.runtime import Rejected, check, exclusive
+from data.cache import default_db_path
+
+
+def external():
+    return bool(os.getenv("TRADERBRIDGE_BRIEFING_SYNC_CONFIG"))
+
+
+def remote():
+    return httpx.Client(trust_env=False, proxy=os.getenv("HTTPS_PROXY") or None, timeout=15)
+
+
+def status():
+    if external():
+        return {"unavailable": "当前由外部同步配置管理。切换至页面管理前，请移除启动环境中的同步配置路径并重启后端。"}
+    if os.name != "nt":
+        return {"unavailable": "页面加密保存需要 Windows。此环境可使用外部同步配置。"}
+    state = vault.load(default_db_path())
+    config = state.get("config", {})
+    return dict(configured=bool(state), revision=config.get("revision", ""),
+                repository=config.get("repository", "geelaro/pios-briefings"),
+                repository_id=config.get("repository_id", 1519273063),
+                allowed_sources=config.get("allowed_sources", []),
+                pull_times=config.get("pull_times", ["09:00", "15:00"]),
+                automatic=config.get("schedule_enabled", False), last=state.get("last"))
+
+
+def check_revision(state, revision):
+    check(state.get("config", {}).get("revision", "") == revision, "schedule_changed")
+
+
+def update(body, header):
+    check(os.name == "nt" and not external(), "unavailable")
+    target = default_db_path()
+    state = vault.load(target)
+    check_revision(state, body.revision)
+    if body.action in ("disable", "clear"):
+        with exclusive(target, ".briefing-settings.lock"):
+            state = vault.load(target)
+            check_revision(state, body.revision)
+            if body.action == "clear":
+                vault.location(target).unlink(missing_ok=True)
+                return "已清除本机同步配置及凭据"
+            check(bool(state), "missing_config")
+            state["config"].update(schedule_enabled=False, schedule_verified=False, revision=uuid4().hex)
+            state.pop("owner", None)
+            vault.save(target, state)
+            return "自动同步已关闭"
+    if body.action == "sync":
+        check(bool(state), "missing_config")
+        return run(target, state, header)
+    repo = body.repository.strip().removeprefix("https://github.com/").rstrip("/")
+    check(re.fullmatch(r"[\w-]+/[\w.-]+", repo) and body.repository_id > 0, "invalid_repository")
+    token = body.token.get_secret_value().strip()
+    old = state.get("config", {})
+    if not token and (repo, body.repository_id) == (old.get("repository"), old.get("repository_id")):
+        token = state["token"]
+    check(bool(re.fullmatch(r"[A-Za-z0-9_]{10,512}", token)), "missing_credential")
+    config = dict(repository=repo, repository_id=body.repository_id, database=str(target),
+                  allowed_sources=sorted(set(body.allowed_sources)), pull_times=body.pull_times,
+                  schedule_mode="backend", schedule_enabled=body.automatic,
+                  schedule_verified=body.automatic, allow_import=True, revision=uuid4().hex)
+    schedule.due(datetime.now(SGT), body.pull_times)
+    with remote() as client:
+        files, _ = source.snapshot(config, client, token=token)
+    if body.action == "test":
+        return f"已连接私有仓库，正式目录有 {len(files)} 个 JSON 文件。尚未导入。"
+    check(bool(config["allowed_sources"]), "missing_sources")
+    value = dict(config=config, token=token)
+    if body.automatic:
+        value["owner"] = header
+    with exclusive(target, ".briefing-settings.lock"):
+        check_revision(vault.load(target), body.revision)
+        vault.save(target, value)
+    return "已验证连接并加密保存配置"
+
+
+def run(target, state, header, stop=None):
+    automatic = stop is not None
+    config = state["config"]
+    counts = Counter()
+
+    def current():
+        live = vault.load(target).get("config")
+        check(live == config and not external(), "schedule_changed")
+        return live
+
+    def receive(*args, observe=None, **kwargs):
+        counts.clear()
+
+        def record(name, result, item):
+            counts[result] += 1
+            if observe:
+                observe(name, result, item)
+
+        return receiver.sync(*args, **kwargs, token=state["token"], owner_header=header, observe=record)
+
+    try:
+        with remote() as client:
+            if automatic:
+                code = schedule.run(current, True, client, receive, stop=stop, backend_config=config)
+            else:
+                with exclusive(target):
+                    code = receive(current, True, client, quiet=True)
+        issue = "到期简报尚未全部确认" if code == 1 else "同步失败，请检查网络和令牌" if code else ""
+    except Rejected as exc:
+        if str(exc) in ("already_running", "schedule_changed", "stopped"):
+            raise
+        issue = reason(exc)
+        code = 2
+    except Exception:
+        issue, code = "同步失败，请检查网络、配置及本机存储", 2
+    last = dict(at=datetime.now(SGT).isoformat(timespec="seconds"), automatic=automatic,
+                counts=dict(counts), issue=issue, code=code)
+    with exclusive(target, ".briefing-settings.lock"):
+        current()
+        state["last"] = last
+        vault.save(target, state)
+    return issue or "已完成同步核对"
+
+
+def reason(exc):
+    return {
+        "missing_config": "请先保存配置",
+        "missing_credential": "请填写有效的 GitHub 令牌。更换仓库时须重新填写。",
+        "missing_sources": "请填写至少一个允许导入的 ChatGPT 会话链接",
+        "invalid_repository": "请核对仓库名称和数字 ID",
+        "invalid_pull_times": "晨报时间必须早于午报时间",
+        "github_unavailable": "GitHub 读取失败，请核对仓库、令牌权限及请求额度",
+        "unauthorized_repository": "请核对私有仓库名称和数字 ID",
+        "owner_required": "所有者认证失败，请重新登录并保存",
+        "already_running": "已有同步或配置操作正在运行，请稍后刷新",
+        "schedule_changed": "配置已变更，请刷新后重试",
+        "empty_source": "正式目录还没有简报清单",
+    }.get(str(exc), "操作未完成，请检查同步配置和来源文件")
+
+
+def process(body, header):
+    try:
+        return dict(message=update(body, header), state=status())
+    except Rejected as exc:
+        raise HTTPException(409, reason(exc)) from None
+    except httpx.HTTPError:
+        raise HTTPException(502, "无法连接 GitHub，请检查网络和代理") from None
+    except Exception:
+        raise HTTPException(503, "无法处理同步配置，请检查本机加密存储和网络") from None

@@ -8,7 +8,7 @@ from briefing_sync.runtime import check, credential
 LIMIT = 2_000_000
 
 
-def snapshot(config, client, *, stopped=lambda: False):
+def snapshot(config, client, *, stopped=lambda: False, token=None):
     repo = config.get("repository")
     if repo is None:
         root = Path(config["directory"])
@@ -25,7 +25,8 @@ def snapshot(config, client, *, stopped=lambda: False):
 
     check("directory" not in config and re.fullmatch(r"[\w-]+/[\w.-]+", repo)
           and repo.split("/")[1] not in (".", ".."), "invalid_repository")
-    token = credential("BRIEFING_GITHUB_TOKEN")
+    if token is None:
+        token = credential("BRIEFING_GITHUB_TOKEN")
     check(bool(token), "missing_credential")
 
     def get(endpoint):
