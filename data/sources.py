@@ -9,6 +9,7 @@ import re
 from abc import ABC
 from contextlib import closing
 from datetime import datetime
+from math import isfinite
 from threading import Lock
 from time import monotonic
 from zoneinfo import ZoneInfo
@@ -530,35 +531,42 @@ class YahooChartSource(DataSource):
             logger.warning("YahooChart fetch error for %s: %s", sym, e)
             return _source_error(e)
 
-        chart = data.get("chart", {}).get("result", [{}])
-        if not chart or chart[0] is None:
+        if not isinstance(data, dict) or not isinstance(data.get("chart"), dict):
+            return _source_error(ValueError("invalid Yahoo chart envelope"))
+        chart = data["chart"].get("result")
+        if not isinstance(chart, list) or not chart or not isinstance(chart[0], dict):
             return pd.DataFrame(columns=OHLCV_COLUMNS)
 
         result = chart[0]
-        timestamps = result.get("timestamp", [])
-        quote = result.get("indicators", {}).get("quote", [{}])[0]
+        indicators = result.get("indicators")
+        quotes = indicators.get("quote") if isinstance(indicators, dict) else None
+        if not isinstance(quotes, list) or not quotes or not isinstance(quotes[0], dict):
+            return pd.DataFrame(columns=OHLCV_COLUMNS)
 
+        columns = [result.get("timestamp"), *(quotes[0].get(col.lower()) for col in OHLCV_COLUMNS)]
+        if not all(isinstance(column, list) for column in columns):
+            return pd.DataFrame(columns=OHLCV_COLUMNS)
+
+        # Align by position before filtering. A short column loses only its
+        # incomplete tail, and a bad bar cannot cool down unrelated symbols.
         rows = []
-        for i, ts in enumerate(timestamps):
-            o = quote.get("open", [None])[i]
-            h = quote.get("high", [None])[i]
-            lv = quote.get("low", [None])[i]
-            c = quote.get("close", [None])[i]
-            v = quote.get("volume", [None])[i]
-            if any(x is None for x in (o, h, lv, c, v)):
+        for ts, *values in zip(*columns):
+            try:
+                if type(ts) not in (int, float) or not isfinite(ts):
+                    continue
+                if any(value is None or isinstance(value, bool) for value in values):
+                    continue
+                *prices, volume = map(float, values)
+                if not all(map(isfinite, prices)) or not 0 <= volume < 2**63:
+                    continue
+                day = pd.Timestamp(ts, unit="s", tz="UTC").tz_localize(None).normalize()
+            except (TypeError, ValueError, OverflowError):
                 continue
-            rows.append({
-                "date": pd.Timestamp(ts, unit="s", tz="UTC").tz_localize(None).normalize(),
-                "Open": round(float(o), 4),
-                "High": round(float(h), 4),
-                "Low": round(float(lv), 4),
-                "Close": round(float(c), 4),
-                "Volume": float(v),
-            })
+            rows.append((day, *(round(price, 4) for price in prices), volume))
 
         if not rows:
             return pd.DataFrame(columns=OHLCV_COLUMNS)
-        df = pd.DataFrame(rows).set_index("date").sort_index()
+        df = pd.DataFrame(rows, columns=["date", *OHLCV_COLUMNS]).set_index("date").sort_index()
         df = apply_us_splits(df, sym)
         return self.validate(df, symbol)
 

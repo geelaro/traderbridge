@@ -116,3 +116,46 @@ def test_yahoo_expired_cookie_is_replaced(monkeypatch):
     monkeypatch.setattr(requests.Session, "get", get)
     with sources._yahoo_session() as session:
         assert session.cookies.get("example") == "new"
+
+
+def chart(quote):
+    return {"chart": {"result": [{
+        "timestamp": [1736121600, 1736208000, 1736294400],
+        "indicators": {"quote": [quote]},
+    }]}}
+
+
+@pytest.mark.parametrize("broken,expected_dates", [
+    ({"volume": [100, 200]}, ["2025-01-06", "2025-01-07"]),
+    ({"volume": [100, float("inf"), 300]}, ["2025-01-06", "2025-01-08"]),
+    ({"close": [11, "invalid", 13]}, ["2025-01-06", "2025-01-08"]),
+    ({"volume": [100, False, 300]}, ["2025-01-06", "2025-01-08"]),
+    ({"volume": [100, 2**63, 300]}, ["2025-01-06", "2025-01-08"]),
+    ({"low": None}, []),
+    (None, []),
+])
+def test_partial_yahoo_quotes_do_not_poison_other_symbols(monkeypatch, temp_cache, broken, expected_dates):
+    valid = dict(open=[10, 11, 12], high=[12, 13, 14], low=[9, 10, 11],
+                 close=[11, 12, 13], volume=[100, 200, 300])
+    session = MagicMock()
+    session.get.return_value.json.side_effect = [
+        chart({**valid, **broken} if broken is not None else None), chart(valid),
+    ]
+    monkeypatch.setattr(sources, "_yahoo_session", lambda: session)
+    provider = DataProvider(cache=temp_cache, sources=[sources.YahooChartSource()])
+    first = provider.get_daily("AAPL", "2025-01-06", "2025-01-08")
+    assert [day.date().isoformat() for day in first.index] == expected_dates
+    closes = {"2025-01-06": 11., "2025-01-07": 12., "2025-01-08": 13.}
+    assert first.Close.tolist() == [closes[day] for day in expected_dates]
+    assert not is_in_cooldown(temp_cache, "yahoo_chart")
+    assert len(provider.get_daily("MSFT", "2025-01-06", "2025-01-08")) == 3
+
+
+@pytest.mark.parametrize("payload", [None, {"chart": "unavailable"}])
+def test_invalid_yahoo_envelope_still_marks_source_failure(monkeypatch, payload):
+    session = MagicMock()
+    session.get.return_value.json.return_value = payload
+    monkeypatch.setattr(sources, "_yahoo_session", lambda: session)
+    frame = sources.YahooChartSource().fetch("AAPL", "2025-01-06", "2025-01-08")
+    assert frame.empty and frame.attrs["source_error"] == "ValueError"
+    session.close.assert_called_once_with()
