@@ -57,14 +57,11 @@ logger = logging.getLogger(__name__)
 def _to_futu_symbol(symbol: str) -> str:
     """Convert traderbridge symbol to Futu format (US.AAPL, HK.00700, SH.510300)."""
     s = symbol.upper().strip()
-    if s.startswith("US."):
+    if s.startswith(("US.", "HK.", "SH.", "SZ.")):
         return s
-    if s.startswith("HK."):
-        return s
-    if s[:2] in ("SH", "SZ"):
-        if "." not in s:
-            return f"{s[:2]}.{s[2:]}"
-        return s
+    # Prefixes alone are ambiguous (e.g. US.SHOP).
+    if s[:2] in ("SH", "SZ") and len(s) == 8 and s[2:].isdigit():
+        return f"{s[:2]}.{s[2:]}"
     if s.isdigit() and len(s) == 6:
         # A-share code
         prefix = "SH" if s[0] in ("5", "6", "9") else "SZ"
@@ -75,7 +72,9 @@ def _to_futu_symbol(symbol: str) -> str:
 
 def _from_futu_symbol(code: str) -> str:
     market, _, symbol = code.partition(".")
-    return symbol if market in {"US", "USO", "USN", "HK", "SH", "SZ"} else code
+    # HK.00700 must remain qualified from quote through position and close.
+    # Dropping the prefix would route the next request to US.00700.
+    return symbol if market in {"US", "USO", "USN", "SH", "SZ"} else code
 
 
 def _to_market(symbol: str) -> int:
@@ -373,7 +372,7 @@ class FutuBroker(Broker):
 
     @staticmethod
     def matches_order_symbol(symbol: str, order: Order) -> bool:
-        # The display symbol strips market prefixes. Use the original code
+        # Some display symbols omit market prefixes. Use the original code
         # when matching a query against the submitted symbol after restart.
         code = order.broker_data.get("code")
         return _to_futu_symbol(symbol) == code if code else symbol == order.symbol

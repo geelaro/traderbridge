@@ -6,6 +6,7 @@ import pytest
 from broker.futu import (
     FutuBroker,
     _to_futu_symbol,
+    _from_futu_symbol,
     _to_market,
     _from_futu_side,
     _to_futu_side,
@@ -30,6 +31,12 @@ class TestSymbolMapping:
 
     def test_hk_stock(self):
         assert _to_futu_symbol("HK.00700") == "HK.00700"
+
+    @pytest.mark.parametrize("code", [
+        "HK.00700", "HK.09988", "US.SHOP", "US.BRK.B", "SH.510300", "SZ.159919",
+    ])
+    def test_market_survives_round_trip(self, code):
+        assert _to_futu_symbol(_from_futu_symbol(code)) == code
 
     def test_cn_etf(self):
         assert _to_futu_symbol("510300") == "SH.510300"
@@ -163,7 +170,7 @@ class TestFutuBrokerInterface:
         other = dict(row, order_id="other", code="HK.09988")
         ctx.order_list_query.return_value = (0, pd.DataFrame([other, row]))
         order = broker.get_order("target")
-        assert order.symbol == "00700"
+        assert order.symbol == "HK.00700"
         assert RetryingBroker(broker).matches_order_symbol("HK.00700", order)
         assert not broker.matches_order_symbol("US.00700", order)
         for rows in ([other], [row, row], [dict(row, trd_side=None)]):
@@ -338,6 +345,33 @@ class TestFutuBrokerInterface:
 
         assert us_ctx.accinfo_query.call_args.kwargs["acc_id"] == 101
         assert hk_ctx.accinfo_query.call_args.kwargs["acc_id"] == 202
+
+    def test_hk_quote_position_and_close_share_one_symbol(self):
+        import pandas as pd
+
+        broker = FutuBroker()
+        us, hk = MagicMock(), MagicMock()
+        broker._trade_ctxs.update({TrdMarket.US: us, TrdMarket.HK: hk})
+        broker._acc_ids.update({TrdMarket.US: 101, TrdMarket.HK: 202})
+        broker._quote_ctx = MagicMock()
+        row = dict(code="HK.00700", qty=100, last_price=400, cost_price=310)
+        data = pd.DataFrame([row])
+        broker._quote_ctx.get_market_snapshot.return_value = (0, data)
+        us.position_list_query.return_value = (0, pd.DataFrame())
+        hk.position_list_query.return_value = (0, data)
+        hk.place_order.return_value = (0, pd.DataFrame([dict(
+            row, trd_side=TrdSide.SELL, order_id="close-hk",
+            order_status=FutuOrderStatus.SUBMITTED,
+        )]))
+        assert broker.refresh_prices(["HK.00700"]) == {"HK.00700": 400}
+        position, = broker.get_positions()
+        assert position.symbol == "HK.00700" and position.market_value == 40_000
+        result = broker.submit_order(Order(position.symbol, OrderSide.SELL, OrderType.MARKET, position.quantity))
+        assert result.order_id == "close-hk"
+        us.place_order.assert_not_called()
+        assert hk.place_order.call_args.kwargs["code"] == "HK.00700"
+        assert hk.place_order.call_args.kwargs["acc_id"] == 202
+        assert hk.place_order.call_args.kwargs["trd_env"] == TrdEnv.SIMULATE
 
     def test_submit_order_uses_market_specific_account_id(self):
         import pandas as pd
