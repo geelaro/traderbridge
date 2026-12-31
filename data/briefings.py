@@ -6,7 +6,7 @@ import sqlite3
 import json
 from hashlib import sha256
 
-from analysis.briefing_delta import content_digest
+from data.briefing_content import content_digest
 
 
 class PreviewChanged(Exception):

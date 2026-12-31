@@ -88,3 +88,23 @@ def test_fixed_account_actions_precede_dynamic_import_routes():
         for index, path in enumerate(paths):
             if "{" not in path and path.endswith("/" + action) and path.count("/") == 5:
                 assert index < generic, path
+
+
+def test_service_module_calls_use_public_interfaces():
+    services = Path(__file__).resolve().parents[2] / "api" / "services"
+    for path in services.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        aliases = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                if node.module == "api.services" or (node.level == 1 and node.module is None):
+                    aliases.update(alias.asname or alias.name for alias in node.names)
+                elif (node.module or "").startswith("api.services.") or node.level == 1:
+                    assert all(not alias.name.startswith("_") for alias in node.names), (path, node.lineno)
+            elif isinstance(node, ast.Import):
+                aliases.update(alias.asname or alias.name for alias in node.names
+                               if alias.name.startswith("api.services."))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr.startswith("_"):
+                if ast.unparse(node.value) in aliases:
+                    raise AssertionError(f"{path}:{node.lineno} calls private service API {ast.unparse(node)}")

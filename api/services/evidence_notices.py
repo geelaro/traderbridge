@@ -1,4 +1,5 @@
 """Shared Rust replay for offline briefing previews and the evidence board."""
+from api.services.native_core import CoreUnavailable, require_core
 
 
 class NoticesUnavailable(ValueError):
@@ -7,11 +8,9 @@ class NoticesUnavailable(ValueError):
 
 def active_notices(revisions, since=None):
     try:
-        import pios_core as core
-    except ImportError:
-        core = None
-    if getattr(core, "API_VERSION", None) != 1 or not callable(getattr(core, "evidence_notices", None)):
-        raise NoticesUnavailable("证据提醒需要 pios_core 0.12.0 或更新版本")
+        core = require_core("evidence_notices")
+    except CoreUnavailable as exc:
+        raise NoticesUnavailable("证据提醒需要 pios_core 0.12.0 或更新版本") from exc
     fields = ("id", "asset_id", "source", "version", "status", "reliability")
     rows, stamps = [], []
     for item in revisions:

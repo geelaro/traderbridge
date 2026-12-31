@@ -166,3 +166,36 @@ def test_supervisor_does_not_rescan_same_slot(env, monkeypatch):
     monkeypatch.setattr(schedule, "run", once)
     briefing_scheduler.supervise(config, stop)
     assert len(waits) == 3 and calls == [True]
+
+
+def test_shutdown_notifies_receiver_before_waiting_for_warmup(tmp_path, monkeypatch):
+    from api import main
+
+    monkeypatch.setenv("TRADERBRIDGE_BRIEFING_SYNC_CONFIG", str(tmp_path / "sync.json"))
+    monkeypatch.setenv("TRADERBRIDGE_DAILY_ARCHIVE", "1")
+    monkeypatch.setenv("TRADERBRIDGE_TODAY_WARMUP", "1")
+    monkeypatch.delenv("TRADERBRIDGE_SANDBOX", raising=False)
+    started, stopped, warming = Event(), Event(), Event()
+    signals = {}
+
+    def receive(path, stop):
+        signals["receiver"] = stop
+        started.set()
+        if stop.wait(5):
+            stopped.set()
+
+    def archive(stop):
+        signals["archive"] = stop
+        stop.wait(5)
+
+    def warm(stop):
+        signals["warmup"] = stop
+        warming.set()
+        assert stop.wait(5) and stopped.wait(5)
+
+    monkeypatch.setattr(briefing_scheduler, "supervise", receive)
+    monkeypatch.setattr(archive_scheduler, "supervise", archive)
+    monkeypatch.setattr(main, "warm_today", warm)
+    with TestClient(create_app()):
+        assert started.wait(5) and warming.wait(5)
+    assert signals["receiver"] is signals["archive"] is signals["warmup"]

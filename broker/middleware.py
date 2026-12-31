@@ -133,11 +133,23 @@ class RetryingBroker:
             "submit_order", self._inner.submit_order, order, retry=False,
         )
 
-    def cancel_order(self, order_id: str) -> bool:
-        return self._call("cancel_order", self._inner.cancel_order, order_id)
+    @property
+    def trading_accounts(self):
+        return getattr(self._inner, "trading_accounts", None)
 
-    def get_order(self, order_id: str) -> Optional[Order]:
-        return self._call("get_order", self._inner.get_order, order_id)
+    def cancel_order(self, order_id: str, **kwargs) -> bool:
+        return self._call("cancel_order", self._inner.cancel_order, order_id, **kwargs)
+
+    def get_order(self, order_id: str, **kwargs) -> Optional[Order]:
+        return self._call("get_order", self._inner.get_order, order_id, **kwargs)
+
+    def quote_currency(self, symbol: str):
+        resolve = getattr(self._inner, "quote_currency", None)
+        return resolve(symbol) if resolve else None
+
+    def matches_order_symbol(self, symbol: str, order: Order) -> bool:
+        match = getattr(self._inner, "matches_order_symbol", None)
+        return match(symbol, order) if match else symbol == order.symbol
 
     def warmup(self, symbols: List[str]) -> bool:
         return self._call("warmup", self._inner.warmup, symbols)

@@ -436,6 +436,9 @@ BUDGET = BASE + "/budget"
 
 
 def test_wealth_requires_currency_opening_and_fresh_split_marks(book):
+    from api.services import wealth
+    from data import account_ledger
+
     with connect() as c:
         a = register(c)
         add_fund(c, a, "opening", 100, "yuan", currency="CNY", debt="0")
@@ -459,6 +462,11 @@ def test_wealth_requires_currency_opening_and_fresh_split_marks(book):
         current = c.get(WEALTH).json()
         assert current["result"]["net"] is None and not current["plan"]["prices"]
         assert c.get(WEALTH + "?version=2").json()["result"]["net"] == "7100"
+        with account_ledger.transaction(book) as db:
+            snapshot = wealth.read_book(db)
+        assert snapshot.confirmed_plan["prices"]["GOOGL"] == mark
+        assert snapshot.confirmed_result["net"] == "7100"
+        assert not snapshot.book["plan"]["prices"]
         mark["value"] = "50"
         assert save()["net"] == "7100"
         undo = dict(batch=batch["batch"], revision=batch["revision"])

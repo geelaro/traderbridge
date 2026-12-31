@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from api.services import local_actions
 from api.services.holdings import asset_for, cycle_trades, instruments
+from api.services.native_core import require_core
 from data import account_ledger, account_origins, holdings, intraday
 
 PAIR = ("buy_id", "sell_id", "quantity", "buy_fee", "sell_fee", "gross", "net", "return_pct")
@@ -16,9 +17,7 @@ SUMMARY = ("count", "wins", "gross", "fees", "net")
 
 def _calculate(groups):
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "intraday_report", None)):
-            raise ImportError
+        core = require_core("intraday_report", loader=import_module)
         return core.intraday_report(groups)
     except (ImportError, AttributeError, OSError) as exc:
         raise HTTPException(503, "做 T 统计需要兼容的 pios_core 0.16.0 或更新版本") from exc
@@ -55,9 +54,7 @@ def _cycle_rows(rows, current, cycle_id):
         raise HTTPException(422, "持仓周期与当前持仓筛选不能同时使用")
     active = [r for r in rows if not r["cancelled"]]
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "holding_cycles", None)):
-            raise ImportError
+        core = require_core("holding_cycles", loader=import_module)
         cycles = core.holding_cycles(cycle_trades(active), {})
     except (ImportError, AttributeError, OSError) as exc:
         raise HTTPException(503, "按周期查询做 T 需要 pios_core 0.17.0 或更新版本") from exc

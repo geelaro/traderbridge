@@ -11,31 +11,55 @@ from api.services import budget, local_actions, opportunities
 from data import account_ledger as ledger, opportunities as pool, research_evidence
 
 
-def _context(db, source, asset, horizon, *, latest_only=False, state=None):
+def decision_context(db, source, asset, horizon, *, latest_only=False, state=None):
     now = datetime.now(SGT)
     cutoff = now.isoformat(timespec="microseconds")
     matches = pool.history(source, cutoff, latest_for=(asset, horizon))
     opportunity = matches[0] if matches else None
     if not opportunity or asset not in opportunities.ASSETS:
         raise HTTPException(404, "请先保存该期限的研究机会")
-    return _assemble(db, now, opportunity, state if state is not None else budget._state(db),
-                     research_evidence.read(source, cutoff),
-                     latest_only=latest_only)
+    latest = ledger.latest_decisions(db)
+    history = None if latest_only else ledger.decisions(db, asset, horizon)
+    return _assemble(now, opportunity, state if state is not None else budget.read_snapshot(db).state,
+                     research_evidence.read(source, cutoff), latest, _owners(latest, now), history)
 
 
-def _assemble(db, now, opportunity, state, refs, *, latest_only):
+def _owners(latest, now):
+    # Include approvals outside the visible comparison list. Only a chain's
+    # own approval is exempt when rechecking its reservation.
+    today = now.date().isoformat()
+    owners = {}
+    for key, row in latest.items():
+        action = row["snapshot"]["action"]
+        if action["status"] == "approved" and action["expires"] >= today:
+            owners.setdefault(action["reservation"], set()).add(key)
+    return owners
+
+
+def evaluate_opportunities(db, now, records, state, refs):
+    """Evaluate the board against one shared set of current decisions."""
+    if not db or not records:
+        return {}
+    latest = ledger.latest_decisions(db)
+    owners = _owners(latest, now)
+    return {key: _effective(_assemble(now, record, state, refs, latest, owners))
+            for key, record in records.items()}
+
+
+def _assemble(now, opportunity, state, refs, latest, owners, history=None):
     asset = opportunity["item"]["asset_id"]
-    horizon = opportunity["item"]["horizon"]
+    key = asset, opportunity["item"]["horizon"]
     symbol = opportunities.ASSETS[asset]
-    history = ledger.decisions(db, asset, horizon, latest_only=latest_only)
-    occupied = ledger.occupied_reservations(db, asset, horizon, now.date().isoformat())
+    if history is None:
+        history = [latest[key]] if key in latest else []
     return dict(sizing=(state["report"]["investable"], state["symbols"].get(symbol)),
                 today=now.date().isoformat(), opportunity=opportunity, evidence=refs, gates=GATES,
                 symbol=symbol, history=history, budget_version=state["version"],
                 wealth_version=state["wealth_version"], revision=state["revision"],
                 issues=state["report"]["issues"], listed=symbol in state["symbols"],
                 held=symbol in state["report"]["positions"], valuation_day=state["report"]["day"],
-                reservations=[p for p in state["pending"] if p["symbol"] == symbol and p["id"] not in occupied])
+                reservations=[p for p in state["pending"] if p["symbol"] == symbol
+                              and (p["id"] not in owners or owners[p["id"]] == {key})])
 
 
 def _snapshot(ctx, action):
@@ -85,12 +109,19 @@ def _read(path, source, asset, horizon, *, latest_only=False):
     if not path.exists():
         raise HTTPException(409, "请先在真实持仓登记券商账户")
     with ledger.transaction(path) as db:
-        return _context(db, source, asset, horizon, latest_only=latest_only)
+        return decision_context(db, source, asset, horizon, latest_only=latest_only)
 
 
 def board(path, source, asset, horizon):
     ctx = _effective(_read(path, source, asset, horizon))
     del ctx["sizing"]
+    return ctx
+
+
+def approved_decision(db, source, asset, horizon, state):
+    ctx = decision_context(db, source, asset, horizon, latest_only=True, state=state)
+    if _effective(ctx)["effective"] != "approved":
+        raise HTTPException(409, "请先完成有效的六关审批")
     return ctx
 
 
@@ -136,7 +167,7 @@ def confirm(path, source, body):
     if approving != body.approve:
         raise HTTPException(409, "批准须由本人明确确认")
     with guarded_write(path, source) as db:
-        ctx = _context(db, source, action["asset_id"], action["horizon"], latest_only=True)
+        ctx = decision_context(db, source, action["asset_id"], action["horizon"], latest_only=True)
         current = _review(ctx, action)
         if current != saved:
             raise HTTPException(409, "关联数据已变化，请重新预览")

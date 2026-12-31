@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
+    module.add_function(wrap_pyfunction!(pit_select, module)?)?;
     module.add_function(wrap_pyfunction!(vix_market, module)?)?;
     module.add_function(wrap_pyfunction!(vix_simulation, module)?)?;
     module.add_function(wrap_pyfunction!(candidate_risk, module)?)?;
@@ -17,6 +18,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(holding_totals, module)?)?;
     module.add_function(wrap_pyfunction!(holding_breakdown, module)?)?;
     module.add_function(wrap_pyfunction!(reconcile_fills, module)?)?;
+    module.add_function(wrap_pyfunction!(position_after_fill, module)?)?;
     module.add_function(wrap_pyfunction!(compare_positions, module)?)?;
     module.add_function(wrap_pyfunction!(compare_fills, module)?)?;
     module.add_function(wrap_pyfunction!(evidence_notices, module)?)?;
@@ -25,6 +27,10 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(sum_amounts, module)?)?;
     module.add_function(wrap_pyfunction!(return_attribution, module)?)?;
     module.add_function(wrap_pyfunction!(portfolio_returns, module)?)?;
+    module.add_function(wrap_pyfunction!(r18_buffer, module)?)?;
+    module.add_function(wrap_pyfunction!(r18_replay, module)?)?;
+    module.add_function(wrap_pyfunction!(r18_metrics, module)?)?;
+    module.add_function(wrap_pyfunction!(r18_bootstrap, module)?)?;
     module.add_function(wrap_pyfunction!(continuous_review, module)?)?;
     module.add_function(wrap_pyfunction!(allocate_long, module)?)?;
     module.add_function(wrap_pyfunction!(execution_delta, module)?)?;
@@ -35,6 +41,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(reward_risk, module)?)?;
     module.add_function(wrap_pyfunction!(stress_balance, module)?)?;
     module.add_function(wrap_pyfunction!(original_value, module)?)?;
+    module.add_function(wrap_pyfunction!(usd_value, module)?)?;
     module.add_function(wrap_pyfunction!(size_long, module)?)?;
     module.add_function(wrap_pyfunction!(check_long_band, module)?)?;
     module.add_function(wrap_pyfunction!(replay_long_order, module)?)?;
@@ -285,6 +292,11 @@ fn look_through(
     }
     out.set_item("groups", groups)?;
     Ok(out.unbind())
+}
+
+#[pyfunction]
+fn usd_value(currency: &str, amount: &str, rate: &str) -> PyResult<String> {
+    pios_types::usd_value(currency, amount, rate).map_err(PyValueError::new_err)
 }
 
 #[pyfunction]
@@ -824,4 +836,41 @@ fn continuous_review(
         out.set_item(key, value.to_string())?;
     }
     Ok(out.unbind())
+}
+use pios_risk::r18;
+
+#[pyfunction]
+#[pyo3(signature=(bars,start,arm,lever,cost,params,initial,tr))]
+fn r18_replay(bars:Vec<r18::Bar>,start:usize,arm:&str,lever:bool,cost:[i128;5],
+              params:[i128;9],initial:Option<r18::Initial>,tr:bool)->PyResult<Vec<r18::Row>>{
+    r18::replay(bars,start,arm,lever,cost,params,initial,tr).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn r18_metrics(x:Vec<f64>,rf:Vec<f64>,y:Vec<f64>)->PyResult<r18::Stats>{
+    r18::metrics(x,rf,y).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn r18_bootstrap(series:Vec<Vec<f64>>,rf:Vec<f64>,starts:Vec<Vec<usize>>,block:usize)->PyResult<Vec<Vec<Option<f64>>>>{
+    r18::bootstrap(series,rf,starts,block).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn r18_buffer(n:i128,b:i128,fee:i128,blocked:bool)->bool{
+    r18::buffer(n,b,fee,blocked)
+}
+
+#[pyfunction]
+fn pit_select(
+    windows: Vec<pios_risk::pit::Window>,
+    events: Vec<pios_risk::pit::Observation>,
+    cutoff: i64,
+) -> PyResult<Vec<pios_risk::pit::Coverage>> {
+    pios_risk::pit::select(&windows, &events, cutoff).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn position_after_fill(before: i64, side: &str, filled: i64) -> PyResult<i64> {
+    pios_execution::reconcile::position_after_fill(before, side, filled).map_err(PyValueError::new_err)
 }

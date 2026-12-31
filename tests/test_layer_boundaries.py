@@ -14,6 +14,8 @@ Import/ImportFrom/Attribute nodes, not string literals.
 from __future__ import annotations
 
 import ast
+from graphlib import TopologicalSorter
+from importlib.util import resolve_name
 import os
 import subprocess
 import sys
@@ -104,6 +106,8 @@ def _iter_code_nodes(tree: ast.Module):
     type hint must not trip the boundary check."""
     def _walk(node):
         if _is_type_checking_guard(node):
+            for child in node.orelse:
+                yield from _walk(child)
             return
         yield node
         for child in ast.iter_child_nodes(node):
@@ -258,3 +262,69 @@ class TestSubmitOrderCallSites:
             f".submit_order may only be referenced from {sorted(_SUBMIT_ORDER_ALLOWED_FILES)}: "
             f"{violations}"
         )
+
+
+# Production dependencies only. Scripts and the daemon compose these layers.
+_ALLOWED = {
+    "utils": set(),
+    "data": {"utils"},
+    "broker": {"utils"},
+    "strategy": {"utils", "data"},
+    "engine": {"utils", "data", "strategy"},
+    "analysis": {"utils", "data", "strategy", "engine"},
+    "live": {"utils", "data", "strategy", "analysis", "broker"},
+    "api": {"utils", "data", "strategy", "engine", "analysis"},
+}
+_LEGACY_SIGNALS = {"utils.signal_scanner", "utils.signal_gate"}
+
+
+def _imports(tree, package):
+    for node in _iter_code_nodes(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name, node.lineno
+        elif isinstance(node, ast.ImportFrom):
+            source = resolve_name("." * node.level + (node.module or ""), package)
+            for alias in node.names:
+                yield f"{source}.{alias.name}", node.lineno
+
+
+def test_imports_include_runtime_else_and_relative_imports():
+    src = "if TYPE_CHECKING:\n    import live\nelse:\n    from ..routes import accounts"
+    assert list(_imports(ast.parse(src), "api.services")) == [("api.routes.accounts", 4)]
+
+
+def test_production_dependency_directions():
+    violations = []
+    internal = {*_ALLOWED, "scripts", "live_trader"}
+    broker_values = {f"broker.{name}" for name in _BROKER_VALUE_TYPES}
+    graph = TopologicalSorter()
+    modules = {
+        ".".join(path.relative_to(ROOT).with_suffix("").parts).removesuffix(".__init__"): path
+        for path in _iter_py_files(*_ALLOWED)
+    }
+    for module, path in modules.items():
+        rel = path.relative_to(ROOT)
+        package = ".".join(rel.parent.parts)
+        layer = rel.parts[0]
+        for target, line in _imports(_parse(path), package):
+            root = target.split(".")[0]
+            if module in _LEGACY_SIGNALS and target.startswith("strategy." + rel.stem + "."):
+                continue  # Old import paths may only re-export the corresponding implementation.
+            if layer == "engine" and target in broker_values:
+                continue
+            if target in _LEGACY_SIGNALS or any(target.startswith(m + ".") for m in _LEGACY_SIGNALS):
+                violations.append(f"{rel}:{line} uses compatibility module {target}")
+            if root in internal and root != layer and root not in _ALLOWED[layer]:
+                violations.append(f"{rel}:{line} imports {target}")
+            if (package.startswith("api.schemas") and target.startswith("api.")
+                    and not target.startswith("api.schemas.")):
+                violations.append(f"{rel}:{line} imports {target}")
+            if (package.startswith("api.services")
+                    and target.startswith(("api.routes", "api.main", "api.dependencies"))):
+                violations.append(f"{rel}:{line} imports {target}")
+            dependency = target if target in modules else target.rpartition(".")[0]
+            if dependency in modules and dependency != module:
+                graph.add(module, dependency)
+    assert not violations, "\n".join(violations)
+    graph.prepare()  # Raises CycleError with the participating modules.

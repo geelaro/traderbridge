@@ -41,6 +41,33 @@ def test_owner_and_secret_redaction(dashboard):
     assert bad.status_code == 422 and TOKEN not in bad.text
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows managed scheduler")
+def test_managed_sync_uses_dashboard_stop(monkeypatch):
+    from api import main
+
+    started, stopped = Event(), Event()
+    signals = {}
+
+    async def manage(stop):
+        import asyncio
+        signals["sync"] = stop
+        started.set()
+        if await asyncio.to_thread(stop.wait, 5):
+            stopped.set()
+
+    def warm(stop):
+        signals["warmup"] = stop
+        assert stop.wait(5) and stopped.wait(5)
+
+    monkeypatch.setenv("TRADERBRIDGE_TODAY_WARMUP", "1")
+    monkeypatch.delenv("TRADERBRIDGE_SANDBOX", raising=False)
+    monkeypatch.setattr(briefing_scheduler, "managed_loop", manage)
+    monkeypatch.setattr(main, "warm_today", warm)
+    with TestClient(create_app()):
+        assert started.wait(5)
+    assert signals["sync"] is signals["warmup"]
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
 def test_encrypted_manual_and_scheduled(dashboard, monkeypatch):
     c, db = dashboard

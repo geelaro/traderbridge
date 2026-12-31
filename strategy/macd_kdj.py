@@ -118,6 +118,10 @@ class MACDKDJStrategy(ChandelierTrailingExit, BaseStrategy):
             super().__init__(MACDKDJParams(**kwargs))
 
     @property
+    def uses_weekly_bars(self) -> bool:
+        return self.params.freq == "W"
+
+    @property
     def min_bars(self) -> int:
         p = self.params
         n = max(p.macd_slow, p.macd_signal, p.kdj_n)

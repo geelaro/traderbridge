@@ -21,7 +21,7 @@ from analysis.risk_monitor import (
 )
 from data.realtime import get_fear_greed, get_realtime_vix
 from utils.market_state import MarketStateClassifier
-from utils.signal_scanner import SignalScanner
+from strategy.signal_scanner import SignalScanner
 from utils.trade_actions import TradeAction, action_label, has_action
 
 logger = logging.getLogger(__name__)

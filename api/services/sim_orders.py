@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.schemas.briefings import SGT
 from api.schemas.sim_plans import Terms
 from api.services import decisions, local_actions, sim_plans
-from api.services.position_size import Amount
+from api.services.native_amounts import Amount
+from api.services.native_core import require_core
 from data import account_ledger as ledger
 from data.asset_catalog import directory
 from utils.env import load_toml
@@ -35,9 +36,7 @@ def _replay(plan, events):
     terms = plan["terms"]
     receipts = [(e["ref"], e["kind"], e.get("quantity"), e.get("price"), e.get("fee")) for e in events]
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise RuntimeError("unsupported API")
+        core = require_core("replay_long_order", loader=import_module)
         try:
             result = core.replay_long_order(quantity=plan["sizing"]["quantity"], lower=terms["lower"],
                                             entry=terms["entry"], cost=terms["cost"], receipts=receipts)
@@ -68,7 +67,7 @@ def _execution(plan, report, receipts, opened):
     sales = [(e["quantity"], e["price"], e["fee"]) for e in trades if e["kind"] == "reduce"]
     terms = plan["terms"]
     try:
-        core = import_module("pios_core")
+        core = require_core("execution_delta", loader=import_module)
         try:
             result = core.execution_delta(terms["entry"], terms["cost"], report["filled"],
                                           report["gross"], report["fees"], sales)
@@ -109,9 +108,10 @@ def overview(path):
 
 
 def _open(db, source, plan_id, snap, now):
-    if sim_plans._snapshot(db, source, Terms.model_validate(snap["terms"]), plan_id) != snap:
+    current, _ = sim_plans.evaluate_plan(db, source, Terms.model_validate(snap["terms"]), plan_id)
+    if current != snap:
         raise HTTPException(409, "计划依据已变化")
-    checks = ledger.sim_checks(db, plan_id)
+    checks = ledger.sim_checks(db, plan_id, latest_only=True)
     if not checks or checks[0]["snapshot"]["status"] != "alert":
         raise HTTPException(409, "请先完成一次入场区间内的报价检查")
     latest = checks[0]

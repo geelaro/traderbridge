@@ -9,7 +9,8 @@ import exchange_calendars as xcals
 from fastapi import HTTPException
 
 from api.schemas.briefings import SGT
-from api.services import evidence, local_actions
+from api.services import local_actions, research_records
+from api.services.native_core import CoreUnavailable, require_core
 from data import company_prices, strategy_studies as store
 from data.research_catalog import UNIVERSE
 
@@ -31,9 +32,9 @@ def _key(text):
 
 
 def preview(path, proposal):
-    now = evidence._stamp(_now())
+    now = research_records.timestamp(_now())
     item = proposal.item.model_dump(mode="json")
-    rows = evidence._query(store.read, path, now)
+    rows = research_records.query(store.read, path, now)
     if item["kind"] == "strategy":
         symbols = item["universe"]
         if not set(symbols) <= set(SYMBOLS) or len(set(symbols)) != len(symbols) or item["benchmark"] in symbols:
@@ -41,7 +42,7 @@ def preview(path, proposal):
         identity = "strategy/" + _key(item["name"])
     else:
         for k in ("published_at", "acquired_at"):
-            item[k] = evidence._stamp(getattr(proposal.item, k))
+            item[k] = research_records.timestamp(getattr(proposal.item, k))
         if not item["published_at"] <= item["acquired_at"] <= now:
             raise HTTPException(422, "首次公开、获取、当前时间须依次排列")
         parent = next((r["item"] for r in rows if r["id"] == item["strategy"]
@@ -67,7 +68,7 @@ def preview(path, proposal):
 def confirm(path, token):
     args = local_actions.consume(("studies", path), token)
     try:
-        return evidence._query(store.append, path, *args, lambda: evidence._stamp(_now()))
+        return research_records.query(store.append, path, *args, lambda: research_records.timestamp(_now()))
     except store.Conflict as exc:
         raise HTTPException(409, "版本或时间变化，请重新核对") from exc
 
@@ -118,12 +119,10 @@ def _measure(events, path):
             if "issue" not in w:
                 dates.update([start, w["end"]])
                 symbols.update([row["item"]["symbol"], row["benchmark"]])
-    marks = evidence._query(company_prices.marks_for_symbols, path, sorted(symbols), dates)
+    marks = research_records.query(company_prices.marks_for_symbols, path, sorted(symbols), dates)
     try:
-        import pios_core as core
-        if core.API_VERSION != 1 or not callable(core.event_returns):
-            raise ImportError
-    except (ImportError, OSError, AttributeError):
+        core = require_core("event_returns", versioned=True)
+    except CoreUnavailable:
         core = None
     for row in events:
         for start, w in _intervals(row):
@@ -154,8 +153,8 @@ def board(path, day, minute, writable):
     now = _now()
     end = time.max if minute is None else time.fromisoformat(minute).replace(second=59, microsecond=999999)
     cutoff = min(now, datetime.combine(day, end, tzinfo=SGT))
-    stamp = evidence._stamp(cutoff)
-    rows = evidence._query(store.read, path, stamp)
+    stamp = research_records.timestamp(cutoff)
+    rows = research_records.query(store.read, path, stamp)
     profiles, versions = {}, defaultdict(list)
     for row in rows:
         item = row["item"]

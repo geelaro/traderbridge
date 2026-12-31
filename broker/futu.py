@@ -20,11 +20,13 @@ Usage
 """
 
 from datetime import datetime
+from math import isfinite
 from typing import Dict, List, Optional
 from zoneinfo import ZoneInfo
 import logging
 
 from futu import (
+    Currency,
     OpenSecTradeContext,
     OpenQuoteContext,
     SimAccType,
@@ -52,19 +54,17 @@ from .base import (
 # ---------------------------------------------------------------------------
 
 logger = logging.getLogger(__name__)
+_MARKET_CURRENCY = {TrdMarket.US: Currency.USD, TrdMarket.HK: Currency.HKD, TrdMarket.CN: Currency.CNH}
 
 
 def _to_futu_symbol(symbol: str) -> str:
     """Convert traderbridge symbol to Futu format (US.AAPL, HK.00700, SH.510300)."""
     s = symbol.upper().strip()
-    if s.startswith("US."):
+    if s.startswith(("US.", "HK.", "SH.", "SZ.")):
         return s
-    if s.startswith("HK."):
-        return s
-    if s[:2] in ("SH", "SZ"):
-        if "." not in s:
-            return f"{s[:2]}.{s[2:]}"
-        return s
+    # Prefixes alone are ambiguous (e.g. US.SHOP).
+    if s[:2] in ("SH", "SZ") and len(s) == 8 and s[2:].isdigit():
+        return f"{s[:2]}.{s[2:]}"
     if s.isdigit() and len(s) == 6:
         # A-share code
         prefix = "SH" if s[0] in ("5", "6", "9") else "SZ"
@@ -75,7 +75,9 @@ def _to_futu_symbol(symbol: str) -> str:
 
 def _from_futu_symbol(code: str) -> str:
     market, _, symbol = code.partition(".")
-    return symbol if market in {"US", "USO", "USN", "HK", "SH", "SZ"} else code
+    # HK.00700 must remain qualified from quote through position and close.
+    # Dropping the prefix would route the next request to US.00700.
+    return symbol if market in {"US", "USO", "USN", "SH", "SZ"} else code
 
 
 def _to_market(symbol: str) -> int:
@@ -181,6 +183,7 @@ class FutuBroker(Broker):
         for ctx in self._trade_ctxs.values():
             ctx.close()
         self._trade_ctxs.clear()
+        self._acc_ids.clear()
 
     def __del__(self):
         try:
@@ -257,6 +260,10 @@ class FutuBroker(Broker):
     # Account
     # ------------------------------------------------------------------
 
+    @property
+    def trading_accounts(self):
+        return {str(m): self._acc_id_for(m) for m in self._trade_ctxs}
+
     def warmup(self, symbols: List[str]) -> bool:
         """Pre-create trade contexts for the markets of given symbols.
 
@@ -278,22 +285,34 @@ class FutuBroker(Broker):
             return False
         return True
 
+    @staticmethod
+    def quote_currency(symbol: str) -> str:
+        return _MARKET_CURRENCY[_to_market(symbol)]
+
     def get_account(self) -> Account:
         """Query account info from Futu — aggregates across all markets."""
         if not self._trade_ctxs:
             raise ConnectionError("FutuBroker has no trade contexts; warmup failed or was skipped")
 
+        contexts = list(self._trade_ctxs.items())
+        # The SDK defaults to HKD, including for a US account. Single-market
+        # sessions use the quote currency. For a consolidated account snapshot
+        # ask the broker for USD and verify every response before aggregation.
+        currency = _MARKET_CURRENCY[contexts[0][0]] if len(contexts) == 1 else Currency.USD
         equity_parts = []
         cash_parts = []
         frozen = 0.0
+        cash_by_id = {}
 
-        for market, ctx in list(self._trade_ctxs.items()):
+        for market, ctx in contexts:
             if ctx is None:
                 raise ConnectionError(f"Futu trade context missing for market {market}")
+            account_id = self._acc_id_for(market)
+            if account_id in cash_by_id:
+                continue
             try:
                 ret, data = ctx.accinfo_query(
-                    trd_env=TrdEnv.SIMULATE,
-                    acc_id=self._acc_id_for(market),
+                    trd_env=TrdEnv.SIMULATE, acc_id=account_id, currency=currency,
                 )
             except Exception as exc:
                 logger.warning("Futu account query failed for market %s: %s", market, exc)
@@ -304,10 +323,19 @@ class FutuBroker(Broker):
                 raise ConnectionError(
                     f"Futu account snapshot unavailable for market {market}: {data}"
                 )
+            if len(data) != 1 or str(data.iloc[0].get("currency")) != currency:
+                raise ConnectionError(f"Futu account snapshot requires one {currency} row for market {market}")
             row = data.iloc[0]
-            equity_parts.append(float(row.get("total_assets", 0)))
-            cash_parts.append(float(row.get("cash", 0)))
-            frozen += float(row.get("frozen_cash", 0))
+            try:
+                equity, cash, margin = (float(row[key]) for key in ("total_assets", "cash", "frozen_cash"))
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                raise ConnectionError(f"Incomplete Futu account balances for market {market}") from exc
+            if not all(map(isfinite, (equity, cash, margin))):
+                raise ConnectionError(f"Invalid Futu account balances for market {market}")
+            equity_parts.append(equity)
+            cash_by_id[account_id] = cash
+            cash_parts.append(cash)
+            frozen += margin
 
         total_equity = sum(equity_parts)
         available_cash = sum(cash_parts)
@@ -318,7 +346,9 @@ class FutuBroker(Broker):
             available_cash=available_cash,
             frozen_margin=frozen,
             total_pnl=total_pnl,
-            currency="USD",
+            currency=currency,
+            funding={_MARKET_CURRENCY[m]: (self._acc_id_for(m), cash_by_id[self._acc_id_for(m)])
+                     for m, _ in contexts},
         )
 
     # ------------------------------------------------------------------
@@ -336,6 +366,8 @@ class FutuBroker(Broker):
                 raise ConnectionError(f"Futu trade context missing for market {market}")
             try:
                 ret, data = ctx.position_list_query(
+                    refresh_cache=True,
+                    currency=_MARKET_CURRENCY[market],
                     trd_env=TrdEnv.SIMULATE,
                     acc_id=self._acc_id_for(market),
                 )
@@ -351,7 +383,13 @@ class FutuBroker(Broker):
             for _, row in data.iterrows():
                 futu_sym = row.get("code", "")
                 sym = _from_futu_symbol(futu_sym)
-                qty = int(row.get("qty", 0))
+                raw_qty = row.get("qty")
+                try:
+                    qty = int(raw_qty)
+                    if isinstance(raw_qty, bool) or qty != raw_qty:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ConnectionError(f"Invalid position quantity for {futu_sym}") from exc
                 if qty == 0:
                     continue
                 avg_price = float(row.get("cost_price", 0))
@@ -363,6 +401,7 @@ class FutuBroker(Broker):
                     quantity=qty,
                     avg_price=avg_price,
                     market_value=mv,
+                    currency=str(row.get("currency", _MARKET_CURRENCY[market])),
                     unrealized_pnl=upnl,
                 ))
         return results
@@ -370,6 +409,13 @@ class FutuBroker(Broker):
     # ------------------------------------------------------------------
     # Orders
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def matches_order_symbol(symbol: str, order: Order) -> bool:
+        # Some display symbols omit market prefixes. Use the original code
+        # when matching a query against the submitted symbol after restart.
+        code = order.broker_data.get("code")
+        return _to_futu_symbol(symbol) == code if code else symbol == order.symbol
 
     def _fill_time(self, ctx, market, row, order):
         if not order.filled_qty:
@@ -417,9 +463,13 @@ class FutuBroker(Broker):
                 trd_env=TrdEnv.SIMULATE,
                 acc_id=self._acc_id_for(_to_market(order.symbol)),
             )
-            if ret == 0 and not data.empty:
+            if ret == 0 and len(data) == 1:
                 row = data.iloc[0]
-                order.order_id = str(row.get("order_id") or "")
+                if (row.get("code") != futu_sym or row.get("qty") != order.quantity
+                        or row.get("trd_side") != _to_futu_side(order.side)
+                        or data["order_id"].isna().any() or not str(row["order_id"]).strip()):
+                    raise ValueError("委托回执与提交内容不符")
+                order.order_id = str(row["order_id"])
                 order.status = _from_futu_status(row.get("order_status", FutuOrderStatus.SUBMITTED))
                 order.filled_qty = int(row.get("dealt_qty", 0))
                 order.avg_fill_price = float(row.get("dealt_avg_price", 0))
@@ -437,9 +487,15 @@ class FutuBroker(Broker):
 
         return order
 
-    def cancel_order(self, order_id: str) -> bool:
+    def _order_contexts(self, symbol):
+        if symbol is None:
+            return list(self._trade_ctxs.items())
+        market = _to_market(symbol)
+        return [(market, self._trade_ctxs.get(market))]
+
+    def cancel_order(self, order_id: str, *, symbol=None) -> bool:
         """Cancel a pending order."""
-        for market, ctx in list(self._trade_ctxs.items()):
+        for market, ctx in self._order_contexts(symbol):
             if ctx is None:
                 continue
             try:
@@ -455,9 +511,9 @@ class FutuBroker(Broker):
                 continue
         return False
 
-    def get_order(self, order_id: str) -> Optional[Order]:
+    def get_order(self, order_id: str, *, symbol=None) -> Optional[Order]:
         """Query order status from Futu."""
-        for market, ctx in list(self._trade_ctxs.items()):
+        for market, ctx in self._order_contexts(symbol):
             if ctx is None:
                 continue
             try:
@@ -471,15 +527,18 @@ class FutuBroker(Broker):
                     ret, data = ctx.history_order_list_query(
                         trd_env=TrdEnv.SIMULATE, acc_id=self._acc_id_for(market),
                     )
-                    if ret == 0 and not data.empty:
-                        data = data[data["order_id"].astype(str) == order_id]
                 if ret == 0 and not data.empty:
-                    row = data.iloc[0]
+                    matches = data[data["order_id"].astype(str) == order_id]
+                    if len(matches) != 1:
+                        continue
+                    row = matches.iloc[0]
+                    if row.get("trd_side") not in (TrdSide.BUY, TrdSide.SELL):
+                        continue
                     futu_sym = row.get("code", "")
                     sym = _from_futu_symbol(futu_sym)
                     order = Order(
                         symbol=sym,
-                        side=_from_futu_side(row.get("trd_side", TrdSide.BUY)),
+                        side=_from_futu_side(row["trd_side"]),
                         order_type=OrderType.MARKET,
                         quantity=int(row.get("qty", 0)),
                         order_id=order_id,

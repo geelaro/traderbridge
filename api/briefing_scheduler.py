@@ -6,7 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from threading import Event, Thread
+from threading import Thread
 
 from api.schemas.briefings import SGT
 from data.cache import default_db_path
@@ -118,26 +118,23 @@ async def managed_loop(stop):
                 await asyncio.to_thread(managed_worker, stop)
         except Exception:
             logger.warning("briefing_sync settings_unavailable")
-        await asyncio.sleep(10)
+        await asyncio.to_thread(stop.wait, 10)
 
 
 @asynccontextmanager
-async def lifespan(app):
+async def lifespan(stop):
     value = os.getenv("TRADERBRIDGE_BRIEFING_SYNC_CONFIG")
     if not value and os.name == "nt":
-        stop = Event()
         task = asyncio.create_task(managed_loop(stop))
         try:
             yield
         finally:
             stop.set()
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            await task
         return
     if not value or not Path(value).is_absolute():
         yield
         return
-    stop = Event()
     worker = Thread(target=supervise, args=(Path(value), stop), name="briefing-sync", daemon=True)
     worker.start()
     try:

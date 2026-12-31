@@ -319,3 +319,159 @@ class TestGetFearGreed:
         from data.realtime import _cache
         assert "fear_greed" in _cache
         assert "vix" not in _cache
+
+
+def test_previous_close_is_not_an_intraday_vix(monkeypatch):
+    import data.realtime as rt
+
+    session = MagicMock()
+    session.get.side_effect = [
+        _mock_yahoo_response({"^VIX": {"close": [None], "previousClose": 17, "chartPreviousClose": 18}}),
+        _mock_yahoo_response({"chart": {"result": [{"meta": {"regularMarketPrice": 22}}]}}),
+    ]
+    monkeypatch.setattr(rt, "_realtime_session", lambda: session)
+    assert get_realtime_vix() == 22
+    assert session.get.call_count == 2
+
+
+@pytest.mark.parametrize("bad", [True, float("inf"), float("nan"), 10**400, -1, 0, "17"])
+def test_invalid_intraday_quotes_are_never_cached(monkeypatch, bad):
+    import data.realtime as rt
+
+    session = MagicMock()
+    session.get.side_effect = [
+        _mock_yahoo_response({"^VIX": {"close": [bad], "regularMarketPrice": bad}}),
+        _mock_yahoo_response({"chart": {"result": [{"meta": {"regularMarketPrice": bad},
+                                                   "indicators": {"quote": [{"close": [bad]}]}}]}}),
+        _mock_yahoo_response(_spark_payload(21)),
+    ]
+    monkeypatch.setattr(rt, "_realtime_session", lambda: session)
+    assert get_realtime_vix() is None
+    assert get_realtime_vix() == 21
+
+
+def test_malformed_quote_containers_do_not_break_fallback(monkeypatch):
+    import data.realtime as rt
+
+    session = MagicMock()
+    session.get.side_effect = [
+        _mock_yahoo_response({"^VIX": {"close": 17}}),
+        _mock_yahoo_response({"chart": {"result": [{"meta": [1], "indicators": {"quote": [None]}}]}}),
+    ]
+    monkeypatch.setattr(rt, "_realtime_session", lambda: session)
+    assert get_realtime_vix() is None
+
+
+@pytest.mark.parametrize("score", [True, float("inf"), float("nan"), -0.1, 100.1])
+def test_invalid_fear_greed_scores_are_rejected(monkeypatch, score):
+    import data.realtime as rt
+
+    session = MagicMock()
+    session.get.return_value = _mock_yahoo_response({"fear_and_greed": {"score": score, "rating": "fear"}})
+    monkeypatch.setattr(rt, "_realtime_session", lambda: session)
+    assert rt.get_fear_greed() is None
+
+
+@pytest.mark.parametrize("value", [None, 23.5])
+def test_concurrent_misses_share_one_result_and_retry_after_failure(monkeypatch, value):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import data.realtime as rt
+
+    started, joined = Event(), Event()
+
+    def fetch(timeout):
+        started.set()
+        assert joined.wait(5)
+        return value
+
+    monkeypatch.setattr(rt, "_incr_metric", lambda name: joined.set() if "coalesced" in name else None)
+    spark = MagicMock(side_effect=fetch)
+    monkeypatch.setattr(rt, "_try_spark", spark)
+    monkeypatch.setattr(rt, "_try_chart", lambda _: None)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(get_realtime_vix)
+        assert started.wait(5)
+        second = pool.submit(get_realtime_vix)
+        assert first.result(5) == second.result(5) == value
+    assert spark.call_count == 1
+    assert get_realtime_vix() == value
+    assert spark.call_count == (2 if value is None else 1)
+
+
+def test_reset_detaches_pending_fetch_and_keeps_new_quote(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import data.realtime as rt
+
+    started, release = Event(), Event()
+
+    def slow(timeout):
+        started.set()
+        assert release.wait(5)
+        return 12
+
+    monkeypatch.setattr(rt, "_try_spark", slow)
+    with ThreadPoolExecutor(1) as pool:
+        old = pool.submit(get_realtime_vix)
+        assert started.wait(5)
+        try:
+            reset_cache()
+            monkeypatch.setattr(rt, "_try_spark", lambda _: 26)
+            assert get_realtime_vix() == 26
+        finally:
+            release.set()
+        assert old.result(5) == 12
+    assert get_realtime_vix() == 26
+
+
+@pytest.mark.parametrize("elapsed,expected", [(0.25, 4.75), (3., 2.), (5., None), (6., None)])
+def test_vix_fallback_uses_only_remaining_time(monkeypatch, elapsed, expected):
+    import data.realtime as rt
+
+    clock = MagicMock()
+    clock.monotonic.return_value = 100.
+
+    def slow(timeout):
+        assert timeout == 2.5
+        clock.monotonic.return_value += elapsed
+        return None
+
+    monkeypatch.setattr(rt, "time", clock)
+    monkeypatch.setattr(rt, "_try_spark", slow)
+    chart = MagicMock(return_value=22.)
+    monkeypatch.setattr(rt, "_try_chart", chart)
+    value = get_realtime_vix(timeout=5.)
+    if expected is None:
+        assert value is None
+        chart.assert_not_called()
+    else:
+        assert value == 22.
+        chart.assert_called_once_with(expected)
+
+
+def test_vix_waiter_has_its_own_budget_and_does_not_cancel_owner(monkeypatch):
+    from concurrent.futures import Future, TimeoutError
+    import data.realtime as rt
+
+    pending = Future()
+    waiting = MagicMock(side_effect=TimeoutError)
+    monkeypatch.setattr(pending, "result", waiting)
+    monkeypatch.setitem(rt._pending, "vix", pending)
+    assert get_realtime_vix(timeout=1.25) is None
+    waiting.assert_called_once_with(timeout=1.25)
+    assert not pending.done() and rt._pending["vix"] is pending
+
+
+@pytest.mark.parametrize("timeout", [0., -1., float("nan"), float("inf")])
+def test_invalid_realtime_timeout_only_reads_cache(monkeypatch, timeout):
+    import data.realtime as rt
+
+    session = MagicMock()
+    monkeypatch.setattr(rt, "_realtime_session", session)
+    assert get_realtime_vix(timeout=timeout) is None
+    assert get_fear_greed(timeout=timeout) is None
+    session.assert_not_called()
+    monkeypatch.setattr(rt, "_try_spark", lambda _: 21.)
+    assert get_realtime_vix() == 21.
+    assert get_realtime_vix(timeout=timeout) == 21.

@@ -4,26 +4,24 @@ Usage:
     pipenv run python engine/portfolio.py
 """
 
-import os
-import sys
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 from typing import List, Optional, Tuple
 
 if __name__ == "__main__":
     from utils.bootstrap import setup_runtime
     setup_runtime()
 
-from utils.font import setup_chinese_font
-import matplotlib.pyplot as plt
-import matplotlib.ticker as ticker
 import numpy as np
 import pandas as pd
 
 from data import DataProvider
+from engine.windows import BacktestWindow
 from broker import OrderSide, OrderStatus
 from strategy import BaseStrategy, STRATEGY_MAP as _STRATEGY_MAP
-from engine.trader import BacktestEngine, BacktestResult
+from engine.portfolio_accounting import PortfolioState, PortfolioTrade
+from utils.sizing import calc_risk_budget_qty
 from engine.execution import ExecutionConfig, ExecutionModel, ExecutionTiming
 
 
@@ -87,23 +85,6 @@ class Leg:
         return cls(**self.params)
 
 
-@dataclass
-class PortfolioTrade:
-    """A single round-trip trade recorded during portfolio backtest."""
-
-    symbol: str
-    entry_time: pd.Timestamp
-    exit_time: Optional[pd.Timestamp] = None
-    qty: int = 0
-    entry_price: float = 0.0
-    exit_price: Optional[float] = None
-    pnl: Optional[float] = None
-    pnl_pct: Optional[float] = None
-    reason: str = ""
-    hold_days: Optional[int] = None
-    direction: str = "LONG"
-
-
 # ---------------------------------------------------------------------------
 # Leg runtime state (replaces dict[str, Any] pattern)
 # ---------------------------------------------------------------------------
@@ -133,25 +114,6 @@ class LegState:
 
     def get(self, key: str, default=None):
         return getattr(self, key, default)
-
-
-@dataclass
-class PortfolioState:
-    """Mutable state threaded through the portfolio backtest loop.
-
-    Replaces the previous pattern where ``cash`` was a local variable in
-    ``run()`` that every helper had to return-and-rebind. Helpers mutate
-    ``state.cash`` directly, which removes a class of "forgot to update cash"
-    bugs and makes the data-flow obvious.
-    """
-
-    cash: float
-    leg_state: dict = field(default_factory=dict)  # int → LegState
-    trades: List["PortfolioTrade"] = field(default_factory=list)
-    open_trade_idx: dict = field(default_factory=dict)  # leg_index → trades index
-    equity_history: List[Tuple[pd.Timestamp, float]] = field(default_factory=list)
-    daily_new_count: int = 0
-    prev_date: Optional[pd.Timestamp] = None
 
 
 # ---------------------------------------------------------------------------
@@ -278,13 +240,7 @@ class PortfolioBacktest:
         """Return position size such that stop_distance loss = risk_per_trade % of capital."""
         if price <= 0:
             return 0
-        if atr is None or np.isnan(atr) or atr <= 0:
-            atr = price * 0.02
-        risk_dollar = capital * self.risk_per_trade
-        stop_distance = atr * self.risk_atr_mult
-        if stop_distance <= 0:
-            return 0
-        shares = int(risk_dollar / stop_distance)
+        shares = calc_risk_budget_qty(capital, price, atr, self.risk_per_trade, self.risk_atr_mult)
         max_shares = int(capital / (price * (1 + self.slippage_pct) * (1 + self.commission_rate)))
         return max(0, min(shares, max_shares))
 
@@ -292,10 +248,12 @@ class PortfolioBacktest:
         self, start: str = "2018-01-01", end: Optional[str] = None,
         provider: Optional[DataProvider] = None,
     ) -> "PortfolioResult":
+        # A previous result owns its rejection list. Cooldowns are local to this replay.
+        self._rejections = []
+        self._stop_dates = {}
         if end is None:
             end = date.today().isoformat()
-        start_ts = pd.Timestamp(start)
-        end_ts = pd.Timestamp(end)
+        window = BacktestWindow(start, end)
 
         # Warn if max_position_pct × num_legs leaves cash idle. Below 4 legs
         # at the 0.30 default, the portfolio cannot reach full deployment —
@@ -314,59 +272,64 @@ class PortfolioBacktest:
 
         provider = provider if provider is not None else DataProvider()
 
-        # Fetch proxy data once if any leg is an ensemble
+        legs = self._prepare_legs(provider, window)
+        if not legs:
+            raise RuntimeError("所有标的均无数据")
+
+        # Preserve access during strategy callbacks, without pinning every
+        # signal frame on a reusable engine after completion or interruption.
+        self._leg_state_ref = legs
+        try:
+            return self._replay(legs)
+        finally:
+            self._leg_state_ref = {}
+
+    def _prepare_legs(self, provider, window):
+        """Share a single price snapshot, never mutable strategy inputs."""
         proxy_df = None
         has_ensemble = any(leg.members for leg in self.legs)
         if has_ensemble:
-            proxy_df = provider.get_daily("SPY", start=start, end=end)
+            proxy_df = provider.get_daily("SPY", start=window.start, end=window.end)
             if proxy_df is not None and not proxy_df.empty:
-                proxy_df = proxy_df.loc[(proxy_df.index >= start_ts) & (proxy_df.index <= end_ts)]
+                proxy_df = window.clip(proxy_df)
             if proxy_df is None or proxy_df.empty:
                 print("  ! SPY 无数据，集成代理不可用")
                 proxy_df = None
 
-        # Fetch all data & calculate signals upfront
-        leg_data = []  # list of (leg, strategy, df_sig)
+        remaining = Counter(leg.symbol for leg in self.legs)
+        frames = {}
+        legs = {}
         for leg in self.legs:
-            df = provider.get_daily(leg.symbol, start=start, end=end)
-            if df is None or df.empty:
-                print(f"  ! {leg.symbol} 无数据，跳过")
+            symbol = leg.symbol
+            if symbol not in frames:
+                raw = (proxy_df if has_ensemble and symbol == "SPY" else
+                       provider.get_daily(symbol, start=window.start, end=window.end))
+                frames[symbol] = window.daily(raw) if raw is not None and not raw.empty else None
+            remaining[symbol] -= 1
+            df = frames[symbol] if remaining[symbol] else frames.pop(symbol)
+            if df is None:
+                print(f"  ! {symbol} 无数据，跳过")
                 continue
-            df = df.loc[(df.index >= start_ts) & (df.index <= end_ts)]
-            df = df.dropna(subset=["Open", "High", "Low", "Close"])
             if df.empty:
-                print(f"  ! {leg.symbol} 请求区间内无数据，跳过")
+                print(f"  ! {symbol} 请求区间内无数据，跳过")
                 continue
+            if remaining[symbol]:
+                df = df.copy()
             strategy = leg.create_strategy(proxy_df=proxy_df)
-            df_sig = strategy.calculate_indicators(df)
-            df_sig = df_sig.loc[(df_sig.index >= start_ts) & (df_sig.index <= end_ts)]
+            df_sig = window.clip(strategy.calculate_indicators(df))
             if df_sig.empty:
                 print(f"  ! {leg.symbol} 请求区间内无已完成策略K线，跳过")
                 continue
             display_name = "ensemble" if leg.members else leg.strategy_name
-            leg_data.append((leg, strategy, df_sig))
+            legs[len(legs)] = LegState(leg=leg, strategy=strategy, df=df_sig)
             print(f"  {leg.symbol:<8s}  {display_name:<20s}  {len(df_sig)} 根K线")
 
-        if not leg_data:
-            raise RuntimeError("所有标的均无数据")
+        return legs
 
-        # Build common timeline
-        all_dates = set()
-        for _, _, df_sig in leg_data:
-            all_dates.update(df_sig.index)
-        timeline = sorted(all_dates)
-
-        # Per-leg state
-        leg_state: dict = {}
-        for i, (leg, strategy, df_sig) in enumerate(leg_data):
-            leg_state[i] = LegState(leg=leg, strategy=strategy, df=df_sig)
-
-        # Portfolio-level mutable state — replaces a handful of local
-        # variables that previously had to be threaded through every helper.
-        state = PortfolioState(cash=self.initial_capital, leg_state=leg_state)
-        # Back-compat shim for any code still reaching for _leg_state_ref
-        # (e.g. private callers); avoid breaking that surface accidentally.
-        self._leg_state_ref = state.leg_state
+    def _replay(self, legs):
+        timeline = sorted({day for leg in legs.values() for day in leg.df.index})
+        closes = {i: leg.df["Close"].to_numpy(copy=False) for i, leg in legs.items()}
+        state = PortfolioState(cash=self.initial_capital, leg_state=legs)
 
         for date_idx in timeline:
             # Reset daily counter on new date
@@ -375,25 +338,21 @@ class PortfolioBacktest:
             state.prev_date = date_idx
 
             for i, st in state.leg_state.items():
-                df_sig = st["df"]
-                if date_idx not in df_sig.index:
-                    # Symbol has no bar for this date (cross-market holiday gap).
-                    # Position value unchanged on non-trading days.
+                df_sig = st.df
+                try:
+                    idx_pos = df_sig.index.get_loc(date_idx)
+                except KeyError:
+                    continue  # Cross-market holiday or a lower-frequency leg.
+                if idx_pos < st.strategy.min_bars:
                     continue
 
-                idx_pos = df_sig.index.get_loc(date_idx)
-                if idx_pos < st["strategy"].min_bars:
-                    continue
-
-                row = df_sig.iloc[idx_pos]
-                price = float(row["Close"])
-                atr = float(row["ATR"]) if "ATR" in row.index else 0
-                st["last_price"] = price
+                price = float(closes[i][idx_pos])
+                st.last_price = price
 
                 # --- pending order fill ---
                 if st.get("pending_order") is not None:
                     handled, skip_leg = self._handle_pending_order(
-                        state, st, row, date_idx, idx_pos, i,
+                        state, st, df_sig.iloc[idx_pos], date_idx, idx_pos, i,
                     )
                     if handled or skip_leg:
                         continue
@@ -405,7 +364,7 @@ class PortfolioBacktest:
                     self._check_leg_cover(st, df_sig, idx_pos, price)
                 else:
                     self._check_leg_entry(
-                        state, st, df_sig, idx_pos, row, price, atr, date_idx,
+                        state, st, df_sig, idx_pos, price, date_idx,
                     )
 
             total_equity = state.cash + sum(
@@ -414,7 +373,7 @@ class PortfolioBacktest:
             state.equity_history.append((date_idx, total_equity))
 
         # Close all open positions at end of period
-        last_date = timeline[-1] if timeline else pd.Timestamp(end)
+        last_date = timeline[-1]
         for i, st in state.leg_state.items():
             if st["position"] > 0 and "last_price" in st:
                 self._close_trade(state, st, last_date, st["last_price"], "end_of_period", i)
@@ -454,52 +413,24 @@ class PortfolioBacktest:
         fill = self.execution_model.execute_bar(
             pending, row, date_idx, idx_pos, available_qty=avail,
         )
-        if pending.side == OrderSide.SELL:
-            if st["position"] > 0:
-                # Close / reduce long
-                if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
-                    self._apply_close_fill(state, st, fill, pending.reason, leg_i)
-                    pending.quantity -= fill.filled_qty
-                if fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED) or st["position"] == 0:
-                    st["pending_order"] = None
-                return True, True
+        selling = pending.side == OrderSide.SELL
+        closing = st["position"] > 0 if selling else st["position"] < 0
+        if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
+            if closing:
+                self._reduce(state, st, leg_i, fill.date, fill.fill_price, fill.filled_qty, pending.reason)
+                pending.quantity -= fill.filled_qty
             else:
-                # Open / add to short
-                if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
-                    self._apply_short_entry_fill(state, st, fill, leg_i)
+                spendable = state.cash if selling else self._available_cash(state.cash, state.leg_state)
+                if state.enter(st, fill, leg_i, short=selling, commission_rate=self.commission_rate,
+                               spendable_cash=spendable):
                     pending.quantity -= fill.filled_qty
-                if fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED) or pending.quantity <= 0:
-                    st["pending_order"] = None
-                return True, True
-
-        if pending.side == OrderSide.BUY:
-            if st["position"] < 0:
-                # Cover short
-                if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
-                    self._apply_cover_fill(state, st, fill, pending.reason, leg_i)
-                    pending.quantity -= fill.filled_qty
-                if fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED) or st["position"] >= 0:
-                    st["pending_order"] = None
-                return True, False
-            else:
-                # Open / add to long — must respect available_cash so short
-                # margin already locked elsewhere in the portfolio is not
-                # double-spent.
-                if fill.status in (OrderStatus.FILLED, OrderStatus.PARTIAL):
-                    spendable = self._available_cash(state.cash, state.leg_state)
-                    if self._apply_open_fill(state, st, fill, leg_i, spendable):
-                        pending.quantity -= fill.filled_qty
-                    else:
-                        self._reject(date_idx, st["leg"].symbol, "成交时现金不足",
-                                     f"需${fill.gross_value + fill.commission:,.0f} > 可用${spendable:,.0f}")
-                if fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED) or pending.quantity <= 0:
-                    st["pending_order"] = None
-                return True, False
-
-        if fill.status in (OrderStatus.CANCELLED, OrderStatus.REJECTED):
+                else:
+                    self._reject(date_idx, st["leg"].symbol, "成交时现金不足",
+                                 f"需${fill.gross_value + fill.commission:,.0f} > 可用${spendable:,.0f}")
+        if (fill.status in (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED)
+                or pending.quantity <= 0 or (closing and st["position"] == 0)):
             st["pending_order"] = None
-            return True, False
-        return False, False
+        return True, selling
 
     def _check_leg_exit(self, st, df_sig, idx_pos, price):
         """Check exit signal for a held LONG position."""
@@ -544,7 +475,7 @@ class PortfolioBacktest:
             )
 
     def _check_leg_entry(
-        self, state: PortfolioState, st, df_sig, idx_pos, row, price, atr, date_idx,
+        self, state: PortfolioState, st, df_sig, idx_pos, price, date_idx,
     ):
         """Check entry signal for a leg with no position.
 
@@ -601,6 +532,7 @@ class PortfolioBacktest:
         if alloc <= 0:
             return
 
+        atr = float(df_sig["ATR"].iat[idx_pos]) if "ATR" in df_sig else 0
         if self.sizing_mode == "risk_budget":
             qty = self._calc_risk_budget_qty(alloc, price, atr)
         else:
@@ -613,7 +545,7 @@ class PortfolioBacktest:
             cap_qty = int(current_equity * self.max_position_pct / price)
             qty = min(qty, cap_qty)
 
-        qty = self._apply_execution_constraints(qty, row, df_sig, idx_pos)
+        qty = self._apply_execution_constraints(qty, None, df_sig, idx_pos)
         if qty <= 0:
             return
 
@@ -638,8 +570,9 @@ class PortfolioBacktest:
                 return
 
         if self.max_gross_exposure > 0 and current_equity > 0:
+            # Gross exposure adds long and short notionals. Equity above stays signed.
             existing_exposure = sum(
-                s["position"] * s.get("last_price", 0) for s in state.leg_state.values()
+                abs(s["position"] * s.get("last_price", 0)) for s in state.leg_state.values()
             )
             if (existing_exposure + notional) / current_equity > self.max_gross_exposure:
                 self._reject(date_idx, sym, "总敞口上限",
@@ -667,234 +600,28 @@ class PortfolioBacktest:
 
     # -- helpers --------------------------------------------------------------
 
-    def _close_trade(
-        self, state: PortfolioState, st, date_idx: pd.Timestamp, price: float,
-        reason: str, leg_index: int,
-    ) -> None:
-        """Close a long position — unified path for signal exits and end-of-period close.
-
-        Applies slippage and commission consistently. Mutates ``state.cash``
-        and ``state.trades`` / ``state.open_trade_idx`` in place.
-        """
-        qty = st["position"]
-        exit_price = price * (1 - self.slippage_pct)
-        exit_proceeds = exit_price * qty * (1 - self.commission_rate)
-        entry_cost = st["capital_allocated"]
-        state.cash += exit_proceeds
-
-        if leg_index in state.open_trade_idx:
-            t = state.trades[state.open_trade_idx[leg_index]]
-            t.exit_time = date_idx
-            t.exit_price = exit_price
-            t.pnl = exit_proceeds - entry_cost
-            t.pnl_pct = (t.pnl / entry_cost * 100) if entry_cost > 0 else 0
-            t.reason = reason
-            t.hold_days = (date_idx - t.entry_time).days
-            del state.open_trade_idx[leg_index]
-
-        st["position"] = 0
-        st["capital_allocated"] = 0
-        st["entry_price"] = 0
-        st["entry_date"] = None
-        st["highest"] = 0
-        st["lowest"] = float('inf')
-        # Track stop-loss exit for cooldown
+    def _reduce(self, state, st, leg_index, date_idx, price, qty, reason):
+        state.reduce(st, leg_index, date_idx, price, qty, self.commission_rate, reason)
         if reason.startswith("止损"):
             self._stop_dates[st["leg"].symbol] = date_idx
 
-    def _close_short_trade(
-        self, state: PortfolioState, st, date_idx: pd.Timestamp, price: float,
-        reason: str, leg_index: int,
-    ) -> None:
-        """Close a short position — cover at market price."""
-        qty = abs(st["position"])
-        cover_price = price * (1 + self.slippage_pct)
-        cost = cover_price * qty * (1 + self.commission_rate)
-        state.cash -= cost
+    def _close_trade(self, state, st, date_idx, price, reason, leg_index):
+        self._reduce(state, st, leg_index, date_idx, price * (1 - self.slippage_pct),
+                     st["position"], reason)
 
-        if leg_index in state.open_trade_idx:
-            t = state.trades[state.open_trade_idx[leg_index]]
-            t.exit_time = date_idx
-            t.exit_price = cover_price
-            # Short PnL: proceeds from entry minus cost to cover
-            entry_proceeds = t.entry_price * qty * (1 - self.commission_rate)
-            t.pnl = entry_proceeds - cost
-            t.pnl_pct = (t.pnl / (t.entry_price * qty) * 100) if t.entry_price > 0 else 0
-            t.reason = reason
-            t.hold_days = (date_idx - t.entry_time).days
-            del state.open_trade_idx[leg_index]
-
-        st["position"] = 0
-        st["capital_allocated"] = 0
-        st["entry_price"] = 0
-        st["entry_date"] = None
-        st["highest"] = 0
-        st["lowest"] = float('inf')
-        if reason.startswith("止损"):
-            self._stop_dates[st["leg"].symbol] = date_idx
-
-    def _apply_open_fill(
-        self, state: PortfolioState, st, fill, leg_index: int, spendable_cash: float,
-    ) -> bool:
-        """Apply a backtest fill to open or add to a long leg.
-
-        ``spendable_cash`` is the available_cash budget at the moment of fill,
-        which is ≤ ``state.cash`` whenever any leg in the portfolio is short
-        (margin is locked). Returns False on insufficient funds.
-        """
-        cost = fill.gross_value + fill.commission
-        if cost > spendable_cash or fill.filled_qty <= 0:
-            return False
-
-        state.cash -= cost
-        old_qty = st["position"]
-        st["position"] += fill.filled_qty
-        st["highest"] = max(st.get("highest", 0), fill.fill_price)
-        st["lowest"] = min(st.get("lowest", float('inf')), fill.fill_price)
-        st["capital_allocated"] += cost
-        if old_qty > 0:
-            st["entry_price"] = (
-                st["entry_price"] * old_qty + fill.fill_price * fill.filled_qty
-            ) / st["position"]
-            if leg_index in state.open_trade_idx:
-                t = state.trades[state.open_trade_idx[leg_index]]
-                t.qty = st["position"]
-                t.entry_price = st["entry_price"]
-        else:
-            st["entry_price"] = fill.fill_price
-            st["entry_date"] = fill.date
-            trade = PortfolioTrade(
-                symbol=st["leg"].symbol,
-                entry_time=fill.date,
-                qty=fill.filled_qty,
-                entry_price=fill.fill_price,
-            )
-            state.trades.append(trade)
-            state.open_trade_idx[leg_index] = len(state.trades) - 1
-        return True
-
-    def _apply_short_entry_fill(
-        self, state: PortfolioState, st, fill, leg_index: int,
-    ) -> None:
-        """SELL fill for opening or adding to a short position.
-
-        Mutates ``state.cash`` (proceeds from short sale added) and
-        ``state.trades`` / ``state.open_trade_idx``.
-        """
-        if fill.filled_qty <= 0:
-            return
-        old_qty = st["position"]
-        st["position"] -= fill.filled_qty  # short: position goes negative
-        st["highest"] = max(st.get("highest", 0), fill.fill_price)
-        st["lowest"] = min(st.get("lowest", float('inf')), fill.fill_price)
-        if old_qty < 0:
-            # Adding to existing short — update avg entry price
-            old_shares = abs(old_qty)
-            st["entry_price"] = (
-                st["entry_price"] * old_shares + fill.fill_price * fill.filled_qty
-            ) / (old_shares + fill.filled_qty)
-            if leg_index in state.open_trade_idx:
-                t = state.trades[state.open_trade_idx[leg_index]]
-                t.qty = abs(st["position"])
-                t.entry_price = st["entry_price"]
-        else:
-            # New short position
-            st["entry_price"] = fill.fill_price
-            st["entry_date"] = fill.date
-            trade = PortfolioTrade(
-                symbol=st["leg"].symbol,
-                entry_time=fill.date,
-                qty=fill.filled_qty,
-                entry_price=fill.fill_price,
-                direction="SHORT",
-            )
-            state.trades.append(trade)
-            state.open_trade_idx[leg_index] = len(state.trades) - 1
-
-        # Short sale proceeds increase cash
-        state.cash += fill.fill_price * fill.filled_qty * (1 - self.commission_rate)
-
-    def _apply_cover_fill(
-        self, state: PortfolioState, st, fill, reason: str, leg_index: int,
-    ) -> None:
-        """BUY fill for covering a short position."""
-        qty = min(fill.filled_qty, abs(st["position"]))
-        if qty <= 0:
-            return
-        cost = fill.fill_price * qty + fill.fill_price * qty * self.commission_rate
-        state.cash -= cost
-        st["position"] += qty  # negative towards zero
-
-        if leg_index in state.open_trade_idx:
-            t = state.trades[state.open_trade_idx[leg_index]]
-            if st["position"] == 0:
-                # Fully covered — record trade (PnL: entry - exit for shorts)
-                t.exit_time = fill.date
-                t.exit_price = fill.fill_price
-                entry_proceeds = t.entry_price * qty * (1 - self.commission_rate)
-                t.pnl = entry_proceeds - cost
-                t.pnl_pct = (t.pnl / (t.entry_price * qty) * 100) if t.entry_price > 0 else 0
-                t.reason = reason
-                t.hold_days = (fill.date - t.entry_time).days
-                del state.open_trade_idx[leg_index]
-            else:
-                # Partial cover — update remaining quantity
-                t.qty = abs(st["position"])
-
-        if st["position"] == 0:
-            st["capital_allocated"] = 0
-            st["entry_price"] = 0
-            st["entry_date"] = None
-            st["highest"] = 0
-            st["lowest"] = float('inf')
-        if reason.startswith("止损"):
-            self._stop_dates[st["leg"].symbol] = fill.date
-
-    def _apply_close_fill(
-        self, state: PortfolioState, st, fill, reason: str, leg_index: int,
-    ) -> None:
-        """Apply a backtest fill to close or reduce a long leg."""
-        qty = min(fill.filled_qty, st["position"])
-        if qty <= 0:
-            return
-        avg_entry_cost = st["capital_allocated"] / st["position"] if st["position"] > 0 else 0
-        entry_cost = avg_entry_cost * qty
-        exit_proceeds = fill.fill_price * qty - fill.fill_price * qty * self.commission_rate
-        state.cash += exit_proceeds
-        st["position"] -= qty
-        st["capital_allocated"] -= entry_cost
-
-        if leg_index in state.open_trade_idx:
-            t = state.trades[state.open_trade_idx[leg_index]]
-            if st["position"] == 0:
-                t.exit_time = fill.date
-                t.exit_price = fill.fill_price
-                t.pnl = exit_proceeds - entry_cost
-                t.pnl_pct = (t.pnl / entry_cost * 100) if entry_cost > 0 else 0
-                t.reason = reason
-                t.hold_days = (fill.date - t.entry_time).days
-                del state.open_trade_idx[leg_index]
-            else:
-                t.qty = st["position"]
-
-        if st["position"] == 0:
-            st["capital_allocated"] = 0
-            st["entry_price"] = 0
-            st["entry_date"] = None
-            st["highest"] = 0
-            st["lowest"] = float('inf')
-        if reason.startswith("止损"):
-            self._stop_dates[st["leg"].symbol] = fill.date
+    def _close_short_trade(self, state, st, date_idx, price, reason, leg_index):
+        self._reduce(state, st, leg_index, date_idx, price * (1 + self.slippage_pct),
+                     abs(st["position"]), reason)
 
     def _apply_execution_constraints(
-        self, qty: int, row: pd.Series, df_sig: pd.DataFrame, idx_pos: int,
+        self, qty: int, row: Optional[pd.Series], df_sig: pd.DataFrame, idx_pos: int,
     ) -> int:
         """Enforce lot size and participation rate on *qty*.  Return adjusted qty."""
         if self.lot_size > 0:
             qty = (qty // self.lot_size) * self.lot_size
         if self.max_participation_rate > 0 and qty > 0:
             try:
-                vol = float(df_sig.iloc[idx_pos]["Volume"])
+                vol = float(df_sig["Volume"].iat[idx_pos])
                 if vol > 0:
                     max_qty = int(vol * self.max_participation_rate)
                     qty = min(qty, max_qty)
@@ -905,10 +632,7 @@ class PortfolioBacktest:
     def _allocate(self, leg: Leg, available_cash: float, num_legs: int,
                   current_equity: float = 0) -> float:
         """Determine how much cash to allocate to a new position."""
-        if self.allocation == "equal":
-            ref = current_equity if current_equity > 0 else self.initial_capital
-            return min(available_cash, ref / max(num_legs, 1))
-        elif self.allocation == "dynamic_equal":
+        if self.allocation in ("equal", "dynamic_equal"):
             ref = current_equity if current_equity > 0 else self.initial_capital
             return min(available_cash, ref / max(num_legs, 1))
         elif self.allocation == "fraction":
@@ -1058,6 +782,10 @@ class PortfolioResult:
             print()
 
     def plot(self, save_path: str = "charts/portfolio_result.png"):
+        from utils.font import setup_chinese_font
+        import matplotlib.pyplot as plt
+        import matplotlib.ticker as ticker
+
         try:
             setup_chinese_font()
         except Exception:

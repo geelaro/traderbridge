@@ -9,7 +9,7 @@ from api.services.market_data import fetch_closes
 from api.services.today import build_market_state, build_positions
 from data import holdings
 from data.protocol import classify_symbol
-from utils.signal_scanner import SignalScanner
+from strategy.signal_scanner import SignalScanner
 
 
 class SignalBuffer:

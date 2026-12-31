@@ -86,6 +86,7 @@ class TurtleTrading(BaseStrategy):
     Exit:  Chandelier stop (entry-time ATR, High/Low tracking).
     """
 
+    uses_weekly_bars = False
     regime = "trend"
     long_only = False
 

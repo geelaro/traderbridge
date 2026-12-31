@@ -1,10 +1,13 @@
 """Tests for live/kill_switch.py — manual emergency liquidation."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import MagicMock
 
 import pytest
 
 from broker import Order, OrderSide, OrderStatus, OrderType, Position
+from data.cache import CacheManager
 from live.kill_switch import KillSwitch
 
 
@@ -205,6 +208,60 @@ class TestTrigger:
 
 
 class TestIdempotency:
+    def test_second_connection_sees_stop_before_position_query_finishes(
+            self, kill_switch, broker, risk_ctrl, notifier, temp_cache):
+        other = CacheManager(db_path=str(temp_cache.db_path))
+        second = KillSwitch(broker, MagicMock(), notifier, other)
+        started, release = Event(), Event()
+
+        def slow_positions():
+            started.set()
+            if not release.wait(10):
+                raise TimeoutError("waiting for test release")
+            return [_position("AAPL", 10)]
+
+        broker.get_positions.side_effect = slow_positions
+        try:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                first = executor.submit(kill_switch.trigger, "first")
+                try:
+                    assert started.wait(5)
+                    assert risk_ctrl.trading_paused
+                    assert second.get_state()["reason"] == "first"
+                    assert second.trigger("second")["status"] == "already_active"
+                    # A different writer can progress while the SDK is blocked.
+                    other.save_risk_state("unrelated", "ok")
+                finally:
+                    release.set()
+                assert first.result()["status"] == "triggered"
+            broker.get_positions.assert_called_once()
+            broker.submit_order.assert_called_once()
+            assert second.get_state()["reason"] == "first"
+        finally:
+            other.close()
+
+    def test_failed_pause_write_aborts_before_broker_io(
+            self, kill_switch, temp_cache, monkeypatch, broker):
+        def fail_after_write(values):
+            temp_cache.save_risk_state("kill_switch:active", "1")
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(temp_cache, "save_risk_state_many", fail_after_write)
+        with pytest.raises(RuntimeError, match="disk full"):
+            kill_switch.trigger("stop")
+        assert not kill_switch.is_active
+        broker.get_positions.assert_not_called()
+        broker.submit_order.assert_not_called()
+
+    def test_interruption_leaves_persistent_pause(self, kill_switch, temp_cache, broker):
+        broker.get_positions.side_effect = KeyboardInterrupt
+        with pytest.raises(KeyboardInterrupt):
+            kill_switch.trigger("urgent")
+        temp_cache.close()
+        assert kill_switch.get_state()["active"]
+        assert kill_switch.trigger("retry")["status"] == "already_active"
+        broker.get_positions.assert_called_once()
+
     def test_re_trigger_while_active_is_no_op(self, kill_switch, broker):
         broker.get_positions.return_value = [_position("AAPL", 100)]
         kill_switch.trigger("first")

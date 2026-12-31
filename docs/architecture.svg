@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1620" height="1250" viewBox="0 0 1620 1250" role="img" aria-labelledby="title desc">
+<title id="title">TraderBridge 项目架构总览</title>
+<desc id="desc">自左向右阅读五条独立运行路径。网页、批处理、冻结研究、时点档案与交易守护进程各有数据边界。仅交易执行层可以向券商提交订单。</desc>
+<style>
+text{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;fill:#132f46}
+.h{font-size:25px;font-weight:700}.b{font-size:19px;fill:#405970}.m{font:18px Consolas,"Liberation Mono",monospace;fill:#516980}
+.k{font-size:18px;font-weight:700;letter-spacing:2px}.w{fill:white}.f{font-size:18px;fill:#c3d9e5}
+</style>
+<rect width="1620" height="1250" fill="#f1f5f8"/>
+<path fill="#102d43" d="M0 0H1620V150H0Z"/>
+<g transform="translate(54 39)" fill="none" stroke="#54dfbe" stroke-width="7" stroke-linecap="round">
+<path d="M0 52V22M17 52V8M34 52V30M51 52V0"/><path d="M0 65H51" stroke="#fff"/></g>
+<text x="134" y="73" class="w" font-size="40" font-weight="700">TraderBridge　项目架构总览</text>
+<text x="136" y="113" class="f">本机投资工作台　 /　研究与批处理　 /　独立交易执行</text>
+<text x="1560" y="68" text-anchor="end" class="k" style="fill:#72e0c7">RUST FIRST　·　PyO3</text>
+<text x="1560" y="106" text-anchor="end" class="f">pios_core 0.28.2　 /　API 1</text>
+<text x="59" y="200" class="k" style="fill:#4c6377">01　运行入口</text>
+<text x="418" y="200" class="k" style="fill:#4c6377">02　输入与控制</text>
+<text x="810" y="200" class="k" style="fill:#4c6377">03　核心处理</text>
+<text x="1202" y="200" class="k" style="fill:#4c6377">04　输出与写入边界</text>
+<g id="web">
+<rect x="54" y="223" width="314" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<rect x="54" y="237" width="6" height="96" rx="3" fill="#1766ab"/>
+<text x="76" y="261" class="h" style="fill:#1766ab">网页工作台</text>
+<text x="76" y="297" class="b">React · TypeScript</text>
+<text x="76" y="326" class="m">frontend/src</text>
+<path d="M377 285h25m-8 -8 8 8-8 8" fill="none" stroke="#1766ab" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="413" y="223" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="435" y="261" class="h" style="fill:#1766ab">FastAPI 本地接口</text>
+<text x="435" y="297" class="b">权限校验 · 路由 · 数据模型</text>
+<text x="435" y="326" class="m">api/main.py  /api/v1</text>
+<path d="M769 285h25m-8 -8 8 8-8 8" fill="none" stroke="#1766ab" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="805" y="223" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="827" y="261" class="h" style="fill:#1766ab">工作台服务</text>
+<text x="827" y="297" class="b">今日 · 持仓 · 财富 · 研究</text>
+<text x="827" y="326" class="b">绩效 · 风险 · 设置 · 模拟计划</text>
+<path d="M1161 285h25m-8 -8 8 8-8 8" fill="none" stroke="#1766ab" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1197" y="223" width="369" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="1219" y="261" class="h" style="fill:#1766ab">本地记录与分户账本</text>
+<text x="1219" y="297" class="b">主库 · 分户库 · 自动估值库</text>
+<text x="1219" y="326" class="b">手工登记与模拟均不发单</text>
+</g>
+<g id="batch">
+<rect x="54" y="369" width="314" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<rect x="54" y="383" width="6" height="96" rx="3" fill="#087b78"/>
+<text x="76" y="407" class="h" style="fill:#087b78">批处理工具</text>
+<text x="76" y="443" class="b">扫描 · 日报 · 周报 · 优化</text>
+<text x="76" y="472" class="m">scripts/</text>
+<path d="M377 431h25m-8 -8 8 8-8 8" fill="none" stroke="#087b78" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="413" y="369" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="435" y="407" class="h" style="fill:#087b78">行情与策略参数</text>
+<text x="435" y="443" class="b">DataProvider · 日线缓存</text>
+<text x="435" y="472" class="b">watchlist.toml</text>
+<path d="M769 431h25m-8 -8 8 8-8 8" fill="none" stroke="#087b78" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="805" y="369" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="827" y="407" class="h" style="fill:#087b78">策略与分析</text>
+<text x="827" y="443" class="b">指标信号 · 回测 · 滚动优化</text>
+<text x="827" y="472" class="b">策略库 · 回测引擎 · 风险分析</text>
+<path d="M1161 431h25m-8 -8 8 8-8 8" fill="none" stroke="#087b78" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1197" y="369" width="369" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="1219" y="407" class="h" style="fill:#087b78">归档、报告与配置</text>
+<text x="1219" y="443" class="b">信号历史 · 图表 · 可选通知</text>
+<text x="1219" y="472" class="b">优化结果需显式写入配置</text>
+</g>
+<g id="r18">
+<rect x="54" y="515" width="314" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<rect x="54" y="529" width="6" height="96" rx="3" fill="#7554aa"/>
+<text x="76" y="553" class="h" style="fill:#7554aa">R18 离线研究</text>
+<text x="76" y="589" class="b">冻结实验 A–D</text>
+<text x="76" y="618" class="m">scripts/pios_r18.py</text>
+<path d="M377 577h25m-8 -8 8 8-8 8" fill="none" stroke="#7554aa" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="413" y="515" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="435" y="553" class="h" style="fill:#7554aa">只读行情与冻结协议</text>
+<text x="435" y="589" class="b">主库行情 · 独立 VIX 历史库</text>
+<text x="435" y="618" class="b">protocol.v1.json</text>
+<path d="M769 577h25m-8 -8 8 8-8 8" fill="none" stroke="#7554aa" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="805" y="515" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="827" y="553" class="h" style="fill:#7554aa">实验与重放</text>
+<text x="827" y="589" class="b">样本划分 · 成本 · 基准对照</text>
+<text x="827" y="618" class="b">Rust 回放与统计 · 结果复核</text>
+<path d="M1161 577h25m-8 -8 8 8-8 8" fill="none" stroke="#7554aa" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1197" y="515" width="369" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="1219" y="553" class="h" style="fill:#7554aa">独立研究目录</text>
+<text x="1219" y="589" class="m">output/r18/</text>
+<text x="1219" y="618" class="b">快照 · 研究库 · 验收证据</text>
+</g>
+<g id="pit">
+<rect x="54" y="661" width="314" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<rect x="54" y="675" width="6" height="96" rx="3" fill="#08776a"/>
+<text x="76" y="699" class="h" style="fill:#08776a">前瞻时点档案</text>
+<text x="76" y="735" class="b">独立命令 · 手动运行</text>
+<text x="76" y="764" class="m">scripts/pit_archive.py</text>
+<path d="M377 723h25m-8 -8 8 8-8 8" fill="none" stroke="#08776a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="413" y="661" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="435" y="699" class="h" style="fill:#08776a">免费行情与本机旁证</text>
+<text x="435" y="735" class="b">采集　Cboe VIX · Yahoo SPY</text>
+<text x="435" y="764" class="b">抢救　只读指定行情字段</text>
+<path d="M769 723h25m-8 -8 8 8-8 8" fill="none" stroke="#08776a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="805" y="661" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="827" y="699" class="h" style="fill:#08776a">时间与版本检查</text>
+<text x="827" y="735" class="b">原始响应 · 哈希回执 · 重放</text>
+<text x="827" y="764" class="b">Rust pit_select 检查连续性</text>
+<path d="M1161 723h25m-8 -8 8 8-8 8" fill="none" stroke="#08776a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1197" y="661" width="369" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="1219" y="699" class="h" style="fill:#08776a">独立文件档案</text>
+<text x="1219" y="735" class="m">output/pit/  +  pit-backups/</text>
+<text x="1219" y="764" class="b">历史旁证另存 pit-history/</text>
+</g>
+<g id="execution">
+<rect x="54" y="807" width="314" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<rect x="54" y="821" width="6" height="96" rx="3" fill="#a35320"/>
+<text x="76" y="845" class="h" style="fill:#a35320">交易守护进程</text>
+<text x="76" y="881" class="b">独立启动 · 模拟或实盘</text>
+<text x="76" y="910" class="b">live_trader.py</text>
+<path d="M377 869h25m-8 -8 8 8-8 8" fill="none" stroke="#a35320" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="413" y="807" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="435" y="845" class="h" style="fill:#a35320">交易前风控</text>
+<text x="435" y="881" class="b">行情 · 策略信号 · 风险状态</text>
+<text x="435" y="910" class="m">live/risk_controller.py</text>
+<path d="M769 869h25m-8 -8 8 8-8 8" fill="none" stroke="#a35320" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="805" y="807" width="347" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="827" y="845" class="h" style="fill:#a35320">执行与人工紧急控制</text>
+<text x="827" y="881" class="b">订单管理 · 独立 Kill Switch</text>
+<text x="827" y="910" class="m">live/  +  broker/</text>
+<path d="M1161 869h25m-8 -8 8 8-8 8" fill="none" stroke="#a35320" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1197" y="807" width="369" height="124" rx="12" fill="white" stroke="#d8e3eb"/>
+<text x="1219" y="845" class="h" style="fill:#a35320">券商适配器与交易状态</text>
+<text x="1219" y="881" class="m">MockBroker / FutuBroker</text>
+<text x="1219" y="910" class="b">交易层写入订单和风控状态</text>
+</g>
+<rect x="54" y="962" width="1512" height="231" rx="16" fill="#133349"/>
+<text x="80" y="1006" class="h" style="fill:#fff">共享模块　 /　各入口按需调用</text>
+<path d="M80 1030h328" stroke="#416076"/>
+<text x="80" y="1074" class="h" style="fill:#77dfca">数据与通用能力</text>
+<text x="80" y="1112" class="f">data/ · utils/</text>
+<text x="80" y="1151" class="f">行情源、SQLite、日历、配置与日志</text>
+<path d="M457 1030h328" stroke="#416076"/>
+<text x="457" y="1074" class="h" style="fill:#77dfca">Python 研究计算</text>
+<text x="457" y="1112" class="f">strategy/ · engine/ · analysis/</text>
+<text x="457" y="1151" class="f">信号、回测、组合风险与收益归因</text>
+<path d="M834 1030h328" stroke="#416076"/>
+<text x="834" y="1074" class="h" style="fill:#77dfca">Rust 进程内扩展</text>
+<text x="834" y="1112" class="f">pios_core · PyO3</text>
+<text x="834" y="1151" class="f">类型、仓位、风险、模拟执行与 PIT</text>
+<path d="M1211 1030h328" stroke="#416076"/>
+<text x="1211" y="1074" class="h" style="fill:#77dfca">Rust 独立子进程</text>
+<text x="1211" y="1112" class="f">native/daily_grid/</text>
+<text x="1211" y="1151" class="f">可选日线 MACD/KDJ 网格训练</text>
+<text x="56" y="1229" class="b">箭头表示同一行内的处理方向。工作台与交易进程可共享主库中的行情，交易状态的写入权由交易层持有。</text>
+</svg>

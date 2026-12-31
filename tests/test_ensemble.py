@@ -116,3 +116,29 @@ class TestEnsembleWithWeekly:
         warmed = result["ATR"].iloc[ens.min_bars:]
         assert not warmed.isna().any()
         assert (warmed > 0).all()
+
+
+def test_ensemble_releases_each_member_and_keeps_first_available_atr(stock_df, proxy_df):
+    import gc
+    import weakref
+
+    frames = []
+
+    class Member:
+        regime = "trend"
+
+        def calculate_indicators(self, df, df_weekly=None):
+            gc.collect()
+            assert not any(ref() is not None for ref in frames)
+            result = df.copy()
+            result["Signal"] = 1
+            if frames:
+                result["ATR"] = len(frames)
+            frames.append(weakref.ref(result))
+            return result
+
+    members = [(Member(), "trend") for _ in range(4)]
+    result = StrategyEnsemble(members, proxy_df).calculate_indicators(stock_df)
+    assert len(frames) == 4
+    assert (result["ATR"] == 1).all()
+    assert (result["Signal"] == 1).all()
