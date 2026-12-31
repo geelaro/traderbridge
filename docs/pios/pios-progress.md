@@ -183,6 +183,16 @@ npm --prefix frontend run build
 - 验证核验日期边界、冲突、重复或无效 CUSIP、空来源及只读隔离。未调整观察列表、真实持仓或交易配置。
 - Edge 验证 1366、820、390、320 像素布局、键盘展开、来源链接、分组、标识搜索、历史待核、空结果、加载、失败和重试。前端构建通过，Web 109 项通过，全量 1588 项通过、3 跳过、3 条警告。
 
+### R04B 单向同步增量验收
+
+[协议与操作](briefing-sync.md) · [接收端测试](../../tests/web/test_briefing_sync.py)。Linux 临时研究库使用合成 JSON 跑通 CLI 预检、确认、跨日补录、重启、确认响应丢失、并发、映射错位、精确基线、冲突拦截、撤销权限和现有 edition API 回读。GitHub 只使用模拟 HTTP。未改手工导入逻辑和页面，未启动调度。
+
+本次在 Linux Python 3.12 隔离环境使用以下测试范围，91 项通过，原预览测试 1 项因缺 pios_core 跳过。未取得可核实真实截止时间和完整性的授权历史原文。真实私有仓库端到端、真实历史样本、Windows 运行及浏览器验收均待完成。
+
+```bash
+pipenv run python -m pytest -q tests/web/test_briefing_sync.py tests/web/test_briefings.py tests/web/test_briefing_reviews.py tests/web/test_briefing_preview.py tests/test_briefing_delivery.py
+```
+
 ### R04B 每日简报验收
 
 2026-12-18 通过。[手工导入与归档说明](../local_api.md#每日投资简报) · [回归样本](../../tests/web/test_briefings.py) · [版本存储](../../data/briefings.py)。
