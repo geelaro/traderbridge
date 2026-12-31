@@ -12,6 +12,7 @@ pub mod research;
 pub mod sim_notices;
 pub mod stress;
 pub mod vix;
+pub mod r18;
 use pios_types::{Money, RiskPercent};
 
 pub struct LongPlan {

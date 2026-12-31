@@ -5,6 +5,7 @@ import sys
 # Shared by local upgrades and both native CI runners. Check capabilities,
 # not the package version, so compatible builds can also pass.
 FEATURES = {
+    "R18": ("r18_buffer", "r18_replay", "r18_metrics", "r18_bootstrap"),
     "持仓与复盘": ("holding_totals", "holding_breakdown", "holding_cycles", "current_holdings",
                   "holding_summary", "intraday_report"),
     "券商资产": ("broker_portfolio", "account_assets", "currency_assets"),
