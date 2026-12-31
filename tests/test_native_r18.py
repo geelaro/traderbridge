@@ -233,3 +233,27 @@ def test_W02_open_does_not_depend_on_close():
         for k in ['pre','trade','repaid','cash','fee','shares','debt']:
             assert a[1][k]==b[1][k]
         assert a[1]['nav']!=b[1]['nav']
+
+
+def test_D04_missing_open_does_not_delay_and_close_variant_is_distinct():
+    bars=[(i,1,None if i==2 else 100*M,100*M,(21 if i==0 else 15)*M,1,0,0) for i in range(4)]
+    r,s=[core.r18_replay(bars,1,'P0',False,ZERO,[20,16,80,5,5,100,200,30,mode],None,False) for mode in [0,1]]
+    assert r[1]['cancel'] and not r[2]['trade'] and not r[2]['pending']
+    assert s[1]['trade']==-20000*M and not s[1]['cancel']
+
+
+def test_B03_proxy_filters_and_independent_arms():
+    assert play([15,15],arm='B5p')[0]['signal']==0
+    assert play([15,15],arm='B5p',prices=[90,90])[0]['signal']==3
+    assert play([15,15],arm='B3')[0]['signal']==1
+    assert play([15,15],arm='B4')[0]['signal']==2
+
+
+def test_C03_two_sides_single_path():
+    # Recover after a genuine five-close confirmation at a constant $100.
+    # Prehistory at 99 keeps the MA below the last five closes.
+    bars=[(i,1,99*M,99*M,21*M,1,0,0) for i in range(200)]
+    bars.extend((200+i,1,100*M,100*M,v*M,1,0,0) for i,v in enumerate([15,21,21,21,21,21,21]))
+    r=core.r18_replay(bars,200,'P0',False,[1,1,3,0,0],[20,16,80,5,5,0,200,30,0],(300,200,100*M,0,0,0),False)
+    assert [x['trade'] for x in r if x['trade']]==[-10000*M,10000*M]
+    assert sum(x['fee'] for x in r)==10*M and r[-1]['nav']==50090*M

@@ -91,7 +91,16 @@ def calculate(out,p,m,rows,experiments):
     if errors:
         save('gate_report.json',dict(engineering_status='FAIL',failed=errors,evidence_status='NOT_RUN'))
         raise ValueError('native failure')
-    metrics,ci,gates=v.evaluate(p,work,paths,False)
+    # This adapter can only attest to price returns. Retain the exact
+    # reasons for the veto instead of an unexplained constant.
+    blockers=['PRICE_ONLY','DIVIDENDS_UNKNOWN']
+    if m['level']=='L0':
+        blockers.append('SYNTHETIC')
+    if m['opens']!=len(main):
+        blockers.append('INCOMPLETE_OPEN')
+    metrics,ci,gates=v.evaluate(p,work,paths,not blockers)
+    for result in gates.values():
+        result['checks']['complete']['reason']=','.join(blockers)
     daily=[x for r in paths.values() for x in r]
     for x in daily:
         prefix='.'.join(x['name'].split('.')[:2])+'.'
@@ -199,8 +208,8 @@ def show(run_id,research_db):
 
 def replay(run_id,research_db,output_dir):
     import json
-    from data.pios_validation_snapshot import fresh,safe,encode
-    from data.pios_validation_runs import status,backup,connection
+    from data.pios_validation_snapshot import fresh,safe,encode,digest,SPEC,RULES
+    from data.pios_validation_runs import status,backup,table_hashes
     f=safe(research_db)
     old=status(f,run_id)
     if not old['economic']:
@@ -209,27 +218,36 @@ def replay(run_id,research_db,output_dir):
     copy=out/'backup/r18.db'
     restored=out/'restore/r18.db'
     backup(f,copy)
+    # A restored database must not depend on files in the original run.
+    archive={}
+    for name in ('manifest.json','protocol.json','market.json',SPEC.name,'registered.json'):
+        raw=safe(f.parent/name).read_bytes()
+        archive[name]=digest(raw)
+        (copy.parent/name).write_bytes(raw)
+    if archive[SPEC.name]!=RULES or archive['registered.json']!=old['meta']['experiments']:
+        raise ValueError('archived rules or experiments changed')
     backup(copy,restored)
+    for name,expected in archive.items():
+        raw=safe(copy.parent/name).read_bytes()
+        if digest(raw)!=expected:
+            raise ValueError('archive mismatch')
+        (restored.parent/name).write_bytes(raw)
     if status(restored,run_id)!=old:
         raise ValueError('restore mismatch')
     target=out/'recomputed'
-    key=run(f.parent/'manifest.json',f.parent/'protocol.json',target)
+    key=run(restored.parent/'manifest.json',restored.parent/'protocol.json',target)
     other=status(target/'r18.db',key)
-    def contents(db):
-        import hashlib
-        with connection(db) as c:
-            result={}
-            for table in ('observations','decision_events','metrics'):
-                h=hashlib.sha256()
-                for row in c.execute('SELECT payload FROM '+table+' ORDER BY 1'):
-                    h.update(row[0])
-                result[table]=h.hexdigest()
-            return result
-    a=contents(f)
-    b=contents(restored)
-    c=contents(target/'r18.db')
-    same=key==run_id and a==b==c and old['economic']==other['economic'] and old['gates']==other['gates']
-    check=dict(consistent=same,run_id=run_id,original=old['counts'],restored=status(restored,run_id)['counts'],
+    a=table_hashes(f)
+    b=table_hashes(restored)
+    c=table_hashes(target/'r18.db')
+    outputs=('daily_nav.csv','events.csv','metrics.csv','bootstrap.json','gate_report.json',
+             'sensitivity.csv','experiments.csv','cost_comparison.csv','stress.csv','background.csv','report.md')
+    # CSV writers always emit CRLF. Text reports may use the host line ending.
+    artifacts={name:digest(safe(f.parent/name).read_bytes()) for name in outputs}
+    same=(key==run_id and a==b==c and old['economic']==other['economic'] and
+          old['gates']==other['gates'] and
+          all(digest((target/name).read_bytes())==artifacts[name] for name in outputs))
+    check=dict(consistent=same,archive=archive,artifacts=artifacts,run_id=run_id,original=old['counts'],restored=status(restored,run_id)['counts'],
                recomputed=other['counts'],economic=other['economic'],tables=a,platform_abs_tol=1e-10)
     (out/'verification.json').write_bytes(encode(check))
     print(json.dumps(check))
@@ -248,11 +266,13 @@ def monitor(run_id,research_db,observations,output_dir):
     request=json.loads(source.read_bytes(),object_pairs_hook=unique)
     out=fresh(output_dir)
     if 'revision' in request:
+        if request.get('synthetic') is not True:
+            raise ValueError('only synthetic revision rehearsals are authorized')
         result=resume(research_db,run_id,request['revision'],request['rows'],assess)
     else:
         result=append(research_db,run_id,request,assess)
     (out/'monitor.json').write_bytes(encode(result))
-    print(result)
+    print(result['state'],result['level'])
 
 
 def main():

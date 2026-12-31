@@ -128,7 +128,11 @@ def test_P05(store):
     assert assess(samples(10),risk=True)['state']=='REVIEW_REQUIRED'
     with pytest.raises(ValueError):
         partial(db.resume,assess=assess)(store,key,{},samples(1))
-    req=dict(version='v2',repair='new inputs',confirmed=True,replay='a'*64)
+    independent=store.parent.parent/'proof'/'recomputed'/'r18.db'
+    assert submit(independent)==key
+    proof=independent.parent.parent/'verification.json'
+    proof.write_bytes(snap.encode(dict(economic='economic',consistent=True,run_id=key,tables=db.table_hashes(independent))))
+    req=dict(version='v2',repair='new inputs',confirmed=True,replay=str(proof))
     new=samples(1)
     new[0]['day']='2029-01-03'
     assert partial(db.resume,assess=assess)(store,key,req,new)['state']=='NOT_ENOUGH_OBSERVATIONS'
@@ -185,3 +189,145 @@ def test_reject_aliased_sources(store):
     with pytest.raises(ValueError):
         snap.audit(alias,root/'fixture.vix.db',snap.END,root/'out',True)
     assert sentinel.read_bytes()==b'never open'
+
+
+def test_P05_reject_fake_replay_and_stale_confirmation(store):
+    key=submit(store)
+    req=dict(synthetic=True,rows=samples(126))
+    assert db.append(store,key,req,assess)['state']=='REVIEW_REQUIRED'
+    new=[dict(samples(1)[0],day='2030-01-02')]
+    with pytest.raises(ValueError):
+        db.resume(store,key,dict(version='v2',repair='done',confirmed=True,replay='a'*64),new,assess)
+    db.append(store,key,dict(synthetic=True,rows=samples(252)),assess)
+    assert db.append(store,key,req,assess)['state']=='INVALIDATED'
+    assert db.status(store,key)['counts']['status_events']==2
+
+
+def test_P05_batched_windows_and_unknown_cost():
+    data=[dict(x,cost=None) for x in samples(126)]
+    assert assess(data)['cost_review'] is None
+    # First 126 are adverse. A later strong window cannot silently resume.
+    later=[dict(x,cost=None,p=x['b0']+.002) for x in samples(189)[126:]]
+    assert assess(data+later)['state']=='REVIEW_REQUIRED'
+    assert assess([dict(samples(1)[0],trade=1.25)])['engineering_status']=='FAIL'
+
+
+def test_P04_invalid_output_no_side_effects(store):
+    foreign=store.parent
+    foreign.mkdir()
+    (foreign/'manifest.json').write_text('{}')
+    before=list(foreign.iterdir())
+    with pytest.raises(ValueError):
+        submit(store)
+    assert list(foreign.iterdir())==before
+    with pytest.raises(ValueError):
+        snap.fresh(foreign/'nested')
+
+
+def test_P03_wal_and_source_changed(store,monkeypatch):
+    root=store.parent.parent
+    src=root/'src'
+    src.mkdir()
+    a,b=src/'fixture.db',src/'fixture.vix.db'
+    from contextlib import closing
+    with closing(sqlite3.connect(a)) as c, closing(sqlite3.connect(b)) as v:
+        c.execute('pragma journal_mode=WAL')
+        c.execute('create table ohlcv_daily(symbol,date,open,high,low,close,volume,source)')
+        c.execute("insert into ohlcv_daily values('SPY','2026-12-28',100,100,100,100,1,'test')")
+        c.commit()
+        v.execute('create table observations(day,close,observed)')
+        v.execute("insert into observations values('2026-12-28',21,'2026-12-28T22:00:00Z')")
+        v.commit()
+        snap.audit(a,b,snap.END,root/'snapshot',True)
+        assert json.loads((root/'snapshot/market.json').read_bytes())[-1]['close']=='100.000000'
+        orig=snap.read
+        def changing(*args):
+            out=orig(*args)
+            c.execute('update ohlcv_daily set close=99')
+            c.commit()
+            return out
+        monkeypatch.setattr(snap,'read',changing)
+        with pytest.raises(ValueError,match='source changed'):
+            snap.audit(a,b,snap.END,root/'changed',True)
+        assert not (root/'changed').exists()
+
+
+def test_D05_reject_claimed_pit_and_future_timestamp(store):
+    from scripts.pios_r18 import inputs
+    root=store.parent.parent
+    data=[dict(day=d,source='tencent',vix_source='Cboe',observed='2030-01-01T00:00:00Z') for d in snap.sessions()]
+    raw=snap.encode(data)
+    (root/'market.json').write_bytes(raw)
+    for level in ['L1','L2']:
+        m=dict(level=level,protocol_hash=snap.HASH,rules_hash=snap.RULES,as_of=snap.END,
+               content_sha256=snap.digest(raw),snapshot_cutoff='2026-12-31T01:00:00Z')
+        m['snapshot_id']=snap.digest(snap.encode(m))
+        (root/'manifest.json').write_bytes(snap.encode(m))
+        with pytest.raises(ValueError):
+            inputs(root/'manifest.json',snap.CONFIG)
+
+
+def test_P06_cli_replay_from_backup_after_source_removed(store):
+    """Exercise actual frozen matrix and storage, including a non-flat market."""
+    import math
+    from contextlib import closing
+    from scripts.pios_r18 import run,replay,show
+    root=store.parent.parent
+    a,b=root/'fixture.db',root/'fixture.vix.db'
+    with closing(sqlite3.connect(a)) as c,closing(sqlite3.connect(b)) as v:
+        c.execute('create table ohlcv_daily(symbol,date,open,high,low,close,volume,source)')
+        v.execute('create table observations(day,close,observed)')
+        for i,d in enumerate(list(snap.sessions())[-1260:]):
+            p=round(100+10*math.sin(i/20),5)
+            c.execute("insert into ohlcv_daily values('SPY',?,?,?,?,?,1,'test')",(d,p,p+1,p-1,p))
+            v.execute("insert into observations values(?,?,'2026-12-29T15:00:00Z')",(d,15 if i%30<5 else 21))
+        c.commit()
+        v.commit()
+    # Synthetic input directory and outputs must be separate.
+    snap.audit(a,b,snap.END,root/'snap',True)
+    a.rename(root/'market-offline.db')
+    b.rename(root/'vix-offline.db')
+    m=root/'snap/manifest.json'
+    key=run(m,snap.CONFIG,store.parent)
+    assert key==run(m,snap.CONFIG,store.parent)
+    original=db.status(store,key)
+    assert original['counts']['attempt']==1
+    assert original['counts']['observations']==142*631
+    assert original['gates']['L']['evidence_status']=='DATA_INSUFFICIENT'
+    assert original['gates']['U']['checks']['locked']['value']==252
+    assert 'SYNTHETIC' in original['gates']['U']['checks']['complete']['reason']
+    import csv
+    from analysis.pios_validation import statistics
+    with (store.parent/'daily_nav.csv').open() as f:
+        rr=[x for x in csv.DictReader(f) if x['name'] in ('U.C1.P0.cash_pct_pa_4','U.C1.B0') and x['ret']]
+    rf=[float(x['rf']) for x in rr if x['name'].startswith('U.C1.P0')]
+    base=statistics([float(x['ret']) for x in rr if x['name']=='U.C1.B0'],rf)
+    with (store.parent/'metrics.csv').open() as f:
+        metric=next(x for x in csv.DictReader(f) if x['name']=='U.C1.P0.cash_pct_pa_4' and x['period']=='OOS')
+    assert float(metric['dSharpe_B0'])==pytest.approx(float(metric['sharpe'])-base['sharpe'])
+    before=snap.digest(store.read_bytes())
+    show(key,store)
+    assert snap.digest(store.read_bytes())==before
+    out=root/'verified'
+    replay(key,store,out)
+    assert json.loads((out/'verification.json').read_bytes())['consistent']
+    for name in ['daily_nav.csv','events.csv','metrics.csv','gate_report.json','bootstrap.json']:
+        assert (store.parent/name).read_bytes()==(out/'recomputed'/name).read_bytes()
+    for name in ('manifest.json','market.json','registered.json','protocol.json',snap.SPEC.name):
+        assert (out/'restore'/name).read_bytes()==(out/'backup'/name).read_bytes()==(store.parent/name).read_bytes()
+    db.verify_resume(store,key,out/'verification.json')
+    with sqlite3.connect(out/'recomputed/r18.db') as conn:
+        conn.execute("UPDATE observations SET i=9999 WHERE i=630 AND name='L.C1.P0'")
+    with pytest.raises(ValueError):
+        db.verify_resume(store,key,out/'verification.json')
+
+
+def test_P05_hard_constraints_and_late_input(store):
+    key=submit(store)
+    for k,v in [('gross_bp',10001),('new_debt',1)]:
+        assert assess([dict(samples(1)[0],**{k:v})])['state']=='REVIEW_REQUIRED'
+    real=store.parent.parent/'separate'/'r18.db'
+    other=db.execute(real,dict(level='L1',protocol=snap.HASH),calc)
+    result=db.append(real,other,dict(synthetic=False,rows=[dict(samples(1)[0],day='2026-12-31')]),assess)
+    assert result['reason']=='DATA_BLOCKED' and result['level']=='NOT_RUN'
+    assert db.status(store,key)['counts']['status_events']==0

@@ -198,6 +198,7 @@ def evaluate(p,experiments,paths,complete):
         raise ValueError('incomplete experiment matrix')
     metrics=[]
     lookup={}
+    groups={}
     for a in experiments:
         name=a['name']
         if name not in paths:
@@ -220,16 +221,25 @@ def evaluate(p,experiments,paths,complete):
                          conversion_fee_delta=r[0]['initial_fee']-paths[base+'B0'][0]['initial_fee'])
             metrics.append(m)
             lookup[name,period]=m
+            groups[name,period]=part
     for m in metrics:
         s,c,a,*_=m['name'].split('.')
         prefix=f'{s}.{c}.'
         for arm in ('B0','B1','B2'):
             b=lookup[prefix+arm,m['period']]
             m['dCAGR_'+arm]=delta(m,b,'cagr')
-            m['dSharpe_'+arm]=delta(m,b)
+            # A cash-yield perturbation changes the reference rate. Apply
+            # the same sampled rf to the fixed comparator path as to P0.
+            if '.cash_pct_pa_' in m['name']:
+                sample=groups[m['name'],m['period']]
+                ref=statistics([paths[prefix+arm][x['index']-630]['ret'] for x in sample],
+                               [x['rf'] for x in sample])
+                m['dSharpe_'+arm]=delta(m,ref)
+            else:
+                m['dSharpe_'+arm]=delta(m,b)
             m['MDD_reduction_'+arm]=delta(b,m,'mdd')
             if arm=='B0':
-                selected=[x for x in paths[m['name']][1:] if m['first']<=x['day']<=m['last']]
+                selected=groups[m['name'],m['period']]
                 if m['period'] in ('OOS','locked'):
                     for ref in ('B0','B2'):
                         paired=statistics([x['ret'] for x in selected],[x['rf'] for x in selected],
@@ -276,7 +286,15 @@ def evaluate(p,experiments,paths,complete):
 def assess(rows,falsified=False,risk=False):
     if not rows:
         return dict(state='REVIEW_REQUIRED',reason='DATA_BLOCKED')
-    if any(x['trade']<0 or x.get('cost',0) is not None and x.get('cost',0)<0 or x.get('nav',1)<=0 for x in rows):
+    # These fields cross a fixed-point boundary. Reject floats, negatives
+    # and bools before computing the monthly cost ratio.
+    def invalid(x):
+        amounts=(x['trade'],x.get('nav',1),x.get('new_debt',0))
+        if x.get('cost') is not None:
+            amounts+= (x['cost'],)
+        return (any(type(a) is not int or a<0 or a>10**26 for a in amounts)
+                or x.get('nav',1)==0 or (not x['trade'] and x.get('cost')))
+    if any(invalid(x) for x in rows):
         return dict(state='REVIEW_REQUIRED',engineering_status='FAIL',reason='invalid NAV or costs')
     def window(part):
         def get(k):
@@ -288,25 +306,47 @@ def assess(rows,falsified=False,risk=False):
                     cagr0=delta(p,b,'cagr'),cagr2=delta(p,c,'cagr'),excess=delta(p,b,'cumulative'),
                     turnover=sum(get('turnover')),signals=sum(get('signal')),trades=sum(bool(x) for x in get('trade')),
                     costs=None if any(x.get('cost') is None for x in part) else sum(get('cost')))
-    windows={str(n):window(rows[-n:]) for n in (63,126,252) if len(rows)>=n}
+    # Check every intervening end date, so a large batch cannot hide an
+    # earlier invalidation. Count each dated execution once.
+    rolling={}
+    windows={}
+    state='NOT_ENOUGH_OBSERVATIONS'
+    first_review=first_invalid=None
+    executions=0
+    for end,x in enumerate(rows,1):
+        executions+=bool(x['trade'])
+        if x.get('new_debt',0)>0 or x.get('gross_bp',0)>x.get('initial_limit_bp',10000):
+            risk=True
+        windows={str(n):window(rows[end-n:end]) for n in (63,126,252) if end>=n}
+        if windows:
+            rolling[x['day']]=windows
+        if end<126 or executions<5:
+            continue
+        if state=='NOT_ENOUGH_OBSERVATIONS':
+            state='PROSPECTIVE_OBSERVING'
+        recent=[rolling[rows[end-64]['day']]['63'],windows['63']]
+        if all(w['sharpe0'] is not None and w['sharpe0']<=0 and w['excess']<=0 for w in recent):
+            first_review=first_review or x['day']
+        y=windows.get('252')
+        if y and (any(y[k] is not None and y[k]<=0 for k in ('sharpe0','sharpe2')) or y['cagr0']<-.02):
+            first_invalid=first_invalid or x['day']
     months={}
     for x in rows:
         if x['trade']:
             months.setdefault(x['day'][:7],[]).append(x)
     costs=[None if any(x.get('cost') is None for x in part) else
            sum(x['cost'] for x in part)*10000/sum(x['trade'] for x in part) for part in months.values()]
-    breach=any(a is not None and b is not None and a>5 and b>5 for a,b in zip(costs,costs[1:]))
-    state='NOT_ENOUGH_OBSERVATIONS'
-    if len(rows)>=126 and sum(bool(x['trade']) for x in rows)>=5:
-        state='PROSPECTIVE_OBSERVING'
-        recent=[window(rows[-126:-63]),windows['63']]
-        if all(x['sharpe0'] is not None and x['sharpe0']<=0 and x['excess']<=0 for x in recent):
-            state='REVIEW_REQUIRED'
-        y=windows.get('252')
-        if y and (any(y[k] is not None and y[k]<=0 for k in ('sharpe0','sharpe2')) or y['cagr0']<-.02):
-            state='INVALIDATED'
-    if (risk or breach) and state!='INVALIDATED':
+    # Compare exact integer totals, including the strict >5bp boundary.
+    exceeded=[None if any(x.get('cost') is None for x in part) else
+              sum(x['cost'] for x in part)*10000>5*sum(x['trade'] for x in part)
+              for part in months.values()]
+    breach=any(a and b for a,b in zip(exceeded,exceeded[1:]))
+    if not breach and (not exceeded or None in exceeded):
+        breach=None
+    if risk or breach or first_review:
         state='REVIEW_REQUIRED'
-    if falsified:
+    if falsified or first_invalid:
         state='INVALIDATED'
-    return dict(state=state,windows=windows,cost_review=breach,monthly_bp=dict(zip(months,costs)),coverage=len(rows))
+    return dict(state=state,windows=windows,rolling=rolling,first_review=first_review,
+                first_invalid=first_invalid,cost_review=breach,
+                monthly_bp=dict(zip(months,costs)),coverage=len(rows))

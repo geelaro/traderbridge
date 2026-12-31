@@ -13,3 +13,15 @@ def test_W04(tmp_path):
         f.write_text(changed)
         with pytest.raises(ValueError):
             protocol(f)
+
+
+def test_P06_incomplete_evidence_cannot_pass(tmp_path):
+    from scripts.pios_r18_matrix import outcomes
+    f=tmp_path/'evidence.xml'
+    f.write_text('<testsuite><testcase classname="tests.sample" name="test_D01"/>'
+                 '<testcase classname="tests.sample" name="test_D01_extra"><skipped/></testcase>'
+                 '<testcase classname="tests.sample" name="test_D02"><failure/></testcase></testsuite>')
+    names=['tests/sample.py::test_'+x for x in ('D01','D01_extra','D01_missing','D02')]
+    assert list(outcomes(f,names).values())==['PASS','NOT_RUN','NOT_RUN','FAIL']
+    with pytest.raises(ValueError):
+        outcomes(f,names[:-1])
