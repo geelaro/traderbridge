@@ -87,7 +87,7 @@ class TestFreshDatabase:
     def test_reaches_latest_schema_version(self, db_path):
         cache = CacheManager(db_path=db_path)
         cache.init_schema()
-        assert _schema_version(cache.conn) == 6
+        assert _schema_version(cache.conn) == 7
         cache.close()
 
     def test_all_migrated_tables_exist(self, db_path):
@@ -107,7 +107,7 @@ class TestFreshDatabase:
         v1 = _schema_version(cache.conn)
         cache.init_schema()  # second call must not error or double-apply
         v2 = _schema_version(cache.conn)
-        assert v1 == v2 == 6
+        assert v1 == v2 == 7
         cache.close()
 
 
@@ -135,7 +135,7 @@ class TestUpgradeFromPreMigrationSchema:
         cache = CacheManager(db_path=db_path)
         cache.init_schema()
 
-        assert _schema_version(cache.conn) == 6
+        assert _schema_version(cache.conn) == 7
         assert _table_exists(cache.conn, "decision_history")
         assert _table_exists(cache.conn, "source_health")
         assert _table_exists(cache.conn, "portfolio_risk_snapshots")
@@ -216,7 +216,7 @@ class TestUpgradeFromTruePreV1Schema:
         cache = CacheManager(db_path=db_path)
         cache.init_schema()
 
-        assert _schema_version(cache.conn) == 6
+        assert _schema_version(cache.conn) == 7
         assert _column_exists(cache.conn, "ohlcv_daily", "source")
         assert _column_exists(cache.conn, "ops_log", "source")
         assert _column_exists(cache.conn, "ops_log", "level")
@@ -238,4 +238,24 @@ class TestUpgradeFromTruePreV1Schema:
             "SELECT symbol, close, source FROM ohlcv_daily"
         ).fetchone()
         assert ohlcv == ("AAPL", 100.5, "")
+        cache.close()
+
+
+def test_upgrade_v6_adds_read_indexes_without_changing_history(db_path):
+    cache = CacheManager(db_path)
+    try:
+        cache.record_alert("risk_light", {"level": "green"})
+        cache.record_source_health("source", False, "timeout")
+        with cache.conn as db:
+            db.execute("DROP INDEX idx_alert_type_ts")
+            db.execute("DROP INDEX idx_source_failure")
+            db.execute("DELETE FROM schema_version WHERE version=7")
+        cache.close()
+        cache.init_schema()
+        assert _schema_version(cache.conn) == 7
+        for index in ("idx_alert_type_ts", "idx_source_failure"):
+            assert cache.conn.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (index,)).fetchone()
+        assert cache.load_alert_history()[0]["payload"] == {"level": "green"}
+        assert cache.get_source_health()[0]["last_failure_detail"] == "timeout"
+    finally:
         cache.close()

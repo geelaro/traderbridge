@@ -3,7 +3,7 @@
 import json
 import os
 import tempfile
-from datetime import date
+from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -364,3 +364,51 @@ def test_yahoo_single_day_uses_exclusive_next_midnight(monkeypatch):
     assert sources.YahooChartSource().fetch("SPCX", "2025-01-15", "2025-01-15").empty
     params = session.get.call_args.kwargs["params"]
     assert params["period2"] - params["period1"] == 86400
+
+
+def test_empty_cn_history_does_not_block_next_symbol(temp_cache):
+    src = _GoodSource("sina")
+    prices = src.fetch("510300", "", "")
+    src.fetch = MagicMock(side_effect=[pd.DataFrame(), prices])
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    assert provider.get_daily("510300", "2025-01-06", "2025-01-07").empty
+    assert not is_in_cooldown(temp_cache, src.name)
+    assert len(provider.get_daily("510050", "2025-01-06", "2025-01-07")) == 2
+
+
+@pytest.mark.parametrize("symbol,adapter", [("510300", "SinaSource"), ("^VIX", "CBOEVixSource")])
+def test_daily_transport_failure_keeps_cooldown(temp_cache, monkeypatch, symbol, adapter):
+    import requests
+    from data import sources
+
+    session = MagicMock()
+    session.get.side_effect = requests.Timeout("timeout")
+    monkeypatch.setattr(sources, "_make_session", lambda: session)
+    src = getattr(sources, adapter)()
+    provider = DataProvider(cache=temp_cache, sources=[src])
+    assert provider.get_daily(symbol, "2025-01-06", "2025-01-07").empty
+    assert is_in_cooldown(temp_cache, src.name)
+
+
+def test_source_health_one_read_even_with_older_failures(temp_cache):
+    for i in range(12):
+        temp_cache.record_source_health(f"adapter{i}", success=True)
+    old = datetime.now() - timedelta(days=90)
+    with temp_cache.conn as db:
+        db.execute("INSERT INTO source_health VALUES(?,?,0,9,?,?)",
+                   ("adapter0", old.date().isoformat(), old.isoformat(), "old outage"))
+    temp_cache.record_source_health("adapter1", False, "new outage")
+    statements = []
+    temp_cache.conn.set_trace_callback(statements.append)
+    try:
+        report = source_health_report(temp_cache, days=7)
+    finally:
+        temp_cache.conn.set_trace_callback(None)
+    assert len(statements) == 1
+    rows = {row["source"]: row for row in report["sources"]}
+    assert len(rows) == 12
+    assert rows["adapter0"]["failure_count"] == 0
+    assert rows["adapter0"]["last_failure_detail"] == "old outage"
+    assert not rows["adapter0"]["in_cooldown"]
+    assert rows["adapter1"]["in_cooldown"]
+    assert rows["adapter1"]["last_failure_detail"] == "new outage"

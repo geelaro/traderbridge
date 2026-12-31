@@ -18,6 +18,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(holding_totals, module)?)?;
     module.add_function(wrap_pyfunction!(holding_breakdown, module)?)?;
     module.add_function(wrap_pyfunction!(reconcile_fills, module)?)?;
+    module.add_function(wrap_pyfunction!(position_after_fill, module)?)?;
     module.add_function(wrap_pyfunction!(compare_positions, module)?)?;
     module.add_function(wrap_pyfunction!(compare_fills, module)?)?;
     module.add_function(wrap_pyfunction!(evidence_notices, module)?)?;
@@ -40,6 +41,7 @@ fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(reward_risk, module)?)?;
     module.add_function(wrap_pyfunction!(stress_balance, module)?)?;
     module.add_function(wrap_pyfunction!(original_value, module)?)?;
+    module.add_function(wrap_pyfunction!(usd_value, module)?)?;
     module.add_function(wrap_pyfunction!(size_long, module)?)?;
     module.add_function(wrap_pyfunction!(check_long_band, module)?)?;
     module.add_function(wrap_pyfunction!(replay_long_order, module)?)?;
@@ -290,6 +292,11 @@ fn look_through(
     }
     out.set_item("groups", groups)?;
     Ok(out.unbind())
+}
+
+#[pyfunction]
+fn usd_value(currency: &str, amount: &str, rate: &str) -> PyResult<String> {
+    pios_types::usd_value(currency, amount, rate).map_err(PyValueError::new_err)
 }
 
 #[pyfunction]
@@ -861,4 +868,9 @@ fn pit_select(
     cutoff: i64,
 ) -> PyResult<Vec<pios_risk::pit::Coverage>> {
     pios_risk::pit::select(&windows, &events, cutoff).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn position_after_fill(before: i64, side: &str, filled: i64) -> PyResult<i64> {
+    pios_execution::reconcile::position_after_fill(before, side, filled).map_err(PyValueError::new_err)
 }

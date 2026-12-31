@@ -40,6 +40,7 @@ class TrendFollower(ChandelierTrailingExit, BaseStrategy):
     Exit:  Chandelier trailing stop only.
     """
 
+    uses_weekly_bars = False
     regime = "trend"
 
     params: TrendFollowerParams

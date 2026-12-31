@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
 from api.services import holdings as positions, local_actions
+from api.services.native_core import CoreUnavailable, require_core
 from data import company_prices, holdings
 from data import account_ledger as ledger
 from data.funds import CURRENCIES, replay
@@ -47,10 +48,8 @@ def assets(path, config, cache):
     with ledger.transaction(path) as db:
         accounts, rows, trades, revision = _read(db)
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "currency_assets", None)):
-            raise ImportError
-    except (ImportError, AttributeError, OSError) as exc:
+        core = require_core("currency_assets", loader=import_module)
+    except CoreUnavailable as exc:
         raise HTTPException(503, "账户资产需要 pios_core 0.22.0 或更新版本，请升级并重启 API") from exc
     cash = {(r["account_id"], r["currency"]): (format(r["cash"], "f"), format(r["debt"], "f"))
             for r in replay(accounts, rows, trades)["balances"]}

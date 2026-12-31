@@ -257,3 +257,14 @@ def test_C03_two_sides_single_path():
     r=core.r18_replay(bars,200,'P0',False,[1,1,3,0,0],[20,16,80,5,5,0,200,30,0],(300,200,100*M,0,0,0),False)
     assert [x['trade'] for x in r if x['trade']]==[-10000*M,10000*M]
     assert sum(x['fee'] for x in r)==10*M and r[-1]['nav']==50090*M
+
+
+def test_research_rejects_unverified_extension(monkeypatch):
+    from analysis.pios_validation import native
+    from data.pit_archive import select
+
+    monkeypatch.setattr(core, "__version__", "99.0.0")
+    with pytest.raises(RuntimeError, match="R18 requires"):
+        native()
+    with pytest.raises(RuntimeError, match="PIT requires"):
+        select({}, [], None)

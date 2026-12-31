@@ -9,7 +9,8 @@ import exchange_calendars as xcals
 from fastapi import HTTPException
 
 from api.services import budget
-from api.services.portfolio_performance import _amount, _negative
+from api.services.native_amounts import fixed, negated
+from api.services.native_core import CoreUnavailable, require_core
 from data import account_ledger as ledger, company_prices, vix_history
 from utils.market_calendar import latest_close
 
@@ -18,12 +19,9 @@ RULE = "vix-close-20-16-v1"
 
 def _core():
     try:
-        import pios_core as core
-        if core.API_VERSION == 1 and callable(core.vix_market) and callable(core.vix_simulation):
-            return core
-    except (ImportError, AttributeError, OSError):
-        pass
-    raise HTTPException(503, "VIX 研究需要 pios_core 0.26.0 或更新版本")
+        return require_core("vix_market", "vix_simulation", "sum_amounts")
+    except CoreUnavailable as exc:
+        raise HTTPException(503, "VIX 研究需要 pios_core 0.26.0 或更新版本") from exc
 
 
 def _market(cache, now):
@@ -68,16 +66,16 @@ def _portfolio(path):
     if not path.exists():
         return dict(issues=["尚未登记账户"], positions=[], accounts=[])
     with ledger.transaction(path) as db:
-        state = budget._state(db)
-        accounts = ledger.accounts(db)
-        saved = ledger.wealth_version(db)
+        snapshot = budget.read_snapshot(db)
+    state = snapshot.state
+    accounts = snapshot.wealth.book["accounts"]
+    value = snapshot.wealth.confirmed_result
     report = state["report"]
     issues = list(report["issues"])
     result = dict(issues=issues, accounts=[], positions=[], budget=state["version"],
                   wealth=state["wealth_version"], limits=report["limits"])
-    if not saved or not report["limits"]:
+    if not value or not report["limits"]:
         return result
-    value = json.loads(saved["snapshot"])["result"]
     lines = [r for r in value["lines"] if r["eligible"]]
     if value["base"] != "USD" or any(r["currency"] != "USD" or r["kind"] == "investment" for r in lines):
         issues.append("模拟仅支持美元直接持仓")
@@ -85,7 +83,7 @@ def _portfolio(path):
     core = _core()
 
     def total(rows, kind):
-        return core.sum_amounts([_amount(r["value"]) for r in rows if r["kind"] == kind] or ["0"])
+        return core.sum_amounts([fixed(r["value"]) for r in rows if r["kind"] == kind] or ["0"])
 
     for account in accounts:
         rows = [r for r in lines if r.get("account_id") == account["id"]]
@@ -100,11 +98,11 @@ def _portfolio(path):
             tags = state["rules"]["positions"][row["name"]]
             if tags["bucket"] == "active":
                 result["positions"].append(dict(account=account["id"], alias=account["alias"],
-                    symbol=row["name"], value=_amount(row["value"]), stress=tags["stress"], loan=loan))
+                    symbol=row["name"], value=fixed(row["value"]), stress=tags["stress"], loan=loan))
     loss, cash = report["limits"][0], report["limits"][-1]
-    result.update(capital=_amount(value["investable"]), exposure=total(lines, "security"),
-                  debt=_amount(value["debt"]), cash=_amount(value["liquidity"]),
-                  pending=_amount(cash["pending"]), loss=core.sum_amounts([_amount(loss["current"]), _amount(loss["pending"])]))
+    result.update(capital=fixed(value["investable"]), exposure=total(lines, "security"),
+                  debt=fixed(value["debt"]), cash=fixed(value["liquidity"]),
+                  pending=fixed(cash["pending"]), loss=core.sum_amounts([fixed(loss["current"]), fixed(loss["pending"])]))
     return result
 
 
@@ -131,17 +129,17 @@ def simulate(path, cache, body):
     core = _core()
     try:
         if set(body.assigned) != set(body.frozen) or core.sum_amounts(
-                [_amount(v) for v in body.assigned.values()]) != _amount(p["pending"]):
+                [fixed(v) for v in body.assigned.values()]) != fixed(p["pending"]):
             raise ValueError("各账户在途分配之和必须与预算在途金额一致")
         for a in p["accounts"]:
             key = a["id"]
-            free = core.sum_amounts([a["cash"], _negative(body.frozen[key]),
-                                     _negative(body.assigned[key])])
+            free = core.sum_amounts([a["cash"], negated(body.frozen[key]),
+                                     negated(body.assigned[key])])
             if Decimal(free) < 0:
                 raise ValueError(a["alias"] + " 现金不足以覆盖冻结与在途占用")
-        frozen = core.sum_amounts([_amount(v) for v in body.frozen.values()])
+        frozen = core.sum_amounts([fixed(v) for v in body.frozen.values()])
         fields = [p[k] for k in ("capital", "exposure", "debt", "cash", "pending")]
-        fields.extend([frozen, p["loss"], target["value"], target["loan"], _amount(body.sale), _amount(body.cost)])
+        fields.extend([frozen, p["loss"], target["value"], target["loan"], fixed(body.sale), fixed(body.cost)])
         rows = core.vix_simulation(fields, target["stress"])
     except (ArithmeticError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc

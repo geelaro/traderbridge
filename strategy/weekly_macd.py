@@ -30,6 +30,7 @@ class WeeklyMACD(BaseStrategy):
     No stop-loss, no take-profit.
     """
 
+    uses_weekly_bars = False
     regime = "trend"
 
     params: WeeklyMACDParams

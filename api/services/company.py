@@ -1,12 +1,12 @@
 """Company dossier assembled only from evidence visible at the requested cutoff."""
 from datetime import datetime, timedelta
-from importlib import import_module
 
 import exchange_calendars as xcals
 from fastapi import HTTPException
 
-from api.services import evidence
+from api.services import evidence, research_records
 from api.services.card_valuations import implied_growth
+from api.services.native_core import CoreUnavailable, require_core
 from data import company_prices, research_evidence
 
 HORIZONS = (5, 20, 60)
@@ -28,7 +28,7 @@ def _reaction(path, symbol, benchmark, published, cutoff, core):
         return dict(issue="发布日期超出交易日历", windows=[])
     dates = {n: closes.index[index+n].date().isoformat() for n in (0, *HORIZONS)
              if index+n < len(closes) and closes.iloc[index+n] <= cutoff}
-    prices = evidence._query(company_prices.marks, path, symbol, benchmark, set(dates.values()))
+    prices = research_records.query(company_prices.marks, path, symbol, benchmark, set(dates.values()))
     start = dates[0]
     windows = []
     for n in HORIZONS:
@@ -82,11 +82,8 @@ def report(path, day, minute, asset, period, benchmark, writable):
         if obs["event_key"] == period:
             sections[obs["section"]].append(row)
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not all(callable(getattr(core, k, None))
-                                            for k in ("pe_rank", "event_returns", "earnings_gap")):
-            core = None
-    except (ImportError, OSError, AttributeError):
+        core = require_core("pe_rank", "event_returns", "earnings_gap", versioned=True)
+    except CoreUnavailable:
         core = None
     data.update(periods=periods, period=period, sections=sections, benchmark=benchmark,
                 engine=core.__version__ if core else None, valuation=None, reaction=None, gaps=[])
@@ -101,8 +98,8 @@ def report(path, day, minute, asset, period, benchmark, writable):
     releases = [r for r in sections["earnings"] if _usable(r)]
     if releases:
         published = datetime.fromisoformat(min(r["published_at"] for r in sections["earnings"]))
-        before = evidence._stamp(published - timedelta(microseconds=1))
-        prior = _visible(evidence._query(research_evidence.read, path, before), asset)
+        before = research_records.timestamp(published - timedelta(microseconds=1))
+        prior = _visible(research_records.query(research_evidence.read, path, before), asset)
         forecasts = {}
         for row in sorted(prior, key=lambda r: (r["published_at"], r["observation"]["edition"], r["id"])):
             obs = row["observation"]

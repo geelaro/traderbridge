@@ -41,9 +41,9 @@ def grid(first, last):
 
 def select(days, observations, cutoff):
     import pios_core
-    if (pios_core.API_VERSION != 1 or pios_core.__version__ != "0.28.2"
+    if (pios_core.API_VERSION != 1 or pios_core.__version__ not in ("0.28.2", "0.29.0")
             or not callable(getattr(pios_core, "pit_select", None))):
-        raise RuntimeError("PIT requires pios_core 0.28.2 API 1")
+        raise RuntimeError("PIT requires pios_core 0.28.2/0.29.0 API 1")
     return pios_core.pit_select(list(days.values()), observations, micros(cutoff))
 
 

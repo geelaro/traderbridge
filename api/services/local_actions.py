@@ -77,7 +77,7 @@ def send_report(token):
     card = RiskReport.format_feishu_card({
         **report, "sections": [Section(**section) for section in report["sections"]],
     })
-    if not notifier._send({"msg_type": "interactive", "card": card}):
+    if not notifier.enqueue({"msg_type": "interactive", "card": card}):
         raise HTTPException(502, "飞书发送失败，请检查通知配置和日志")
 
 

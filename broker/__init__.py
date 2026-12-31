@@ -9,13 +9,18 @@ from .base import (
     OrderType,
     Position,
 )
-from .mock import MockBroker
 
 if TYPE_CHECKING:
     from .futu import FutuBroker
+    from .mock import MockBroker
 
 
 def __getattr__(name):
+    if name == "MockBroker":
+        from .mock import MockBroker
+
+        globals()[name] = MockBroker
+        return MockBroker
     if name == "FutuBroker":
         from .futu import FutuBroker
 
@@ -34,3 +39,7 @@ __all__ = [
     "Position",
     "Account",
 ]
+
+
+def __dir__():
+    return sorted(set(globals()).union(__all__))

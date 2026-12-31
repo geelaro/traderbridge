@@ -147,3 +147,39 @@ fn original_value_keeps_quote_precision() {
     );
     assert!(original_value("99999999999999999999", "99999999999999999999").is_err());
 }
+
+/// Convert a signed market amount to USD with a direct quote (USD per unit).
+/// Preserve all input digits until the legacy live risk boundary.
+pub fn usd_value(currency: &str, amount: &str, rate: &str) -> Result<String, &'static str> {
+    if !matches!(currency, "HKD" | "CNH") {
+        return Err("仅接受 HKD 或 CNH 对 USD 的直接汇率");
+    }
+    let factor = fixed(rate, 10)?;
+    if factor == 0 {
+        return Err("汇率必须大于零");
+    }
+    let unsigned = amount.strip_prefix('-').unwrap_or(amount);
+    let units = fixed(unsigned, 16)?
+        .checked_mul(factor)
+        .ok_or("折算市值超过范围")?;
+    let scale = 10_u128.pow(26);
+    let sign = if amount != unsigned && units > 0 { "-" } else { "" };
+    Ok(format!("{sign}{}.{:026}", units / scale, units % scale))
+}
+
+#[test]
+fn usd_values_preserve_sign_and_precision() {
+    assert_eq!(
+        usd_value("HKD", "-800", "0.125").unwrap(),
+        "-100.00000000000000000000000000"
+    );
+    assert_eq!(
+        usd_value("CNH", "0.0000000000000001", "0.0000000001").unwrap(),
+        "0.00000000000000000000000001"
+    );
+    for rate in ["0", "-1", "NaN", "0.12345678901", "1e-4"] {
+        assert!(usd_value("HKD", "1", rate).is_err());
+    }
+    assert!(usd_value("USD", "1", "1").is_err());
+    assert!(usd_value("HKD", "99999999999999999999", "1").is_err());
+}

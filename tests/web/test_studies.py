@@ -71,6 +71,9 @@ def test_study_replay_versions_and_overlap(client, monkeypatch):
     old = next(p for p in read("2025-07-09") if p["version"] == 1)
     corrected = next(r for r in old["events"] if r["version"] == 2)
     assert corrected["benchmark"] == "SPY" and corrected["history"][0]["item"]["initial"] == "102"
+    assert [r["version"] for r in strategy_studies.read(c.path, now, latest_for=key)] == [2]
+    earlier = strategy_studies.read(c.path, "2025-07-09T01:59:59.999999Z", latest_for=key)
+    assert [(r["id"], r["version"]) for r in earlier] == [(key, 1)]
     assert len(strategy_studies.read(c.path, now)) == 5
     assert len(strategy_studies.read(c.path, "2025-07-09T02:00:00Z")) == 5
     assert len(strategy_studies.read(c.path, "2025-07-09T01:59:59.999999Z")) == 2

@@ -34,10 +34,13 @@ def record_fetch_result(cache, source: str, success: bool, detail: str = "",
 
 def is_in_cooldown(cache, source: str, cooldown_minutes: int = 15) -> bool:
     """True if *source* failed within the last *cooldown_minutes* minutes."""
-    last_failure = cache.get_last_source_failure(source)
+    return _cooling_down(cache.get_last_source_failure(source), cooldown_minutes, pd.Timestamp.now())
+
+
+def _cooling_down(last_failure, cooldown_minutes, now):
     if not last_failure:
         return False
-    elapsed = pd.Timestamp.now() - pd.Timestamp(last_failure)
+    elapsed = now - pd.Timestamp(last_failure)
     return elapsed < pd.Timedelta(minutes=cooldown_minutes)
 
 
@@ -48,6 +51,7 @@ def source_health_report(cache, days: int = 7, cooldown_minutes: int = 15) -> di
     success_rate, last_failure_ts, last_failure_detail, in_cooldown}]}``.
     """
     rows = cache.get_source_health(days=days)
+    now = pd.Timestamp.now()
     sources = []
     for r in rows:
         total = r["success_count"] + r["failure_count"]
@@ -55,7 +59,7 @@ def source_health_report(cache, days: int = 7, cooldown_minutes: int = 15) -> di
         sources.append({
             **r,
             "success_rate": success_rate,
-            "in_cooldown": is_in_cooldown(cache, r["source"], cooldown_minutes),
+            "in_cooldown": _cooling_down(r["last_failure_ts"], cooldown_minutes, now),
         })
     return {"sources": sources, "days": days}
 

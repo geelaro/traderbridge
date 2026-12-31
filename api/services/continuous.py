@@ -1,16 +1,17 @@
 """Read-only continuous exposure review. Never creates an executable instruction."""
 from datetime import datetime, timedelta
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal
 from importlib import import_module
 import json
 from unicodedata import normalize
 
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 
 from api.schemas.briefings import SGT
-from api.services import budget, decisions, evidence, local_actions, position_size, sim_plans
-from fastapi.encoders import jsonable_encoder
-from api.services.portfolio_performance import _amount, _negative
+from api.services import budget, decisions, local_actions, research_records, simulation_budget
+from api.services.native_amounts import budget_amount, fixed, negated
+from api.services.native_core import require_core
 from data import account_ledger as ledger, continuous_reviews, strategy_studies
 
 DIMENSIONS = ("fundamental", "valuation", "trend", "macro")
@@ -26,9 +27,9 @@ REASONS = {
 }
 
 
-def _profiles(source, now, symbol, horizon):
+def _profiles(source, now, symbol, horizon, strategy=None):
     latest = {}
-    for row in evidence._query(strategy_studies.read, source, evidence._stamp(now)):
+    for row in research_records.query(strategy_studies.read, source, research_records.timestamp(now), strategy):
         if row["item"]["kind"] == "strategy":
             latest.setdefault(row["id"], row)
     return [r for r in latest.values() if symbol in r["item"]["universe"]
@@ -36,13 +37,14 @@ def _profiles(source, now, symbol, horizon):
 
 
 def options(path, source, asset, horizon):
-    ctx = decisions._effective(decisions._read(path, source, asset, horizon, latest_only=True))
-    if ctx["effective"] != "approved":
-        raise HTTPException(409, "请先完成有效的六关审批")
+    if not path.exists():
+        raise HTTPException(409, "请先在真实持仓登记券商账户")
     with ledger.transaction(path) as db:
-        plan = json.loads(ledger.wealth_version(db, ctx["wealth_version"])["plan"])
-        accounts = [dict(id=a["id"], alias=a["alias"]) for a in ledger.accounts(db)
-                    if plan["scope"].get(a["id"]) == "invest"]
+        snapshot = budget.read_snapshot(db)
+        ctx = decisions.approved_decision(db, source, asset, horizon, snapshot.state)
+    plan = snapshot.wealth.confirmed_plan
+    accounts = [dict(id=a["id"], alias=a["alias"]) for a in snapshot.wealth.book["accounts"]
+                if plan["scope"].get(a["id"]) == "invest"]
     saved = ctx["history"][0]
     return dict(accounts=accounts, profiles=_profiles(source, datetime.now(SGT), ctx["symbol"], horizon),
                 decision_id=saved["id"], evidence=saved["snapshot"]["evidence"],
@@ -74,72 +76,78 @@ def _signals(body, snapshot, now):
     return refs
 
 
-def _balances(core, db, body, state, symbol, reservation):
-    saved = ledger.wealth_version(db)
-    plan = json.loads(saved["plan"])
+def _balances(core, budget_view, body, symbol, reservation):
+    state = budget_view.state
+    plan = budget_view.wealth.confirmed_plan
     if plan["scope"].get(body.account_id) != "invest":
         raise HTTPException(409, "请选择当前估值中的投资账户")
-    lines = json.loads(saved["snapshot"])["result"]["lines"]
+    lines = budget_view.wealth.confirmed_result["lines"]
     others = [p for p in state["pending"] if p["id"] != reservation["id"]]
     same = [p for p in others if p["symbol"] == symbol]
     # Reservations without account assignments are conservatively charged here.
-    cash = [_amount(r["value"]) for r in lines if r.get("account_id") == body.account_id
+    cash = [fixed(r["value"]) for r in lines if r.get("account_id") == body.account_id
             and r["kind"] == "cash" and r["currency"] == "USD"]
-    available = core.sum_amounts(cash + [_negative(plan["reserve"]), _negative(body.frozen)]
-                                 + [_negative(p["amount"]) for p in others])
+    available = core.sum_amounts(cash + [negated(plan["reserve"]), negated(body.frozen)]
+                                 + [negated(p["amount"]) for p in others])
     if Decimal(available) < 0:
         raise HTTPException(409, "分户现金无法覆盖冻结、生活预留与其他在途占用")
-    held = state["report"]["positions"].get(symbol, {}).get("invested", "0")
-    shares = [format(Decimal(r["quantity"]).quantize(Decimal(".000001"), rounding=ROUND_DOWN), "f")
-              for r in lines if r.get("account_id") == body.account_id and r["kind"] == "security"
-              and r["name"] == symbol and r["eligible"] and r["currency"] == "USD"]
-    return dict(available=available, held=_amount(held), sellable=core.sum_amounts(shares or ["0"]),
+    # Mark actual and simulated shares at the same quote, keeping approved capital fixed.
+    positions = [(r["account_id"], fixed(r["quantity"])) for r in lines
+                 if r["kind"] == "security" and r["name"] == symbol and r["eligible"] and r["currency"] == "USD"]
+    shares = core.sum_amounts([qty for _, qty in positions] or ["0"])
+    held = core.original_value(shares, body.entry)
+    sellable = core.sum_amounts([qty for owner, qty in positions if owner == body.account_id] or ["0"])
+    return dict(available=available, held=fixed(held), sellable=sellable,
                 pending=core.sum_amounts([p["amount"] for p in same] or ["0"]))
 
 
 def review(path, source, body):
-    if body.invalidated:
-        raise HTTPException(409, "已报告基本面证伪，请暂停调整并重新评估六关，禁止自动改变期限")
     if not path.exists():
         raise HTTPException(409, "请先登记账户")
+    with ledger.transaction(path) as db:
+        return _review(db, source, body)
+
+
+def _review(db, source, body):
+    if body.invalidated:
+        raise HTTPException(409, "已报告基本面证伪，请暂停调整并重新评估六关，禁止自动改变期限")
     now = datetime.now(SGT)
     observed = body.observed_at.astimezone(SGT)
     if observed.date() != now.date() or not timedelta(0) <= now-observed <= timedelta(minutes=15):
         raise HTTPException(409, "报价必须是新加坡当日最近 15 分钟内的观测")
-    with ledger.transaction(path) as db:
-        state = budget._state(db)
-        ctx = decisions._context(db, source, body.asset_id, body.horizon, latest_only=True, state=state)
-        capital, reservation = decisions.current_budget(ctx, body)
-        snapshot = ctx["history"][0]["snapshot"]
-        if reservation["bucket"] != ("core" if body.horizon == "core" else "active"):
-            raise HTTPException(409, "决策期限与预算用途不匹配，短中期使用主动仓，长期使用核心仓")
-        if observed < datetime.fromisoformat(ctx["history"][0]["recorded_at"]):
-            raise HTTPException(409, "请在审批后重新核对报价")
-        prior, versions = sim_plans._commitments(db, reservation["id"])
-        if any(Decimal(body.risk_pct) != Decimal(rate) for _, _, rate in versions):
-            raise HTTPException(409, "同一笔在途预算的风险比例须与已有计划一致")
-        profiles = _profiles(source, now, ctx["symbol"], body.horizon)
-        profile = next((p for p in profiles if (p["id"], p["version"]) ==
-                        (body.strategy, body.strategy_version)), None)
-        if not profile:
-            raise HTTPException(409, "策略版本或标的池变化，请刷新并重新核对")
-        refs = _signals(body, snapshot, now)
-        try:
-            core = import_module("pios_core")
-            if core.API_VERSION != 1 or not callable(core.continuous_review):
-                raise ImportError
-            balances = _balances(core, db, body, state, ctx["symbol"], reservation)
-            inputs = {k: getattr(body, k) for k in ("entry", "exit_price", "cost", "risk_pct", "lot",
-                                                     "maximum", "slippage", "buffer")}
-            result = core.continuous_review(
-                **inputs, **balances, capital=position_size._amount(capital),
-                amount=position_size._amount(reservation["amount"]), loss=position_size._amount(reservation["loss"]),
-                scores=[body.ratings[k].score for k in DIMENSIONS], prior=prior)
-        except (ImportError, AttributeError, TypeError, OSError) as exc:
-            raise HTTPException(503, "连续仓位需要 pios_core 0.27.0 或更新版本") from exc
-        except (ArithmeticError, ValueError) as exc:
-            raise HTTPException(422, str(exc)) from exc
-    return dict(simulation_only=True, model="R17-v1", engine=core.__version__, observed_at=observed,
+    budget_view = budget.read_snapshot(db)
+    ctx = decisions.decision_context(db, source, body.asset_id, body.horizon,
+                                     latest_only=True, state=budget_view.state)
+    capital, reservation = decisions.current_budget(ctx, body)
+    snapshot = ctx["history"][0]["snapshot"]
+    if reservation["bucket"] != ("core" if body.horizon == "core" else "active"):
+        raise HTTPException(409, "决策期限与预算用途不匹配，短中期使用主动仓，长期使用核心仓")
+    if observed < datetime.fromisoformat(ctx["history"][0]["recorded_at"]):
+        raise HTTPException(409, "请在审批后重新核对报价")
+    prior, versions = simulation_budget.commitments(db, reservation["id"])
+    if any(Decimal(body.risk_pct) != Decimal(rate) for _, _, rate in versions):
+        raise HTTPException(409, "同一笔在途预算的风险比例须与已有计划一致")
+    profiles = _profiles(source, now, ctx["symbol"], body.horizon, body.strategy)
+    profile = next((p for p in profiles if (p["id"], p["version"]) ==
+                    (body.strategy, body.strategy_version)), None)
+    if not profile:
+        raise HTTPException(409, "策略版本或标的池变化，请刷新并重新核对")
+    refs = _signals(body, snapshot, now)
+    try:
+        core = require_core("continuous_review", "sum_amounts", "original_value",
+                            versioned=True, loader=import_module)
+        balances = _balances(core, budget_view, body, ctx["symbol"], reservation)
+        inputs = {k: getattr(body, k) for k in ("entry", "exit_price", "cost", "risk_pct", "lot",
+                                                 "maximum", "slippage", "buffer")}
+        result = core.continuous_review(
+            **inputs, **balances, capital=budget_amount(capital),
+            amount=budget_amount(reservation["amount"]), loss=budget_amount(reservation["loss"]),
+            scores=[body.ratings[k].score for k in DIMENSIONS], prior=prior)
+    except (ImportError, AttributeError, TypeError, OSError) as exc:
+        raise HTTPException(503, "连续仓位需要 pios_core 0.27.0 或更新版本") from exc
+    except (ArithmeticError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return dict(simulation_only=True, model="R17-v2", engine=core.__version__, observed_at=observed,
                 at=now, symbol=ctx["symbol"], inputs=body.model_dump(mode="json"), strategy=profile,
                 evidence=refs, commitments=versions, reservation=reservation, capital=capital,
                 revision=ctx["revision"], budget_version=ctx["budget_version"], wealth_version=ctx["wealth_version"],
@@ -164,8 +172,8 @@ def confirm(path, source, token):
     body, previous = local_actions.consume(("continuous", path, source), token)
     with local_actions.config_lock, closing(sqlite3.connect(source.as_uri()+"?mode=rw", uri=True)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        with ledger.transaction(path, write=True):
-            current = _stable(review(path, source, body))
+        with ledger.transaction(path, write=True) as accounts:
+            current = _stable(_review(accounts, source, body))
             if current != previous:
                 raise HTTPException(409, "审批、账本或研究依据已变化，请重新试算")
-            return continuous_reviews.append(db, body.decision_id, current, evidence._stamp(datetime.now(SGT)))
+            return continuous_reviews.append(db, body.decision_id, current, research_records.timestamp(datetime.now(SGT)))

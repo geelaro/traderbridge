@@ -8,7 +8,7 @@ from pathlib import Path
 # Ensure project root on path before bootstrap import.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-# Importing utils also initializes the notifier logger. Isolate it before bootstrap.
+# Isolate logging before test collection imports modules with named loggers.
 _test_db_dir = tempfile.mkdtemp(prefix="traderbridge_test_")
 os.environ["TRADERBRIDGE_LOG_DIR"] = os.path.join(_test_db_dir, "logs")
 

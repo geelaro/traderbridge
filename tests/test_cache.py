@@ -381,3 +381,76 @@ class TestOpsLog:
 
 # Need pd for asserts
 import pandas as pd
+
+
+def test_ohlcv_and_metadata_roll_back_together(temp_cache, ohlcv):
+    with pytest.raises(RuntimeError, match="abort"):
+        with temp_cache.write_transaction():
+            temp_cache.save_metadata("run", "pending")
+            temp_cache.save("AAA", ohlcv.iloc[:2])
+            raise RuntimeError("abort")
+    assert temp_cache.load_metadata("run") is None
+    assert temp_cache.load("AAA").empty
+
+
+def test_first_batch_writes_wait_for_commit(temp_cache, ohlcv):
+    temp_cache.init_schema()
+    temp_cache.enable_batch()
+    temp_cache.save_risk_state_many({"batch": "pending"})
+    temp_cache.save("AAA", ohlcv.iloc[:2])
+    other = CacheManager(temp_cache.db_path)
+    try:
+        assert other.load_risk_state("batch") is None
+        assert other.load("AAA").empty
+        temp_cache.commit_batch()
+        assert other.load_risk_state("batch") == "pending"
+        assert len(other.load("AAA")) == 2
+    finally:
+        other.close()
+
+
+def test_failed_replacement_keeps_original_prices_and_outer_batch(temp_cache, ohlcv):
+    temp_cache.save("AAA", ohlcv.iloc[:2])
+    temp_cache.enable_batch()
+    temp_cache.save_metadata("before", "keep")
+    bad = ohlcv.iloc[[0, 0]].copy()
+    bad["Close"] = 1
+    with pytest.raises(sqlite3.IntegrityError):
+        temp_cache.save("AAA", bad)
+    temp_cache.commit_batch()
+    assert temp_cache.load_metadata("before") == "keep"
+    assert list(temp_cache.load("AAA")["Close"]) == list(ohlcv.iloc[:2]["Close"])
+
+
+def test_schema_setup_once_per_connection(temp_cache):
+    for _ in range(2):
+        statements = []
+        temp_cache.conn.set_trace_callback(statements.append)
+        temp_cache.load_metadata("missing")
+        count = len(statements)
+        assert any("CREATE TABLE" in sql for sql in statements)
+        temp_cache.load_risk_state("missing")
+        temp_cache.load_risk_snapshot("2026-01-01")
+        assert len(statements) == count + 2
+        temp_cache.close()
+
+
+def test_large_price_write_is_atomic_across_sql_chunks(temp_cache, ohlcv):
+    rows = pd.concat([ohlcv] * 4, ignore_index=True)
+    rows.index = pd.bdate_range("2010-01-01", periods=len(rows), name="date")
+    rows.iloc[0, rows.columns.get_loc("Close")] = float("nan")
+    assert temp_cache.save("AAA", rows) == len(rows)
+    assert pd.isna(temp_cache.load("AAA")["Close"].iloc[0])
+    with pytest.raises(sqlite3.IntegrityError):
+        temp_cache.save("AAA", pd.concat([rows, rows.iloc[:1]]).assign(Close=1))
+    assert pd.isna(temp_cache.load("AAA")["Close"].iloc[0])
+
+
+def test_migration_failure_is_not_marked_complete(temp_cache):
+    temp_cache.conn.execute("CREATE TABLE app_metadata (wrong TEXT)")
+    with pytest.raises(sqlite3.OperationalError, match="no column named key"):
+        temp_cache.init_schema()
+    temp_cache.conn.execute("DROP TABLE app_metadata")
+    temp_cache.init_schema()
+    temp_cache.save_metadata("can_retry", "yes")
+    assert temp_cache.load_metadata("can_retry") == "yes"

@@ -53,7 +53,7 @@ from typing import Iterable, List, Optional
 import pandas as pd
 
 from strategy import STRATEGY_MAP
-from strategy.actions import replay_actions
+from strategy.actions import latest_action
 
 logger = logging.getLogger(__name__)
 
@@ -186,7 +186,7 @@ def compute_hypothetical_positions(
             strategy = STRATEGY_MAP[strat_name](**params)
             df_sig = strategy.calculate_indicators(df)
             df_sig = df_sig.loc[df_sig.index <= pd.Timestamp(end)]
-            action_state = (replay_actions(strategy, df_sig).iloc[-1] if replay_cache is None
+            action_state = (latest_action(strategy, df_sig) if replay_cache is None
                             else replay_cache.latest(("positions", symbol, strat_name), strategy, df_sig))
         except Exception as exc:
             logger.debug("position stops indicators failed for %s/%s: %s",

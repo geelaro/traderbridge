@@ -4,7 +4,7 @@ from decimal import Decimal as D, localcontext
 from unicodedata import normalize
 
 
-def _label(name):
+def normalize_label(name):
     return "".join(normalize("NFKC", name).upper().split())
 
 
@@ -59,8 +59,8 @@ def _evaluate(v, rules, pending, proposal, today, checked):
     tags = {}
 
     def add(key, item, value, invested, loss, stage):
-        industry = _label(item["industry"])
-        factors = tuple(sorted({_label(f) for f in item["factors"]}))
+        industry = normalize_label(item["industry"])
+        factors = tuple(sorted({normalize_label(f) for f in item["factors"]}))
         if tags.setdefault(key, (industry, factors)) != (industry, factors):
             issues.append(key + " 的行业或因子分类不一致")
         buckets[item["bucket"]][stage] += invested

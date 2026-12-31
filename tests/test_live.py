@@ -769,79 +769,59 @@ class TestSlippageRecording:
 
 
 class TestRiskPersistence:
-    def _clean_risk_db(self):
-        """Clean risk tables BEFORE creating a trader (so __init__ doesn't
-        pick up stale data from other tests)."""
-        from data.cache import CacheManager
-        cache = CacheManager()
-        cache.conn.execute("DELETE FROM risk_state")
-        cache.conn.execute("DELETE FROM entry_prices")
-        cache.conn.commit()
+    @pytest.fixture(autouse=True)
+    def isolated_db(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "persistent.db"))
 
     def _make_trader(self):
-        broker = MockBroker(initial_cash=100000)
-        broker.last_prices = {"AAPL": 195.0}
-        return LiveTrader(broker=broker, dry_run=True)
+        return LiveTrader(broker=MockBroker(initial_cash=100000), dry_run=False)
 
     def test_persist_and_restore(self):
-        self._clean_risk_db()
-        try:
-            trader = self._make_trader()
-            today = __import__("datetime").date.today().isoformat()
-            trader.risk._date = today
-            trader.risk._day_start_equity = 100000
-            trader.risk._consecutive_losses = 2
-            trader.risk._daily_trade_count = 3
-            trader.risk_ctrl.entry_prices = {"AAPL": 195.0, "NVDA": 850.0}
-            trader.risk_ctrl.persist_state()
-            trader.cache.save_entry_price("AAPL", 195.0, today)
-            trader.cache.save_entry_price("NVDA", 850.0, today)
+        trader = self._make_trader()
+        today = __import__("datetime").date.today().isoformat()
+        trader.risk._date = today
+        trader.risk._day_start_equity = 100000
+        trader.risk._consecutive_losses = 2
+        trader.risk._daily_trade_count = 3
+        trader.risk_ctrl.entry_prices = {"AAPL": 195.0, "NVDA": 850.0}
+        trader.risk_ctrl.persist_state()
+        trader.cache.save_entry_price("AAPL", 195.0, today)
+        trader.cache.save_entry_price("NVDA", 850.0, today)
 
-            trader2 = self._make_trader()
-            trader2.cache = trader.cache
-            trader2.risk_ctrl.restore_state()
-            assert trader2.risk._consecutive_losses == 2
-            assert trader2.risk._daily_trade_count == 3
-            assert trader2.risk._day_start_equity == 100000
-            assert trader2.risk_ctrl.entry_prices == {"AAPL": 195.0, "NVDA": 850.0}
-        finally:
-            self._clean_risk_db()
+        trader2 = self._make_trader()
+        trader2.risk_ctrl.restore_state()
+        assert trader2.risk._consecutive_losses == 2
+        assert trader2.risk._daily_trade_count == 3
+        assert trader2.risk._day_start_equity == 100000
+        assert trader2.risk_ctrl.entry_prices == {"AAPL": 195.0, "NVDA": 850.0}
 
     def test_restore_different_day_keeps_historical_resets_daily(self):
         """P1-3: peak_equity & consecutive_losses are historical and must survive
         day rollover; daily_trade_count is day-scoped and resets."""
-        self._clean_risk_db()
-        try:
-            trader = self._make_trader()
-            trader.cache.save_risk_state("date", "2020-01-01")
-            trader.cache.save_risk_state("consecutive_losses", "5")
-            trader.cache.save_risk_state("daily_trade_count", "10")
-            trader.cache.save_risk_state("peak_equity", "123456.78")
-            trader.risk_ctrl.restore_state()
-            # Day-scoped resets
-            assert trader.risk._daily_trade_count == 0
-            # Historical persists
-            assert trader.risk._consecutive_losses == 5
-            assert trader.risk._peak_equity == 123456.78
-        finally:
-            self._clean_risk_db()
+        trader = self._make_trader()
+        trader.cache.save_risk_state("date", "2020-01-01")
+        trader.cache.save_risk_state("consecutive_losses", "5")
+        trader.cache.save_risk_state("daily_trade_count", "10")
+        trader.cache.save_risk_state("peak_equity", "123456.78")
+        trader.risk_ctrl.restore_state()
+        # Day-scoped resets
+        assert trader.risk._daily_trade_count == 0
+        # Historical persists
+        assert trader.risk._consecutive_losses == 5
+        assert trader.risk._peak_equity == 123456.78
 
     def test_restore_today_restores_counts(self):
-        self._clean_risk_db()
-        try:
-            trader = self._make_trader()
-            today = __import__("datetime").date.today().isoformat()
-            trader.cache.save_risk_state("date", today)
-            trader.cache.save_risk_state("day_start_equity", "123456")
-            trader.cache.save_risk_state("consecutive_losses", "3")
-            trader.cache.save_risk_state("daily_trade_count", "4")
-            trader.risk_ctrl.restore_state()
-            assert trader.risk._consecutive_losses == 3
-            assert trader.risk._daily_trade_count == 4
-            assert trader.risk._day_start_equity == 123456
-            assert trader.risk._date == today
-        finally:
-            self._clean_risk_db()
+        trader = self._make_trader()
+        today = __import__("datetime").date.today().isoformat()
+        trader.cache.save_risk_state("date", today)
+        trader.cache.save_risk_state("day_start_equity", "123456")
+        trader.cache.save_risk_state("consecutive_losses", "3")
+        trader.cache.save_risk_state("daily_trade_count", "4")
+        trader.risk_ctrl.restore_state()
+        assert trader.risk._consecutive_losses == 3
+        assert trader.risk._daily_trade_count == 4
+        assert trader.risk._day_start_equity == 123456
+        assert trader.risk._date == today
 
 
 # ===================================================================
@@ -976,7 +956,7 @@ class TestSubmitAndWait:
         def _get_order(oid):
             call_count[0] += 1
             o = Order(symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.MARKET,
-                      quantity=10, order_id="poll-me", status=OrderStatus.FILLED,
+                      quantity=10, order_id="poll-me", status=OrderStatus.FILLED, filled_qty=10,
                       avg_fill_price=195.0)
             return o
 
@@ -984,7 +964,8 @@ class TestSubmitAndWait:
         trader.broker.get_order = _get_order
 
         order = Order(symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.MARKET, quantity=10)
-        result = trader.order_mgr.submit_and_wait(order)
+        with patch("time.sleep"):
+            result = trader.order_mgr.submit_and_wait(order)
         assert result.status == OrderStatus.FILLED
         assert call_count[0] >= 1
 
@@ -1011,17 +992,9 @@ class TestSubmitAndWait:
         trader.broker.get_order = _get_order
         trader.broker.cancel_order = _cancel
 
-        # Override timeout for fast test
-        import live_trader as lt
-        orig = getattr(lt.LiveTrader, '_submit_and_wait', None)
-        # Patch timeout to 0 so we timeout immediately
         order = Order(symbol="AAPL", side=OrderSide.BUY, order_type=OrderType.LIMIT, quantity=10)
-        # Directly test by using a tiny timeout via monkey-patch
-        import time as _time_module
-        real_sleep = _time_module.sleep
-        _time_module.sleep = lambda x: None  # disable sleep
-        result = trader.order_mgr.submit_and_wait(order)
-        _time_module.sleep = real_sleep
+        with patch.object(trader.order_mgr.execution_model, "timeout_seconds", return_value=0):
+            result = trader.order_mgr.submit_and_wait(order)
         assert result.status == OrderStatus.SUBMITTED
         assert cancel_called[0] is True
 
@@ -1085,6 +1058,79 @@ class TestScanSignals:
 
 
 class TestRunIntegration:
+    def test_preview_isolates_fills_and_observes_shared_stop(self, tmp_path, monkeypatch):
+        from datetime import date
+        from data.cache import CacheManager
+        from live.kill_switch import KillSwitch
+
+        monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "shared.db"))
+        shared = CacheManager()
+        today = date.today().isoformat()
+        shared.save_risk_state_many({"date": today, "daily_trade_count": "1",
+                                     "peak_equity": "100000", "pending_order:mock": "external"})
+        shared.save_entry_price("OLD", 120, today)
+        broker = MockBroker(initial_cash=100_000)
+        broker.last_prices = {"AAPL": 195}
+        trader = LiveTrader(broker, dry_run=True, notifier=MagicMock())
+        trader._refresh_market_prices = lambda *_: None
+        trader._classify_market_state = lambda *_: None
+        trader._scan_signals = lambda *_: [dict(symbol="AAPL", signal=1, price=195, atr=2, strategy="w")]
+        with patch.object(broker, "submit_order") as submit:
+            assert len(trader.run()) == 1
+            submit.assert_not_called()
+        assert trader.risk._daily_trade_count == 2
+        assert set(trader.risk_ctrl.entry_prices) == {"OLD", "AAPL"}
+        assert shared.load_risk_state("daily_trade_count") == "1"
+        assert shared.load_risk_state("pending_order:mock") == "external"
+        assert not shared.load_risk_state("risk_operational_snapshot")
+        assert shared.load_all_entry_prices() == {"OLD": (120, today)}
+        assert not shared.conn.execute("SELECT 1 FROM decision_history").fetchone()
+        other = LiveTrader(broker, dry_run=True)
+        assert other.risk._daily_trade_count == 1
+        assert other.risk_ctrl.entry_prices == {"OLD": 120}
+        switch = KillSwitch(broker, MagicMock(), MagicMock(), shared)
+        switch.trigger("maintenance")
+        assert not trader.run()
+        assert trader.risk_ctrl.pause_reason == "Kill Switch: maintenance"
+        assert shared.load_risk_state("daily_trade_count") == "1"
+
+    @pytest.mark.parametrize("during_scan", [True, False])
+    def test_external_stop_prevents_entry(self, tmp_path, monkeypatch, during_scan):
+        from data.cache import CacheManager
+        from live.kill_switch import KillSwitch
+
+        monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "stop.db"))
+        other = CacheManager()
+        other.init_schema()
+        other.conn.execute("PRAGMA busy_timeout=100")
+        switch = KillSwitch(MagicMock(), MagicMock(), MagicMock(), other)
+        broker = MockBroker(initial_cash=100_000)
+        broker.last_prices = {"AAPL": 195}
+        trader = LiveTrader(broker, dry_run=False, notifier=MagicMock())
+        trader._refresh_market_prices = lambda *_: None
+        trader._classify_market_state = lambda *_: None
+
+        def scan(*_):
+            if during_scan:
+                switch.trigger("during scan")
+            return [dict(symbol="AAPL", signal=1, price=195, atr=2, strategy="w")]
+
+        trader._scan_signals = scan
+        if not during_scan:
+            original = trader.order_mgr.submit_and_wait
+
+            def stop_then_submit(*args, **kwargs):
+                switch.trigger("before reservation")
+                return original(*args, **kwargs)
+
+            trader.order_mgr.submit_and_wait = stop_then_submit
+        with patch.object(broker, "submit_order") as submit:
+            assert trader.run() == []
+            submit.assert_not_called()
+        assert switch.is_active
+        assert not other.conn.execute("SELECT 1 FROM order_log").fetchone()
+        other.close()
+
     def test_last_daily_slot_is_not_reused(self):
         from datetime import date
 
@@ -1174,3 +1220,24 @@ class TestRunIntegration:
         orders = trader.run(target_date="2021-03-01")
         sells = [o for o in orders if o.side == OrderSide.SELL]
         assert len(sells) >= 1
+
+
+def test_unresolved_tick_is_reported_and_recovers(tmp_path, monkeypatch):
+    from utils import metrics_server
+
+    monkeypatch.setenv("TRADERBRIDGE_DB", str(tmp_path / "health.db"))
+    trader = LiveTrader(MockBroker(), dry_run=False, notifier=MagicMock())
+    trader._refresh_market_prices = lambda *_: None
+    trader._classify_market_state = lambda *_: None
+    trader._scan_signals = lambda *_: []
+    trader.order_mgr.reconcile = MagicMock(side_effect=[False, True, True])
+    with patch.object(metrics_server, "incr") as incr:
+        assert trader.run() == []
+        assert trader.incident == "order_unresolved"
+        incr.assert_any_call("trading_incidents_total", {"reason": "order_unresolved"})
+        assert trader.run() == []
+        assert not trader.incident
+    trader.broker.get_positions = MagicMock(side_effect=ConnectionError("unavailable"))
+    with pytest.raises(ConnectionError):
+        trader.run()
+    assert trader.incident == "cycle_error"

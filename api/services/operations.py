@@ -33,21 +33,7 @@ def build_operations(config: dict, target_date: date, provider, cache, days: int
         sectors.setdefault(get_sector(symbol), []).append(symbol)
 
     trades = cache.query_trade_pnl(limit=30)
-    with cache._lock:
-        cache.init_schema()
-        ops = cache.conn.execute(
-            "SELECT ts, source, level, event, symbol, detail, value "
-            "FROM ops_log ORDER BY ts DESC LIMIT 50"
-        ).fetchall()
-        reject_24h = cache.conn.execute(
-            "SELECT COUNT(*) FROM ops_log WHERE event IN ('gate_reject','risk_reject') "
-            "AND ts >= datetime('now','localtime','-24 hours')"
-        ).fetchone()[0]
-        total_24h = cache.conn.execute(
-            "SELECT COUNT(*) FROM ops_log WHERE ts >= datetime('now','localtime','-24 hours')"
-        ).fetchone()[0]
-    columns = ("ts", "source", "level", "event", "symbol", "detail", "value")
-    ops_rows = [dict(zip(columns, row)) for row in ops]
+    ops_rows, total_24h, reject_24h = cache.operations_overview(limit=50)
     source_health = source_health_report(cache, days=days)
 
     end = target_date.isoformat()

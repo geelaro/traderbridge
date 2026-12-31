@@ -108,22 +108,7 @@ class StrategyEnsemble(BaseStrategy):
         if state.volatility == Volatility.HIGH:
             vol_bonus = 0.1
 
-        # Collect each member's signal + full DataFrame
-        member_signals: List[pd.Series] = []
-        member_regimes: List[str] = []
-        member_dfs: List[pd.DataFrame] = []
-        for strat, regime_label in self._members:
-            df_sig = strat.calculate_indicators(df, df_weekly=df_weekly)
-            member_signals.append(df_sig["Signal"])
-            member_regimes.append(regime_label)
-            member_dfs.append(df_sig)
-
-        # Align every member's Signal series to the primary daily index.
-        # MTF members (e.g. macd_kdj freq="W") return a weekly index that
-        # would otherwise misalign with df.index when summed/compared.
-        aligned_signals = [s.reindex(df.index).fillna(0) for s in member_signals]
-        n = len(aligned_signals)
-
+        n = len(self._members)
         # Per-member weight normalisation: divide by mean so the total
         # regime weight is preserved across members.
         if self._member_weights and len(self._member_weights) >= n and n > 0:
@@ -134,15 +119,23 @@ class StrategyEnsemble(BaseStrategy):
             mw_factor = [1.0] * n
 
         score = pd.Series(0.0, index=df.index)
-        for idx, (sig_series, regime_label) in enumerate(zip(aligned_signals, member_regimes)):
+        long_votes = pd.Series(0, index=df.index)
+        short_votes = pd.Series(0, index=df.index)
+        atr = None
+        for idx, (strategy, regime_label) in enumerate(self._members):
+            member = strategy.calculate_indicators(df, df_weekly=df_weekly)
+            # A weekly signal votes only on its bar date. ATR, in contrast,
+            # carries forward from the first member that supplies it.
+            signal = member["Signal"].reindex(df.index).fillna(0)
+            if atr is None and "ATR" in member:
+                atr = self._align_to_daily(member["ATR"], df.index)
             w = weights.get(regime_label, 0.33) * mw_factor[idx]
             if regime_label == "trend":
                 w += vol_bonus
-            score = score + sig_series.astype(float) * w
-
-        # Consensus count — how many members agree on direction
-        long_votes = sum((s > 0).astype(int) for s in aligned_signals)
-        short_votes = sum((s < 0).astype(int) for s in aligned_signals)
+            score = score + signal.astype(float) * w
+            long_votes = long_votes + (signal > 0).astype(int)
+            short_votes = short_votes + (signal < 0).astype(int)
+            del member, signal
 
         long_mask = (long_votes >= self.params.min_agreement) & (score >= self.params.long_bias_threshold)
         short_mask = (short_votes >= self.params.min_agreement) & (score <= -self.params.short_bias_threshold)
@@ -156,14 +149,7 @@ class StrategyEnsemble(BaseStrategy):
         if conflict.any():
             result.loc[conflict, "Signal"] = np.sign(score[conflict]).astype(int)
 
-        # Carry forward ATR from first member that has it (from cached df_sig)
-        for df_sig in member_dfs:
-            if "ATR" in df_sig.columns:
-                result["ATR"] = self._align_to_daily(df_sig["ATR"], df.index, fill_value=0)
-                break
-        else:
-            result["ATR"] = compute_atr(result, 14)
-
+        result["ATR"] = atr if atr is not None else compute_atr(result, 14)
         return result
 
     @staticmethod

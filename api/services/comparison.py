@@ -8,9 +8,10 @@ import sqlite3
 
 from fastapi import HTTPException
 
-from analysis.budget import _label
+from analysis.budget import normalize_label
 from api.schemas.briefings import SGT
 from api.services import budget, decisions, opportunities
+from api.services.native_core import require_core
 from data import account_ledger as ledger, opportunities as pool, research_evidence
 
 
@@ -18,9 +19,7 @@ def _ratio(model):
     if not model:
         return None, "缺少三情景"
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise ImportError
+        core = require_core("reward_risk", loader=import_module)
         prices = [model["bear"]["target"], model["current"], model["bull"]["target"]]
         return core.reward_risk([format(Decimal(v), "f") for v in prices]), None
     except (ImportError, AttributeError, OSError):
@@ -37,8 +36,8 @@ def _labels(state, symbol):
         if held:
             items.append(held)
     for item in items:
-        names.add("行业 · " + _label(item["industry"]))
-        names.update("因子 · " + _label(f) for f in item["factors"])
+        names.add("行业 · " + normalize_label(item["industry"]))
+        names.update("因子 · " + normalize_label(f) for f in item["factors"])
     return sorted(names)
 
 
@@ -74,13 +73,12 @@ def board(path, source):
 
     rows = []
     with ledger.transaction(path) if path.exists() else nullcontext() as db:
-        state = budget._state(db)
+        state = budget.read_snapshot(db).state
+        contexts = decisions.evaluate_opportunities(db, now, latest, state, evidence)
         for (asset, horizon), record in latest.items():
             item = record["item"]
             symbol = opportunities.ASSETS[asset]
-            ctx = decisions._effective(decisions._assemble(
-                db, now, record, state, evidence, latest_only=True)) if db else dict(
-                    history=[], effective="watch", invalid_reasons=[])
+            ctx = contexts.get((asset, horizon)) or dict(history=[], effective="watch", invalid_reasons=[])
             action = ctx["history"][0]["snapshot"]["action"] if ctx["history"] else None
             gates = action["gates"] if action and action["opportunity_version"] == record["version"] else {}
             ratio, issue = _ratio(item["estimate"])

@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from api.services import local_actions
 from api.services.market_data import fetch_closes
+from api.services.native_core import CoreUnavailable, require_core
 from data import company_prices, holdings
 from data.asset_catalog import describe, directory
 from utils.env import load_toml
@@ -84,10 +85,10 @@ def quotes(config, cache, provider):
     choices = instruments(config)
     with holdings.ledger(cache.db_path) as db:
         positions = holdings.balances(holdings.entries(db))
-    return _prices(choices, positions, provider)
+    return position_quotes(choices, positions, provider)
 
 
-def _prices(choices, positions, provider, *, day=None, cache_path=None):
+def position_quotes(choices, positions, provider, *, day=None, cache_path=None):
     symbols = [s for s, pos in positions.items() if pos["quantity"] and choices.get(s, {}).get("eligible")]
     today = day or date.today()
     start = today - timedelta(days=30)
@@ -127,13 +128,11 @@ def valuation(config, cache, provider):
         db.execute("BEGIN")
         rows = holdings.entries(db)
     positions = holdings.balances(rows)
-    prices = _prices(choices, positions, provider)
+    prices = position_quotes(choices, positions, provider)
     result = dict(revision=holdings.revision(rows), quotes=prices, marks={}, totals={}, fees={}, issues=[])
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "holding_breakdown", None)):
-            raise ImportError
-    except (ImportError, AttributeError, OSError):
+        core = require_core("holding_breakdown", loader=import_module)
+    except CoreUnavailable:
         result["issues"].append("摊薄成本、累计费用和总盈亏需要兼容的 pios_core 0.15.0 或更新版本")
         return result
     trades = {symbol: [] for symbol in positions}
@@ -170,11 +169,9 @@ def cycles(config, cache, provider, day, *, current=False, rows=None):
     if day > date.today():
         raise HTTPException(422, "请选择今天或之前的日期")
     try:
-        core = import_module("pios_core")
         method = "current_holdings" if current else "holding_cycles"
-        if core.API_VERSION != 1 or not callable(getattr(core, method, None)):
-            raise ImportError
-    except (ImportError, AttributeError, OSError) as exc:
+        core = require_core(method, loader=import_module)
+    except CoreUnavailable as exc:
         version = "0.18.0" if current else "0.17.0"
         raise HTTPException(503, f"持仓周期需要兼容的 pios_core {version} 或更新版本。请在项目根目录运行 pipenv run install-core，完成后重启 API。") from exc
 
@@ -184,7 +181,7 @@ def cycles(config, cache, provider, day, *, current=False, rows=None):
     assets = instruments(config, day)
     try:
         # Use the existing quote selector only to avoid fetching closed symbols.
-        prices = _prices(assets, holdings.balances(active, separate_fees=True), provider, day=day)
+        prices = position_quotes(assets, holdings.balances(active, separate_fees=True), provider, day=day)
         closes = {s: format(Decimal(str(q["close"])), ".6f") for s, q in prices.items()}
         trades = cycle_trades(active)
         totals = {}

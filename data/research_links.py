@@ -4,7 +4,7 @@ import json
 import sqlite3
 
 from data import account_ledger
-from data.ledger_backup import _check_accounts
+from data.account_validation import validate_book
 
 
 def _references(book):
@@ -40,7 +40,7 @@ def verify_links(book, research, *, content_digest):
     if book.samefile(research):
         raise ValueError("分户库和研究库必须独立")
     with account_ledger.transaction(book.resolve()) as db:
-        _check_accounts(db)
+        validate_book(db)
         opportunities, evidence, briefings = _references(db)
     with closing(sqlite3.connect(research.resolve().as_uri() + "?mode=ro", uri=True)) as source:
         source.row_factory = sqlite3.Row
