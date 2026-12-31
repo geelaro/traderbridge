@@ -325,7 +325,7 @@ def scheduled(env, monkeypatch):
     class Clock:
         @staticmethod
         def now(tz):
-            return datetime.fromisoformat(DAY+"T07:00:00Z").astimezone(tz)
+            return datetime.fromisoformat(DAY+"T07:00:00+00:00").astimezone(tz)
 
     monkeypatch.setattr(schedule, "datetime", Clock)
     return schedule, config, settings
@@ -337,10 +337,10 @@ def test_due_singapore():
 
     times = ["09:00", "15:00"]
     am = (DAY, "08:00")
-    assert due(datetime.fromisoformat(DAY+"T01:00:00Z"), times) == {am}
-    assert due(datetime.fromisoformat(DAY+"T07:00:00Z"), times) == {am, (DAY, "14:00")}
-    assert due(datetime.fromisoformat(DAY+"T07:00:00Z"), ["09:10", "15:30"]) == {am}
-    assert due(datetime.fromisoformat(DAY+"T00:59:00Z"), times) == {
+    assert due(datetime.fromisoformat(DAY+"T01:00:00+00:00"), times) == {am}
+    assert due(datetime.fromisoformat(DAY+"T07:00:00+00:00"), times) == {am, (DAY, "14:00")}
+    assert due(datetime.fromisoformat(DAY+"T07:00:00+00:00"), ["09:10", "15:30"]) == {am}
+    assert due(datetime.fromisoformat(DAY+"T00:59:00+00:00"), times) == {
         ("2025-01-01", slot) for slot in r.SLOTS}
 
 

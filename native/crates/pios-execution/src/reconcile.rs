@@ -231,3 +231,25 @@ mod tests {
         assert!(reconcile(vec![], vec![], &[], &[fill], 1, 9).is_err());
     }
 }
+
+/// Live positions are signed whole shares; partial cancellations use executed shares only.
+pub fn position_after_fill(before: i64, side: &str, filled: i64) -> Result<i64, &'static str> {
+    if filled <= 0 {
+        return Err("成交数量必须为正");
+    }
+    match side {
+        "BUY" => before.checked_add(filled),
+        "SELL" => before.checked_sub(filled),
+        _ => return Err("未知成交方向"),
+    }
+    .ok_or("成交后持仓数量溢出")
+}
+
+#[test]
+fn live_position_handles_covers_and_partial_exits() {
+    assert_eq!(position_after_fill(-12, "BUY", 7), Ok(-5));
+    assert_eq!(position_after_fill(12, "SELL", 7), Ok(5));
+    assert!(position_after_fill(i64::MAX, "BUY", 1).is_err());
+    assert!(position_after_fill(10, "SELL", 0).is_err());
+    assert!(position_after_fill(0, "UNKNOWN", 1).is_err());
+}

@@ -7,8 +7,11 @@ import json
 import logging
 import re
 from abc import ABC
+from contextlib import closing
 from datetime import datetime
-from typing import Optional
+from math import isfinite
+from threading import Lock
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -32,6 +35,18 @@ def _source_error(exc: Exception) -> pd.DataFrame:
     return frame
 
 
+# Requests applies these limits to connect and read inactivity separately.
+_DAILY_TIMEOUT = (5, 15)
+
+
+def _daily_get(url, **kwargs):
+    # Non-streaming requests buffer the response before closing the pool.
+    with closing(_make_session()) as session:
+        response = session.get(url, timeout=_DAILY_TIMEOUT, **kwargs)
+        response.raise_for_status()
+        return response
+
+
 def _make_session() -> requests.Session:
     s = requests.Session()
     s.trust_env = False
@@ -53,23 +68,14 @@ def _et_today_naive() -> pd.Timestamp:
     return pd.Timestamp.now(tz=_ET).normalize().tz_localize(None)
 
 
-_YAHOO_SESSION: Optional[requests.Session] = None
+_YAHOO_COOKIES = None
+_YAHOO_RETRY_AT = 0.0
+_YAHOO_LOCK = Lock()
 
 
 def _yahoo_session() -> requests.Session:
-    """Return a requests.Session with Yahoo cookie set.
-
-    Yahoo Finance requires a cookie from fc.yahoo.com before serving
-    chart endpoints.  The session is cached per process.
-
-    Honours ``HTTPS_PROXY`` / ``HTTP_PROXY`` env vars so users behind a
-    local proxy (Clash / V2Ray) can reach Yahoo.  Set ``trust_env=True``
-    is the default for requests, but we make it explicit here because
-    some earlier version of this code disabled it.
-    """
-    global _YAHOO_SESSION
-    if _YAHOO_SESSION is not None:
-        return _YAHOO_SESSION
+    """Share a cookie snapshot, never a mutable session across chart requests."""
+    global _YAHOO_COOKIES, _YAHOO_RETRY_AT
     s = requests.Session()
     s.trust_env = True
     s.headers.update({
@@ -78,11 +84,22 @@ def _yahoo_session() -> requests.Session:
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         ),
     })
-    try:
-        s.get("https://fc.yahoo.com", timeout=10)
-    except requests.RequestException:
-        pass
-    _YAHOO_SESSION = s
+    with _YAHOO_LOCK:
+        if _YAHOO_COOKIES is not None:
+            _YAHOO_COOKIES.clear_expired_cookies()
+        if _YAHOO_COOKIES:
+            s.cookies.update(_YAHOO_COOKIES)
+        elif monotonic() >= _YAHOO_RETRY_AT:
+            try:
+                # fc.yahoo.com may set the cookie even on a 404 response.
+                s.get("https://fc.yahoo.com", timeout=(5, 5))
+            except requests.RequestException:
+                pass  # Try the chart directly. A later request can warm again.
+            if s.cookies:
+                _YAHOO_COOKIES = s.cookies.copy()
+            else:
+                # Avoid serial warmup timeouts for queued symbols during outages.
+                _YAHOO_RETRY_AT = monotonic() + 60
     return s
 
 
@@ -180,9 +197,7 @@ class TencentSource(DataSource):
 
         params = {"param": f"{code},day,{start},,2000,qfq"}
         try:
-            s = _make_session()
-            r = s.get(self.URL, params=params, timeout=30)
-            r.raise_for_status()
+            r = _daily_get(self.URL, params=params)
             data = r.json()
         except (requests.RequestException, ValueError, KeyError) as e:
             logger.warning("Tencent fetch error for %s: %s", sym, e)
@@ -250,12 +265,11 @@ class SinaSource(DataSource):
         code = self._normalise_symbol(symbol)
         params = {"symbol": code, "scale": "240", "ma": "no", "datalen": "2000"}
         try:
-            s = _make_session()
-            r = s.get(self.URL, params=params, timeout=30)
+            r = _daily_get(self.URL, params=params)
             data = json.loads(r.text)
         except (requests.RequestException, json.JSONDecodeError, KeyError) as e:
             logger.warning("Sina fetch error for %s: %s", symbol, e)
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(e)
 
         if not data or not isinstance(data, list):
             return pd.DataFrame(columns=OHLCV_COLUMNS)
@@ -350,8 +364,10 @@ class AKShareSource(DataSource):
 
         except requests.RequestException as exc:
             logger.warning("akshare fetch failed for %s: %s", symbol, exc)
-        except Exception:
+            return _source_error(exc)
+        except Exception as exc:
             logger.exception("akshare fetch failed for %s", symbol)
+            return _source_error(exc)
 
         return pd.DataFrame(columns=OHLCV_COLUMNS)
 
@@ -431,10 +447,7 @@ class SinaUSSource(DataSource):
         sym = symbol.upper()
         params = {"symbol": sym, "num": 5000}
         try:
-            s = _make_session()
-            r = s.get(self.URL, params=params,
-                      headers={"Referer": "https://finance.sina.com.cn/"}, timeout=30)
-            r.raise_for_status()
+            r = _daily_get(self.URL, params=params, headers={"Referer": "https://finance.sina.com.cn/"})
         except requests.RequestException as e:
             logger.warning("SinaUS fetch error for %s: %s", sym, e)
             return _source_error(e)
@@ -510,43 +523,50 @@ class YahooChartSource(DataSource):
             "period2": t2,
         }
         try:
-            s = _yahoo_session()
-            r = s.get(f"{self.URL}/{yahoo_sym}", params=params, timeout=30)
-            r.raise_for_status()
+            with closing(_yahoo_session()) as session:
+                r = session.get(f"{self.URL}/{yahoo_sym}", params=params, timeout=_DAILY_TIMEOUT)
+                r.raise_for_status()
+                data = r.json()
         except (requests.RequestException, ValueError) as e:
             logger.warning("YahooChart fetch error for %s: %s", sym, e)
             return _source_error(e)
 
-        data = r.json()
-        chart = data.get("chart", {}).get("result", [{}])
-        if not chart or chart[0] is None:
+        if not isinstance(data, dict) or not isinstance(data.get("chart"), dict):
+            return _source_error(ValueError("invalid Yahoo chart envelope"))
+        chart = data["chart"].get("result")
+        if not isinstance(chart, list) or not chart or not isinstance(chart[0], dict):
             return pd.DataFrame(columns=OHLCV_COLUMNS)
 
         result = chart[0]
-        timestamps = result.get("timestamp", [])
-        quote = result.get("indicators", {}).get("quote", [{}])[0]
+        indicators = result.get("indicators")
+        quotes = indicators.get("quote") if isinstance(indicators, dict) else None
+        if not isinstance(quotes, list) or not quotes or not isinstance(quotes[0], dict):
+            return pd.DataFrame(columns=OHLCV_COLUMNS)
 
+        columns = [result.get("timestamp"), *(quotes[0].get(col.lower()) for col in OHLCV_COLUMNS)]
+        if not all(isinstance(column, list) for column in columns):
+            return pd.DataFrame(columns=OHLCV_COLUMNS)
+
+        # Align by position before filtering. A short column loses only its
+        # incomplete tail, and a bad bar cannot cool down unrelated symbols.
         rows = []
-        for i, ts in enumerate(timestamps):
-            o = quote.get("open", [None])[i]
-            h = quote.get("high", [None])[i]
-            lv = quote.get("low", [None])[i]
-            c = quote.get("close", [None])[i]
-            v = quote.get("volume", [None])[i]
-            if any(x is None for x in (o, h, lv, c, v)):
+        for ts, *values in zip(*columns):
+            try:
+                if type(ts) not in (int, float) or not isfinite(ts):
+                    continue
+                if any(value is None or isinstance(value, bool) for value in values):
+                    continue
+                *prices, volume = map(float, values)
+                if not all(map(isfinite, prices)) or not 0 <= volume < 2**63:
+                    continue
+                day = pd.Timestamp(ts, unit="s", tz="UTC").tz_localize(None).normalize()
+            except (TypeError, ValueError, OverflowError):
                 continue
-            rows.append({
-                "date": pd.Timestamp(ts, unit="s", tz="UTC").tz_localize(None).normalize(),
-                "Open": round(float(o), 4),
-                "High": round(float(h), 4),
-                "Low": round(float(lv), 4),
-                "Close": round(float(c), 4),
-                "Volume": float(v),
-            })
+            rows.append((day, *(round(price, 4) for price in prices), volume))
 
         if not rows:
             return pd.DataFrame(columns=OHLCV_COLUMNS)
-        df = pd.DataFrame(rows).set_index("date").sort_index()
+        df = pd.DataFrame(rows, columns=["date", *OHLCV_COLUMNS]).set_index("date").sort_index()
         df = apply_us_splits(df, sym)
         return self.validate(df, symbol)
 
@@ -579,22 +599,20 @@ class CBOEVixSource(DataSource):
     def fetch(self, symbol: str, start: str, end: str) -> pd.DataFrame:
         import io
         try:
-            s = _make_session()
-            r = s.get(self.URL, timeout=30)
-            r.raise_for_status()
+            r = _daily_get(self.URL)
         except requests.RequestException as e:
             logger.warning("CBOE fetch error for %s: %s", symbol, e)
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(e)
 
         try:
             df = pd.read_csv(io.StringIO(r.text))
         except Exception as e:
             logger.warning("CBOE parse error for %s: %s", symbol, e)
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(e)
 
         if not {"DATE", "OPEN", "HIGH", "LOW", "CLOSE"}.issubset(df.columns):
             logger.warning("CBOE: unexpected columns %s", list(df.columns))
-            return pd.DataFrame(columns=OHLCV_COLUMNS)
+            return _source_error(ValueError("unexpected CBOE columns"))
 
         df["date"] = pd.to_datetime(df["DATE"], format="%m/%d/%Y", errors="coerce")
         df = df.dropna(subset=["date"]).set_index("date").sort_index()

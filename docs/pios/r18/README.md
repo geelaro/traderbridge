@@ -1,0 +1,30 @@
+# R18 A–D 离线复核
+
+原复核使用项目 Pipenv 和 pios_core 0.28.1。0.28.2 和当前构建 0.29.0 同样支持 A–D，运行元数据记录实际扩展版本。[独立 PIT 档案](pit-archive.md) 要求 0.28.2 或 0.29.0，采集结果未接入冻结回测。开发环境和原生构建见 [native](../../../native/README.md)。审批范围仅限研究。按字节保存的 [原文](PIOS-R18-AD-Codex.md) 摘要为 937160191f67dce490b9f3182209d297cb2ad7037e79c6fb6ae845d29345ee23。[协议](protocol.v1.json) 规范摘要为 8be3d65e026c4312ed9e27e9cdf0d56af53d5af48976a1e7e6fed33ca871de6e。source_spec_sha256 是原 JSON 元数据，和交付指令文件摘要分别保留。
+
+## 复现
+
+在仓库根目录执行。使用空的独立子目录，保留旧输出。仅允许项目根目录指定行情库和独立 Cboe 档案。测试模式使用 output/r18 下同一目录的 fixture.db 和 fixture.vix.db，SPY 来源为 test，显式添加 --synthetic。缺历史行情时不下载。
+
+```powershell
+$env:PIPENV_DONT_LOAD_ENV='1'
+$env:PYTHON_DOTENV_DISABLED='1'
+pipenv run check-core
+pipenv run python -m scripts.pios_r18 audit --cache-db trading_data.db --vix-db trading_data.db.vix.db --as-of 2026-12-28 --output-dir output/r18/input
+pipenv run python -m scripts.pios_r18 run --snapshot output/r18/input/manifest.json --protocol docs/pios/r18/protocol.v1.json --output-dir output/r18/study
+# 将上一行输出的第一个摘要赋给 $runId
+pipenv run python -m scripts.pios_r18 status --research-db output/r18/study/r18.db --run-id $runId
+pipenv run python -m scripts.pios_r18 replay --research-db output/r18/study/r18.db --run-id $runId --output-dir output/r18/recheck
+pipenv run pytest tests/test_pios_r18_data.py tests/test_pios_r18_protocol.py tests/test_native_r18.py tests/test_pios_r18_report.py tests/test_pios_r18_isolation.py -q -ra --junitxml=output/r18/review/acceptance.xml
+pipenv run python -m scripts.pios_r18_matrix --evidence output/r18/review/acceptance.xml
+```
+
+原始快照、合成数据、日志及研究库只保存在忽略目录。run 绑定源码提交、差异和文件指纹，跨提交需切换到对应源码及构建；status 可独立读旧库。失败尝试保留在 attempt 表，持锁进程退出后下次写入会把未结束尝试标为 INTERRUPTED。经济摘要按规范 JSON 生成，剔除绝对路径和运行时钟。相同构建严格核对，跨平台统计绝对容差 1e-10，金额及离散状态精确比较。固定金额以微美元表示，成本分项向上取整，单项误差小于 1 微美元。开仓按各组目标建仓，转换成本差为相对 B0 的开仓费差，未多扣一次。B2hold 不再平衡。指标表内回撤位置从窗口前置 NAV 的 0 开始，持仓周期包含开仓标记的信号，完整周期要求起点也在评估窗口。有效性和工程状态分别读取 gate_report.json 和专项证据。缺分红一律 PRICE_ONLY。F4 与 F5 锁定的是实验流程，历史已经可见。
+
+## 手工监控
+
+仅在具有专门冻结后观测时使用 monitor --research-db ... --run-id ... --observations output/r18/observations.json --output-dir output/r18/check。输入包含 synthetic 布尔值和按日期递增的 rows，每次提交完整不可改写前缀。每行提供 day、p、b0、b2、rf 日收益率、trade 成交绝对额、cost 单边费用、turnover、signal。缺费用明确用 null。真实来源顶层还需固定 side（U 或 L），每行还需 nav、gross_bp、new_debt、source、signal_at、observed 的真实时区时间、approval 和 price_valid，按 XNYS 顺序校验。risk、falsified 为显式研究阻断标记。合成窗口仅 L0。修订演练使用 revision 的 version、repair、confirmed、replay（独立重算 verification.json 的研究目录内路径，需保留同级 recomputed/r18.db）以及全新窗口，不覆盖原结果。无定时调度、通知或下单功能。真实新版本需另行冻结并复核。
+
+audit 可附加 --strict 检查 VIX 截至次日开盘前的可用版本。SPY 无真实采集时刻，不能据此声称 L2。详见 [四提交复核](review.md)。
+
+[验收映射](acceptance_matrix.csv) 由 JUnit 生成。P04 仅 CLI，Web 留至 R18-E。

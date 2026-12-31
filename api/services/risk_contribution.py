@@ -2,7 +2,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
-from importlib import import_module
 import json
 import sqlite3
 
@@ -10,7 +9,8 @@ import exchange_calendars as xcals
 from fastapi import HTTPException
 
 from api.services import budget, exposure
-from api.services.portfolio_performance import _amount
+from api.services.native_amounts import fixed
+from api.services.native_core import CoreUnavailable, require_core
 from data import account_ledger as ledger, company_prices
 from utils.market_calendar import latest_close
 
@@ -37,7 +37,7 @@ def _window(core, capital, values, symbols, days, marks):
 def _underlying(valuation, plan, request, result, amounts):
     # R09 uses household net worth. Here both holdings and denominator must match R15.
     lines = [dict(name=s, value=value, kind="security", eligible=True) for s, value in amounts.items()]
-    subset = dict(valuation, lines=lines, net=_amount(valuation["investable"]))
+    subset = dict(valuation, lines=lines, net=fixed(valuation["investable"]))
     if not 0 < Decimal(request.drop_pct) <= 100:
         raise HTTPException(422, "冲击跌幅须大于 0 且不超过 100%")
     table = exposure.calculate(dict(result=subset, plan=plan), request, drop_pct=request.drop_pct)
@@ -59,15 +59,15 @@ def report(path, cache, *, disclosure=None):
     if not path.exists():
         raise HTTPException(409, "请先登记账户并确认财富估值")
     with ledger.transaction(path) as db:
-        state = budget._state(db)
-        saved = ledger.wealth_version(db)
-    if not saved:
+        snapshot = budget.read_snapshot(db)
+    state = snapshot.state
+    valuation = snapshot.wealth.confirmed_result
+    plan = snapshot.wealth.confirmed_plan
+    if not valuation:
         raise HTTPException(409, "请先确认财富估值")
     if disclosure and (disclosure.version != state["wealth_version"]
                        or disclosure.budget_version != state["version"]):
         raise HTTPException(409, "财富估值或风险预算版本已变化，请刷新分析")
-    valuation = json.loads(saved["snapshot"])["result"]
-    plan = json.loads(saved["plan"])
     account = state["report"]
     result = dict(wealth_version=state["wealth_version"], budget_version=state["version"],
                   day=valuation["day"], base=valuation["base"], investable=valuation["investable"],
@@ -88,17 +88,15 @@ def report(path, cache, *, disclosure=None):
     if not 1 <= len(symbols) <= 256 or Decimal(account["investable"]) <= 0:
         issues.append("需要正可投资净资产和 1 至 256 个可投资标的")
         return result
-    amounts = {s: _amount(positions[s]["invested"]) for s in symbols}
+    amounts = {s: fixed(positions[s]["invested"]) for s in symbols}
     if disclosure:
         amounts = _underlying(valuation, plan, disclosure, result, amounts)
         if issues:
             return result
         symbols = sorted(amounts)
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1 or not callable(getattr(core, "risk_contribution", None)):
-            raise ImportError
-    except (ImportError, AttributeError, OSError) as exc:
+        core = require_core("risk_contribution", versioned=True)
+    except CoreUnavailable as exc:
         raise HTTPException(503, "风险贡献需要 pios_core 0.23.0 或更新版本") from exc
 
     cutoff = min(valuation["day"], latest_close(datetime.now(timezone.utc)).isoformat())
@@ -117,6 +115,6 @@ def report(path, cache, *, disclosure=None):
     result.update(price_revision=revision, symbols=symbols, values=values, engine=core.__version__, sessions=days,
                   valuation_marks={s: plan["prices"][s] for s in symbols if s in plan["prices"]},
                   sources={s: [marks.get((s, d), {}).get("source") for d in days] for s in symbols})
-    result["windows"] = [_window(core, _amount(account["investable"]), values, symbols,
+    result["windows"] = [_window(core, fixed(account["investable"]), values, symbols,
                                  days[-(size+1):], marks) for size in (20, 60)]
     return result

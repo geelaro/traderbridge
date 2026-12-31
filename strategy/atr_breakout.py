@@ -46,6 +46,7 @@ class ATRBreakoutParams(StrategyParams):
 class ATRBreakout(ChandelierTrailingExit, BaseStrategy):
     """Entry: close crosses above MA + N*ATR. Exit: Chandelier trailing stop."""
 
+    uses_weekly_bars = False
     regime = "trend"
 
     params: ATRBreakoutParams

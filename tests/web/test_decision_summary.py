@@ -20,7 +20,7 @@ from api.services.decision_summary import (
 class TestLiveRiskSnapshot:
     def test_returns_snapshot_for_requested_day(self):
         cache = MagicMock()
-        cache.load_risk_state.return_value = json.dumps({"as_of": "2026-11-07", "paused": True})
+        cache.load_risk_state_many.return_value = {"risk_operational_snapshot": json.dumps({"as_of": "2026-11-07", "paused": True})}
 
         snapshot = _operational_state(cache, date(2026, 11, 7))[0]
 
@@ -28,7 +28,7 @@ class TestLiveRiskSnapshot:
 
     def test_ignores_snapshot_from_another_day(self):
         cache = MagicMock()
-        cache.load_risk_state.return_value = json.dumps({"as_of": "2026-11-06", "paused": True})
+        cache.load_risk_state_many.return_value = {"risk_operational_snapshot": json.dumps({"as_of": "2026-11-06", "paused": True})}
 
         assert _operational_state(cache, date(2026, 11, 7))[0] is None
 

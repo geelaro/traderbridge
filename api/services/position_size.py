@@ -1,14 +1,13 @@
 """Read-only sizing for manual simulation. No Python calculation fallback."""
-from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from decimal import Decimal
 from importlib import import_module
-from typing import Annotated
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from api.services.native_core import require_core
 from api.services import decisions
-
-Amount = Annotated[str, Field(pattern=r"^[0-9]{1,20}\.[0-9]{6}$")]
+from api.services.native_amounts import Amount, budget_amount
 
 
 class Size(BaseModel):
@@ -19,35 +18,23 @@ class Size(BaseModel):
     planned_loss: Amount
 
 
-def _amount(value):
-    # Existing ledger values may use exponent notation or sub-micro FX precision.
-    try:
-        number = Decimal(value)
-        if not number.is_finite() or not 0 < number < 10**20:
-            raise InvalidOperation
-        return format(number.quantize(Decimal("0.000001"), rounding=ROUND_DOWN), "f")
-    except (InvalidOperation, TypeError, ValueError):
-        raise HTTPException(409, "预算金额无效，请核对账本") from None
-
-
 def preview(path, source, body):
     capital, plan = decisions.approved_budget(path, source, body)
     return calculate(body, capital, plan)
 
 
 def calculate(body, capital, plan, prior=()):
-    inputs = dict(capital=_amount(capital), amount=_amount(plan["amount"]), loss=_amount(plan["loss"]),
+    inputs = dict(capital=budget_amount(capital), amount=budget_amount(plan["amount"]), loss=budget_amount(plan["loss"]),
                   risk_pct=body.risk_pct, entry=body.entry, exit_price=body.exit_price,
                   cost=body.cost, lot=body.lot)
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise RuntimeError("unsupported sizing API")
         try:
             requested = getattr(body, "planned_quantity", None)
             if prior or requested is not None:
+                core = require_core("allocate_long", loader=import_module)
                 result = core.allocate_long(**inputs, requested=requested, prior=list(prior))
             else:
+                core = require_core("size_long", loader=import_module)
                 result = core.size_long(**inputs)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc

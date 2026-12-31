@@ -15,6 +15,8 @@ from typing import Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from utils.indicators import compute_adx, compute_bollinger
+
 
 class MarketRegime(Enum):
     TRENDING_UP = auto()
@@ -103,8 +105,6 @@ class MarketStateClassifier:
         if len(df) < max(self.ma_long, self.bb_lookback):
             self._calculated = True
             return  # not enough data, fallback defaults
-
-        from strategy.base import compute_adx, compute_bollinger
 
         # MAs
         df["MA_short"] = df["Close"].rolling(self.ma_short).mean()

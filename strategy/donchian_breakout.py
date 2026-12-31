@@ -37,6 +37,7 @@ class DonchianBreakout(ChandelierTrailingExit, BaseStrategy):
     """Long: close > Donchian upper. Short: close < Donchian lower.
     Exit: trailing stop or price crosses back beyond channel mid."""
 
+    uses_weekly_bars = False
     regime = "trend"
     long_only = False
 

@@ -26,6 +26,13 @@ def replay_actions(strategy, df: pd.DataFrame) -> pd.DataFrame:
     ])
 
 
+def latest_action(strategy, df: pd.DataFrame) -> dict:
+    """Replay every bar, keeping only the final state for one-off consumers."""
+    if df.empty:
+        raise ValueError("Replay requires at least one bar")
+    return _run(df, 0, _State(deepcopy(strategy)))
+
+
 @dataclass
 class _State:
     strategy: object
@@ -36,14 +43,14 @@ class _State:
     lowest: float = 0.0
 
 
-def _run(df, start, state, records=None):
+def _run(df, start, state, records=None, *, save_checkpoint=False):
     strategy = state.strategy
     position, entry_index = state.position, state.entry_index
     entry_price, highest, lowest = state.entry_price, state.highest, state.lowest
     closes = df["Close"].to_numpy(copy=False) if len(df) else ()
     for i in range(start, len(closes)):
         close = closes[i]
-        if records is None and i == len(closes) - 1:
+        if save_checkpoint and i == len(closes) - 1:
             # Exit rules such as Turtle also carry mutable state.
             checkpoint = _State(deepcopy(strategy), position, entry_index, entry_price, highest, lowest)
         action, reason = TradeAction.HOLD, ""
@@ -81,8 +88,10 @@ def _run(df, start, state, records=None):
             "position_after": position,
             "entry_index": entry_index,
         }
-        if records is None:
+        if save_checkpoint:
             return checkpoint, _State(strategy, position, entry_index, entry_price, highest, lowest), row
+        if records is None:
+            return row
         records.append(row)
 
 
@@ -173,7 +182,7 @@ class ReplayCache:
             elif len(df) >= n and frame_digest(df.iloc[:n-1]) == prefix:
                 start, state = n - 1, _resume(strategy, before)
 
-        before, after, row = _run(df, start, deepcopy(state or _State(strategy)))
+        before, after, row = _run(df, start, deepcopy(state or _State(strategy)), save_checkpoint=True)
         entry = (df.copy(), before, after, row)
         with self._lock:
             self._saved.pop(key, None)

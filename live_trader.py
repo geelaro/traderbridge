@@ -32,6 +32,7 @@ import pandas as pd
 
 from data import DataProvider
 from data.cache import CacheManager
+from data.realtime import direct_usd_quote
 from strategy import STRATEGY_MAP, SIGNAL_LABEL
 from broker import (
     Broker,
@@ -46,11 +47,12 @@ from engine.execution import ExecutionConfig, ExecutionModel, ExecutionStyle, Ex
 from utils import get_logger, load_toml
 from utils.risk import RiskLimits  # re-exported for backward compat
 from utils.market_state import MarketStateClassifier, MarketRegime, Volatility
-from utils.signal_gate import SignalGate
-from utils.signal_scanner import SignalScanner
+from strategy.signal_gate import SignalGate
+from strategy.signal_scanner import SignalScanner
 from utils.notify import Notifier
 from live.risk_controller import RiskController
-from live.order_manager import OrderManager, TERMINAL
+from live.valuation import RiskValuation
+from live.order_manager import EntryPaused, OrderManager, TERMINAL
 from live.risk_alerts import AlertConfig, RiskAlerter
 from live.position_stops import compute_hypothetical_positions
 from analysis.risk_monitor import compute_risk_state
@@ -85,9 +87,14 @@ class LiveTrader:
     ):
         self.broker = broker
         self.dry_run = dry_run
+        self.incident = ""
+        self._config_path = Path(config_path).resolve()
         self.config = self._load_config(config_path)
-        self.cache = CacheManager()
-        self.provider = DataProvider(cache=self.cache)
+        # Market data and the manual stop remain shared. Preview fills, alerts
+        # and risk counters live only as long as this trader instance.
+        shared = CacheManager()
+        self.cache = shared.trading_preview() if dry_run else shared
+        self.provider = DataProvider(cache=shared)
         self.risk = RiskLimits.from_config(self.config)
         self.execution_model = self._load_execution_model(self.config)
         self.notifier = notifier or Notifier(dry_run=True)
@@ -100,7 +107,8 @@ class LiveTrader:
         self._ms_enabled = ms.get("enabled", False)
         self._market_state = None  # set during run()
         self.risk_ctrl = RiskController(risk=self.risk, cache=self.cache,
-                                        broker=self.broker, notifier=self.notifier)
+                                        broker=self.broker, notifier=self.notifier,
+                                        kill_switch_cache=shared)
         self._gate = SignalGate(ms_enabled=self._ms_enabled,
                                 max_total_exposure_pct=self.risk.max_total_exposure_pct)
         # Decision logger — snapshots risk context on every order / kill
@@ -147,10 +155,24 @@ class LiveTrader:
         if target_date is None:
             target_date = date.today().isoformat()
 
+        self.incident = ""
         try:
             return self._run_cycle(target_date)
+        except Exception as exc:
+            self._incident("cycle_error", type(exc).__name__)
+            raise
         finally:
             self.cache.commit_batch()
+
+    def _incident(self, code, detail):
+        self.incident = code
+        logger.warning("交易异常 %s: %s", code, detail)
+        try:
+            from utils import metrics_server
+            metrics_server.incr("trading_incidents_total", {"reason": code})
+            self.cache.log_ops(code, detail=detail, level="WARN")
+        except Exception:
+            logger.exception("交易异常记录失败")
 
     def _run_cycle(self, target_date: str) -> List[Order]:
         """Execute the tick with cache writes batched by :meth:`run`."""
@@ -167,14 +189,18 @@ class LiveTrader:
                 f"{self.broker.name} broker warmup failed; refusing to trade on incomplete state"
             )
 
+        self.risk_ctrl.bind_accounts()
+
         # 2. Prime market prices before broker snapshots.  Some broker
         # adapters compute position market value from last_prices.
         self._refresh_market_prices()
 
         # Resolve prior fills before taking the position snapshot for this tick.
-        if not self.dry_run and not self.order_mgr.reconcile():
-            return []
-        self.cache.enable_batch()
+        if not self.dry_run:
+            if not self.order_mgr.reconcile():
+                self._incident("order_unresolved", "等待券商终态或人工核实")
+                return []
+            self.order_mgr.begin_snapshot()
 
         # 3. Get broker state. If there are orphan positions outside the
         # watchlist, refresh those prices too and re-read broker state so risk
@@ -185,13 +211,19 @@ class LiveTrader:
             self._refresh_market_prices(all_positions)
             account = self.broker.get_account()
             all_positions = self.broker.get_positions()
-        positions = {p.symbol: p for p in all_positions}
+        valuation = RiskValuation(self.broker, account, self._tick_rates(account))
+        positions = valuation.positions(all_positions)
+        if not self.dry_run:
+            gap = self.order_mgr.verify_positions(positions)
+            if gap:
+                self._incident("position_mismatch", gap)
+                return []
         self.risk_ctrl.init_risk(account)
 
         self.risk_ctrl.check_global(account, positions)
 
-        print(f"\n  账户权益: ${account.total_equity:,.0f}  "
-              f"可用: ${account.available_cash:,.0f}  "
+        print(f"\n  账户权益: {account.total_equity:,.0f} {account.currency}  "
+              f"可用: {account.available_cash:,.0f} {account.currency}  "
               f"持仓: {len(positions)} 个")
 
         if positions:
@@ -201,8 +233,8 @@ class LiveTrader:
             for sym, pos in positions.items():
                 tag = " [孤儿]" if sym in orphan_syms else ""
                 print(f"    {sym:<8s}  {pos.quantity:>5} 股  "
-                      f"均价 ${pos.avg_price:.2f}  市值 ${pos.market_value:,.0f}  "
-                      f"浮盈 ${pos.unrealized_pnl:+,.0f}{tag}")
+                      f"均价 {pos.avg_price:.2f} {pos.currency or account.currency}  市值 {pos.market_value:,.0f} {account.currency}  "
+                      f"浮盈 {pos.unrealized_pnl:+,.0f} {account.currency}{tag}")
 
         # 4. Market state classification → build gate
         self._market_state = self._classify_market_state(target_date)
@@ -225,7 +257,11 @@ class LiveTrader:
             if live_price > 0:
                 s['price'] = live_price
 
-        # 6. Compare → Orders
+        signals = valuation.signals(signals, positions)
+
+        # 6. Batch local order generation only. Market scans may block on
+        # network I/O and must leave the writer available for a manual stop.
+        self.cache.enable_batch()
         orders = self.order_mgr.generate_orders(signals, positions, account)
         # Never hold the SQLite writer lock while waiting on a broker. A separate
         # Kill Switch process must be able to pause the remaining entries.
@@ -261,7 +297,13 @@ class LiveTrader:
                 submitted.append(order)
                 self.notifier.trade_card(order)
             else:
-                result = self.order_mgr.submit_and_wait(order)
+                try:
+                    result = self.order_mgr.submit_and_wait(
+                        order, position_qty=getattr(positions.get(order.symbol), "quantity", 0),
+                    )
+                except EntryPaused as exc:
+                    self._incident("reservation_blocked", str(exc))
+                    break
                 submitted.append(result)
                 status = "✓" if result.status == OrderStatus.FILLED else "✗"
                 msg = (f"{status} {result.symbol} {result.side.value} "
@@ -270,6 +312,7 @@ class LiveTrader:
                 print(f"  {msg}")
                 logger.info("订单: %s", msg)
                 if result.status not in TERMINAL:
+                    self._incident("order_unresolved", msg)
                     self.notifier.error("委托状态待核实，暂停提交", msg)
                     break
                 if result.filled_qty:
@@ -285,8 +328,14 @@ class LiveTrader:
                 if self.dry_run:
                     self.risk_ctrl.on_trade_filled(order)
                 account = self.broker.get_account()
-                positions = {p.symbol: p for p in self.broker.get_positions()}
-                self.risk_ctrl.check_global(account, positions)
+                if account.currency != valuation.base:
+                    raise RuntimeError("本轮账户币种发生变化，停止后续提交")
+                positions = valuation.positions(self.broker.get_positions())
+                gap = "" if self.dry_run else self.order_mgr.verify_positions(positions)
+                if gap:
+                    self._incident("position_mismatch", gap)
+                else:
+                    self.risk_ctrl.check_global(account, positions)
                 # Capture decision context — risk-light + portfolio snapshot
                 # at exactly the moment of the fill, for later complaince /
                 # framework-validation review.
@@ -305,6 +354,9 @@ class LiveTrader:
                     },
                 )
 
+                if gap:
+                    break
+
         if not orders:
             print("\n  无新订单 — 信号与持仓一致")
             logger.info("无新订单 — 信号与持仓一致")
@@ -315,6 +367,32 @@ class LiveTrader:
     # ------------------------------------------------------------------
     # Market data
     # ------------------------------------------------------------------
+
+    def _tick_rates(self, account):
+        """Read only the daily rates for a mixed-market tick, never reuse stale rates."""
+        if len(getattr(account, "funding", {})) < 2:
+            return {}
+        try:
+            config = self._load_config(self._config_path)
+            fx = config.get("execution", {}).get("fx", {})
+            if fx.get("auto") is not True or account.currency != "USD":
+                return fx
+            day = date.today().isoformat()
+            rates = dict(fx) if str(fx.get("as_of")) == day else {"as_of": day}
+            for currency in sorted(account.funding):
+                pair = currency + "USD"
+                if currency not in {"HKD", "CNH"} or pair in rates:
+                    continue
+                rate = direct_usd_quote(pair, day)
+                if rate is None:
+                    self._incident("fx_unavailable", pair + " " + day)
+                else:
+                    rates[pair] = rate
+                    self.cache.log_ops("fx_quote", symbol=pair, detail=f"Yahoo {day} {rate}")
+            return rates
+        except (OSError, ValueError, AttributeError) as exc:
+            logger.warning("无法读取本轮汇率，暂停依赖汇率的开仓: %s", exc)
+            return {}
 
     def _refresh_market_prices(self, all_positions: list = None):
         """Fetch latest prices for watchlist + existing positions."""
@@ -392,7 +470,7 @@ class LiveTrader:
                     if (df is None or len(df) < 50):
                         futu_df = self.broker.get_historical_kline(sym, start, target_date)
                         if not futu_df.empty:
-                            self.cache.save(sym, futu_df, source="futu")
+                            self.provider.cache.save(sym, futu_df, source="futu")
 
         # --- delegate to shared scanner ---
         scanner = SignalScanner(self.provider, lookback_years=lookback)
@@ -540,13 +618,17 @@ class LiveTrader:
                 if any(alert_summary.values()):
                     logger.info("风险告警触发: %s", alert_summary)
                 _health_state["last_tick"] = datetime.now().isoformat()
-                _health_state["paused"] = self.risk_ctrl.trading_paused
-                _health_state["status"] = "paused" if self.risk_ctrl.trading_paused else "ok"
+                _health_state.update(
+                    paused=self.risk_ctrl.trading_paused, incident=self.incident,
+                    status="degraded" if self.incident else ("paused" if self.risk_ctrl.trading_paused else "ok"),
+                )
 
             except KeyboardInterrupt:
                 print("\n  用户中断，退出守护模式")
                 break
             except Exception:
+                _health_state.update(status="error", incident=self.incident or "daemon_error",
+                                     last_tick=datetime.now().isoformat())
                 logger.exception("守护进程异常")
 
             if shutdown:
@@ -702,6 +784,7 @@ def main():
 _health_state = {
     "status": "ok",
     "last_tick": None,
+    "incident": "",
     "paused": False,
 }
 
@@ -732,6 +815,7 @@ def start_health_server(port: int = 8080):
                     "daemon_paused",
                     1.0 if _health_state.get("paused") else 0.0,
                 )
+                metrics.set_gauge("daemon_degraded", float(_health_state["status"] in ("error", "degraded")))
                 payload = metrics.render().encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; version=0.0.4")

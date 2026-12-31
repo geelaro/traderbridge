@@ -1,4 +1,4 @@
-"""Tests for utils/signal_scanner.py — SignalScanner + enrich_scan_items."""
+"""Tests for strategy/signal_scanner.py — SignalScanner + enrich_scan_items."""
 
 from unittest.mock import MagicMock
 
@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from tests.conftest import make_ohlcv
-from utils.signal_scanner import SignalScanner, enrich_scan_items
+from strategy.signal_scanner import SignalScanner, enrich_scan_items
 
 
 @pytest.fixture
@@ -114,7 +114,7 @@ class TestSignalScannerScan:
     def test_strategy_type_error_is_not_retried_without_weekly_data(
         self, scanner, minimal_config, monkeypatch,
     ):
-        import utils.signal_scanner as scanner_module
+        import strategy.signal_scanner as scanner_module
 
         calls = []
 
@@ -243,3 +243,104 @@ def test_scanner_logs_new_symbol_once_and_continues_after_fetch_error(scanner, c
     assert "[EMPTY] 2020-01-04 至 2021-01-04 行情为空" in caplog.text
     assert caplog.text.count("[SPCX] 请求日线") == 1
     assert "[SPCX] 读取" in caplog.text and "最新交易日 2021-01-04" in caplog.text
+
+
+def test_legacy_signal_imports_share_implementations():
+    from strategy.signal_gate import SignalGate
+    from utils import signal_gate, signal_scanner
+
+    assert signal_gate.SignalGate is SignalGate
+    assert signal_scanner.SignalScanner is SignalScanner
+    assert signal_scanner.enrich_scan_items is enrich_scan_items
+
+
+def test_failed_ensemble_does_not_reuse_proxy_on_next_scan(scanner, mock_provider, monkeypatch):
+    from strategy.ensemble import StrategyEnsemble
+
+    def interrupt(*args, **kwargs):
+        raise RuntimeError("scan interrupted")
+
+    monkeypatch.setattr(StrategyEnsemble, "calculate_indicators", interrupt)
+    config = {"watchlist": [{"symbol": "AAPL", "active": ["weekly_macd", "turtle_trading"]}]}
+    for day in ["2021-01-04", "2021-01-05"]:
+        with pytest.raises(RuntimeError, match="scan interrupted"):
+            scanner.scan(config, target_date=day)
+    assert [call.kwargs["end"] for call in mock_provider.get_daily.call_args_list
+            if call.args[0] == "SPY"] == ["2021-01-04", "2021-01-05"]
+
+
+def test_only_weekly_consumers_request_resampling(scanner, monkeypatch):
+    import strategy.signal_scanner as module
+
+    calls = []
+    original = scanner._fetch_weekly
+
+    def weekly(symbol, start, end):
+        calls.append(symbol)
+        return original(symbol, start, end)
+
+    monkeypatch.setattr(scanner, "_fetch_weekly", weekly)
+    items = [
+        {"symbol": "ONE", "active": "rsi2_mean_reversion", "monitor": ["turtle_trading"]},
+        {"symbol": "TWO", "active": "daily_macd_kdj", "monitor": ["weekly_macd"]},
+        {"symbol": "THREE", "active": "weekly_macd_kdj"},
+    ]
+    assert len(scanner.scan({"watchlist": items}, "2021-01-04")) == 5
+    assert calls == ["THREE"]
+
+    class Extension:
+        def __init__(self, **kwargs):
+            pass
+
+        def calculate_indicators(self, df, df_weekly=None):
+            calls.append(df_weekly.index.freqstr)
+            return df.iloc[:0]
+
+    monkeypatch.setitem(module.STRATEGY_MAP, "extension", Extension)
+    scanner.weekly_anchor = "W-WED"
+    scanner.scan({"watchlist": [{"symbol": "NEW", "active": "extension"}]}, "2021-01-04")
+    assert calls[-2:] == ["NEW", "W-WED"]
+
+
+def test_scan_keeps_frames_only_until_last_use(scanner, mock_provider, synthetic_ohlcv):
+    live = []
+
+    def fetch(symbol, **kwargs):
+        live.append((symbol, set(scanner._data_cache), set(scanner._weekly_cache)))
+        return synthetic_ohlcv
+
+    mock_provider.get_daily.side_effect = fetch
+    symbols = ["AAPL", "MSFT", "AAPL", "NVDA"]
+    config = {"watchlist": [{"symbol": s, "active": "weekly_macd_kdj"} for s in symbols]}
+    rows = scanner.scan(config, "2021-01-04")
+    assert [row["symbol"] for row in rows] == symbols
+    assert live == [("AAPL", set(), set()), ("MSFT", {"AAPL"}, {"AAPL"}), ("NVDA", set(), set())]
+    assert not scanner._data_cache and not scanner._weekly_cache
+
+
+@pytest.mark.parametrize("proxy_first", [False, True])
+def test_ensemble_shares_spy_and_excludes_future_proxy_bars(
+    mock_provider, synthetic_ohlcv, temp_cache, monkeypatch, proxy_first,
+):
+    from strategy.ensemble import StrategyEnsemble
+
+    cutoff = "2021-01-03"  # Sunday, with later bars present in the provider response.
+    seen = []
+    calculate = StrategyEnsemble.calculate_indicators
+
+    def observe(self, df, **kwargs):
+        seen.append(self._classifier.df.index[-1])
+        return calculate(self, df, **kwargs)
+
+    monkeypatch.setattr(StrategyEnsemble, "calculate_indicators", observe)
+    items = [{"symbol": "SPY", "active": "weekly_macd"},
+             {"symbol": "AAA", "active": ["weekly_macd", "turtle_trading"]}]
+    if not proxy_first:
+        items.reverse()
+    results = SignalScanner(mock_provider, temp_cache).scan({"watchlist": items}, cutoff)
+    assert seen == [synthetic_ohlcv.loc[:cutoff].index[-1]]
+    assert sum(c.args[0] == "SPY" for c in mock_provider.get_daily.call_args_list) == 1
+    ensemble, = [r for r in results if r["strategy"] == "ensemble"]
+    stored, = temp_cache.query_signals(symbol="AAA")
+    assert ensemble["bar_date"] == stored["bar_date"] == "2021-01-01"
+    assert ensemble["signal"] == stored["signal"]

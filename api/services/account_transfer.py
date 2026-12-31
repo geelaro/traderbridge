@@ -38,7 +38,7 @@ def transfer(path, cache, account, symbol, token):
             source = _snapshot(manual, db, account, symbol)
             rows = source["rows"]
             active = [r for r in rows if not r["cancelled"]]
-            cycle_reviews._report(active)  # Require compatible Rust replay before changing ownership.
+            cycle_reviews.cycle_report(active)  # Require compatible Rust replay before changing ownership.
             if not token:
                 balance, = totals(holdings.balances([r.copy() for r in active]))
                 return dict(token=local_actions.remember(key, source), balance=balance,

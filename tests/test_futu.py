@@ -6,6 +6,7 @@ import pytest
 from broker.futu import (
     FutuBroker,
     _to_futu_symbol,
+    _from_futu_symbol,
     _to_market,
     _from_futu_side,
     _to_futu_side,
@@ -30,6 +31,12 @@ class TestSymbolMapping:
 
     def test_hk_stock(self):
         assert _to_futu_symbol("HK.00700") == "HK.00700"
+
+    @pytest.mark.parametrize("code", [
+        "HK.00700", "HK.09988", "US.SHOP", "US.BRK.B", "SH.510300", "SZ.159919",
+    ])
+    def test_market_survives_round_trip(self, code):
+        assert _to_futu_symbol(_from_futu_symbol(code)) == code
 
     def test_cn_etf(self):
         assert _to_futu_symbol("510300") == "SH.510300"
@@ -111,7 +118,7 @@ class TestFutuBrokerInterface:
         broker._trade_ctxs[TrdMarket.US] = ctx
         broker._acc_ids[TrdMarket.US] = 123
         broker._quote_ctx = MagicMock()
-        row = dict(code="US.BRK.B", qty=2, cost_price=400, last_price=450,
+        row = dict(code="US.BRK.B", order_id=123, trd_side=TrdSide.BUY, qty=2, cost_price=400, last_price=450,
                    order_status=FutuOrderStatus.CANCELLED_ALL, updated_time="2026-01-02 18:20:00")
         data = pd.DataFrame([row])
         broker._quote_ctx.get_market_snapshot.return_value = (0, data)
@@ -135,7 +142,7 @@ class TestFutuBrokerInterface:
         broker._trade_ctxs[TrdMarket.US] = ctx
         broker._acc_ids[TrdMarket.US] = 123
         ctx.order_list_query.return_value = (0, pd.DataFrame())
-        row = dict(code="US.AAPL", qty=10, dealt_qty=3, dealt_avg_price=100,
+        row = dict(code="US.AAPL", trd_side=TrdSide.SELL, qty=10, dealt_qty=3, dealt_avg_price=100,
                    order_status=FutuOrderStatus.CANCELLED_PART, updated_time="2026-01-03 11:00:00")
         ctx.history_order_list_query.return_value = (0, pd.DataFrame([
             dict(row, order_id="other", code="US.MU"), dict(row, order_id="target"),
@@ -150,6 +157,60 @@ class TestFutuBrokerInterface:
         for query in (ctx.history_order_list_query, ctx.history_deal_list_query):
             assert query.call_args.kwargs["trd_env"] == TrdEnv.SIMULATE
             assert query.call_args.kwargs["acc_id"] == 123
+
+    def test_recovery_routes_by_logged_symbol_not_first_matching_id(self):
+        import pandas as pd
+        from broker.middleware import RetryingBroker
+
+        broker = FutuBroker()
+        us, hk = MagicMock(), MagicMock()
+        broker._trade_ctxs.update({TrdMarket.US: us, TrdMarket.HK: hk})
+        broker._acc_ids.update({TrdMarket.US: 101, TrdMarket.HK: 202})
+        hk.order_list_query.return_value = (0, pd.DataFrame([dict(
+            code="HK.00700", qty=10, trd_side=TrdSide.BUY, order_id="same-id",
+        )]))
+        hk.modify_order.return_value = (0, None)
+        adapter = RetryingBroker(broker)
+        assert adapter.get_order("same-id", symbol="HK.00700").symbol == "HK.00700"
+        assert adapter.cancel_order("same-id", symbol="HK.00700")
+        us.order_list_query.assert_not_called()
+        us.modify_order.assert_not_called()
+        assert hk.modify_order.call_args.kwargs["acc_id"] == 202
+        broker.disconnect()
+        assert not adapter.trading_accounts and not broker._acc_ids
+
+    def test_current_orders_require_one_matching_id_and_known_side(self):
+        import pandas as pd
+        from broker.middleware import RetryingBroker
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        broker._trade_ctxs[TrdMarket.HK] = ctx
+        broker._acc_ids[TrdMarket.HK] = 42
+        row = dict(code="HK.00700", qty=10, trd_side=TrdSide.BUY, order_id="target")
+        other = dict(row, order_id="other", code="HK.09988")
+        ctx.order_list_query.return_value = (0, pd.DataFrame([other, row]))
+        order = broker.get_order("target")
+        assert order.symbol == "HK.00700"
+        assert RetryingBroker(broker).matches_order_symbol("HK.00700", order)
+        assert not broker.matches_order_symbol("US.00700", order)
+        for rows in ([other], [row, row], [dict(row, trd_side=None)]):
+            ctx.order_list_query.return_value = (0, pd.DataFrame(rows))
+            assert broker.get_order("target") is None
+
+    def test_mismatched_ack_does_not_adopt_order_id(self):
+        import pandas as pd
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        ctx.place_order.return_value = (0, pd.DataFrame([dict(
+            code="US.MU", qty=10, trd_side=TrdSide.BUY, order_id="other",
+            order_status=FutuOrderStatus.FILLED_ALL, dealt_qty=10, dealt_avg_price=100,
+        )]))
+        broker._acc_ids[TrdMarket.US] = 123
+        with patch.object(broker, "_get_trade_ctx", return_value=ctx):
+            order = broker.submit_order(Order("AAPL", OrderSide.BUY, OrderType.MARKET, 10))
+        assert order.status == OrderStatus.PENDING and not order.order_id
 
     def test_place_order_timeout_is_not_a_rejection(self):
         broker = FutuBroker()
@@ -219,24 +280,42 @@ class TestFutuBrokerInterface:
         with pytest.raises(ConnectionError, match="account snapshot unavailable"):
             broker.get_account()
 
-    def test_get_account_returns_valid_snapshot(self):
+    @pytest.mark.parametrize("market,currency", [
+        (TrdMarket.US, "USD"), (TrdMarket.HK, "HKD"), (TrdMarket.CN, "CNH"),
+    ])
+    def test_get_account_returns_valid_snapshot(self, market, currency):
         import pandas as pd
 
         broker = FutuBroker(initial_cash=10000)
         ctx = MagicMock()
         ctx.accinfo_query.return_value = (0, pd.DataFrame([{
-            "total_assets": 12500, "cash": 8000, "frozen_cash": 500,
+            "total_assets": 12500, "cash": 8000, "frozen_cash": 500, "currency": currency,
         }]))
-        broker._trade_ctxs[TrdMarket.US] = ctx
-        broker._acc_ids[TrdMarket.US] = 101
+        broker._trade_ctxs[market] = ctx
+        broker._acc_ids[market] = 101
 
         account = broker.get_account()
 
         assert isinstance(account, Account)
+        assert ctx.accinfo_query.call_args.kwargs["currency"] == currency
+        assert account.currency == currency
         assert account.total_equity == 12500
         assert account.available_cash == 8000
         assert account.frozen_margin == 500
         assert account.total_pnl == 2500
+
+    @pytest.mark.parametrize("qty", [None, 0.5, -1.5, float("nan")])
+    def test_positions_reject_incomplete_share_counts(self, qty):
+        import pandas as pd
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        ctx.position_list_query.return_value = (0, pd.DataFrame([{"code": "US.AAPL", "qty": qty}]))
+        broker._trade_ctxs[TrdMarket.US] = ctx
+        broker._acc_ids[TrdMarket.US] = 101
+        with pytest.raises(ConnectionError, match="Invalid position quantity"):
+            broker.get_positions()
+        assert ctx.position_list_query.call_args.kwargs["refresh_cache"] is True
 
     def test_get_positions_api_failure_raises(self):
         broker = FutuBroker()
@@ -293,18 +372,79 @@ class TestFutuBrokerInterface:
         us_ctx = MagicMock()
         hk_ctx = MagicMock()
         us_ctx.accinfo_query.return_value = (0, pd.DataFrame([{
-            "total_assets": 10000, "cash": 7000, "frozen_cash": 0,
+            "total_assets": 10000, "cash": 7000, "frozen_cash": 0, "currency": "USD",
         }]))
         hk_ctx.accinfo_query.return_value = (0, pd.DataFrame([{
-            "total_assets": 5000, "cash": 3000, "frozen_cash": 0,
+            "total_assets": 5000, "cash": 3000, "frozen_cash": 0, "currency": "USD",
         }]))
         broker._trade_ctxs.update({TrdMarket.US: us_ctx, TrdMarket.HK: hk_ctx})
         broker._acc_ids.update({TrdMarket.US: 101, TrdMarket.HK: 202})
 
-        broker.get_account()
-
+        account = broker.get_account()
+        assert account.total_equity == 15000 and account.currency == "USD"
+        assert us_ctx.accinfo_query.call_args.kwargs["currency"] == "USD"
+        assert hk_ctx.accinfo_query.call_args.kwargs["currency"] == "USD"
         assert us_ctx.accinfo_query.call_args.kwargs["acc_id"] == 101
         assert hk_ctx.accinfo_query.call_args.kwargs["acc_id"] == 202
+
+    @pytest.mark.parametrize("change", [
+        {"currency": "HKD"}, {"currency": "N/A"}, {"currency": None},
+        {"cash": float("nan")}, {"total_assets": float("inf")}, {"frozen_cash": None},
+    ])
+    def test_invalid_second_account_never_returns_a_partial_total(self, change):
+        import pandas as pd
+
+        broker = FutuBroker()
+        for market, account_id in ((TrdMarket.US, 101), (TrdMarket.HK, 202)):
+            row = dict(currency="USD", total_assets=10000, cash=7000, frozen_cash=0)
+            if market == TrdMarket.HK:
+                row.update(change)
+            ctx = MagicMock()
+            ctx.accinfo_query.return_value = (0, pd.DataFrame([row]))
+            broker._trade_ctxs[market] = ctx
+            broker._acc_ids[market] = account_id
+        with pytest.raises(ConnectionError):
+            broker.get_account()
+
+    def test_shared_account_counted_once(self):
+        import pandas as pd
+
+        broker = FutuBroker()
+        ctx = MagicMock()
+        ctx.accinfo_query.return_value = (0, pd.DataFrame([dict(
+            currency="USD", total_assets=10000, cash=7000, frozen_cash=0,
+        )]))
+        broker._trade_ctxs.update({TrdMarket.US: ctx, TrdMarket.HK: ctx})
+        broker._acc_ids.update({TrdMarket.US: 101, TrdMarket.HK: 101})
+        assert broker.get_account().total_equity == 10000
+        ctx.accinfo_query.assert_called_once()
+
+    def test_hk_quote_position_and_close_share_one_symbol(self):
+        import pandas as pd
+
+        broker = FutuBroker()
+        us, hk = MagicMock(), MagicMock()
+        broker._trade_ctxs.update({TrdMarket.US: us, TrdMarket.HK: hk})
+        broker._acc_ids.update({TrdMarket.US: 101, TrdMarket.HK: 202})
+        broker._quote_ctx = MagicMock()
+        row = dict(code="HK.00700", qty=100, last_price=400, cost_price=310)
+        data = pd.DataFrame([row])
+        broker._quote_ctx.get_market_snapshot.return_value = (0, data)
+        us.position_list_query.return_value = (0, pd.DataFrame())
+        hk.position_list_query.return_value = (0, data)
+        hk.place_order.return_value = (0, pd.DataFrame([dict(
+            row, trd_side=TrdSide.SELL, order_id="close-hk",
+            order_status=FutuOrderStatus.SUBMITTED,
+        )]))
+        assert broker.refresh_prices(["HK.00700"]) == {"HK.00700": 400}
+        position, = broker.get_positions()
+        assert position.symbol == "HK.00700" and position.market_value == 40_000
+        result = broker.submit_order(Order(position.symbol, OrderSide.SELL, OrderType.MARKET, position.quantity))
+        assert result.order_id == "close-hk"
+        us.place_order.assert_not_called()
+        assert hk.place_order.call_args.kwargs["code"] == "HK.00700"
+        assert hk.place_order.call_args.kwargs["acc_id"] == 202
+        assert hk.place_order.call_args.kwargs["trd_env"] == TrdEnv.SIMULATE
 
     def test_submit_order_uses_market_specific_account_id(self):
         import pandas as pd
@@ -312,6 +452,7 @@ class TestFutuBrokerInterface:
         broker = FutuBroker()
         hk_ctx = MagicMock()
         hk_ctx.place_order.return_value = (0, pd.DataFrame([{
+            "code": "HK.00700", "qty": 1, "trd_side": TrdSide.BUY,
             "order_id": "hk-order", "order_status": FutuOrderStatus.SUBMITTED,
             "dealt_qty": 0, "dealt_avg_price": 0,
         }]))
@@ -323,6 +464,7 @@ class TestFutuBrokerInterface:
         with patch.object(broker, "_get_trade_ctx", return_value=hk_ctx):
             broker.submit_order(order)
 
+        assert order.order_id == "hk-order"
         assert hk_ctx.place_order.call_args.kwargs["acc_id"] == 202
 
     def test_last_prices_dict(self):

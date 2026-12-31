@@ -6,7 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from threading import Event, Thread
+from threading import Thread
 
 from api.schemas.briefings import SGT
 from data.cache import default_db_path
@@ -89,12 +89,11 @@ def supervise(path, stop):
 
 
 @asynccontextmanager
-async def lifespan(app):
+async def lifespan(stop):
     value = os.getenv("TRADERBRIDGE_BRIEFING_SYNC_CONFIG")
     if not value or not Path(value).is_absolute():
         yield
         return
-    stop = Event()
     worker = Thread(target=supervise, args=(Path(value), stop), name="briefing-sync", daemon=True)
     worker.start()
     try:

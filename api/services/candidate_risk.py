@@ -7,7 +7,8 @@ from hashlib import sha256
 
 import exchange_calendars as xcals
 
-from api.services.portfolio_performance import _amount, _negative
+from api.services.native_amounts import fixed, negated
+from api.services.native_core import require_core
 from data import company_prices
 from data.cache import default_db_path
 from utils.market_calendar import latest_close
@@ -38,24 +39,22 @@ def compare(value, report, pending, proposal, currencies, cap):
         issues.append("动态风险仅覆盖美元直接持仓和美元计划，无法覆盖账外投资或未知币种")
         return result
     try:
-        import pios_core as core
-        if core.API_VERSION != 1 or not callable(getattr(core, "candidate_risk", None)):
-            raise ImportError
+        core = require_core("candidate_risk", "sum_amounts", versioned=True)
         if proposal:
             loss, cash = report["limits"][0], report["limits"][-1]
             result["balances"] = [
-                dict(net_cash=core.sum_amounts([_amount(value["liquidity"]), _negative(value["debt"]),
-                                                _negative(cash["pending"]), _negative(cash["change"]) if added else "0"]),
-                     stress=core.sum_amounts([_amount(loss["current"]), _amount(loss["pending"]),
-                                              _amount(loss["change"]) if added else "0"]),
-                     remaining=core.sum_amounts([_amount(loss["left"]), "0" if added else _amount(loss["change"])]),
-                     available=core.sum_amounts([_amount(cash["left"]), "0" if added else _amount(cash["change"])]))
+                dict(net_cash=core.sum_amounts([fixed(value["liquidity"]), negated(value["debt"]),
+                                                negated(cash["pending"]), negated(cash["change"]) if added else "0"]),
+                     stress=core.sum_amounts([fixed(loss["current"]), fixed(loss["pending"]),
+                                              fixed(loss["change"]) if added else "0"]),
+                     remaining=core.sum_amounts([fixed(loss["left"]), "0" if added else fixed(loss["change"])]),
+                     available=core.sum_amounts([fixed(cash["left"]), "0" if added else fixed(cash["change"])]))
                 for added in (False, True)
             ]
         parts = defaultdict(list)
         for name, row in report["positions"].items():
             if row["invested"] > 0:
-                parts[name].append(_amount(row["invested"]))
+                parts[name].append(fixed(row["invested"]))
         for plan in pending:
             parts[plan["symbol"]].append(plan["amount"])
         before = {s: core.sum_amounts(v) for s, v in parts.items()}
@@ -64,7 +63,7 @@ def compare(value, report, pending, proposal, currencies, cap):
             after[symbol] = core.sum_amounts([before.get(symbol, "0"), proposal["amount"]])
         if not after:
             return result
-        capital = _amount(report["investable"])
+        capital = fixed(report["investable"])
         cutoff = min(value["day"], latest_close(datetime.now(timezone.utc)).isoformat())
         sessions = xcals.get_calendar("XNYS").schedule.loc[:cutoff].tail(61)
         days = [stamp.date().isoformat() for stamp in sessions.index]

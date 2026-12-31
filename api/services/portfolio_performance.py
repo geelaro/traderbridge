@@ -2,26 +2,18 @@
 from bisect import bisect_right
 from collections import defaultdict
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP, localcontext
+from decimal import Decimal
 from importlib import import_module
 import json
 import sqlite3
 
 from fastapi import HTTPException
 
+from api.services.native_amounts import fixed, negated
 from api.services.wealth import ledger_digest
+from api.services.native_core import require_core
 from data import account_ledger as ledger, company_prices, funds, holdings, wealth_archive
 from utils.sectors import get_sector
-
-
-def _amount(value):
-    with localcontext() as ctx:
-        ctx.prec = 72
-        return format(Decimal(value).quantize(Decimal(".000001"), rounding=ROUND_HALF_UP), "f")
-
-
-def _negative(value):
-    return _amount(Decimal(value).copy_negate())
 
 
 def _read(path, start, end):
@@ -75,7 +67,7 @@ def _attribution(core, report, marks, days, events, trades, nav, base):
     if any(e["currency"] != base for e in events if e["kind"] in ("buy", "sell", "fee", "dividend")):
         return None
     components, sectors = defaultdict(list), defaultdict(list)
-    for day, direction in ((days[0], _negative), (days[-1], _amount)):
+    for day, direction in ((days[0], negated), (days[-1], fixed)):
         for line in marks[day]:
             if line["kind"] == "security":
                 components[line["name"]].append(direction(line["value"]))
@@ -83,18 +75,18 @@ def _attribution(core, report, marks, days, events, trades, nav, base):
     for event in events:
         kind = event["kind"]
         if kind == "fee":
-            fees.append(_negative(event["amount"]))
+            fees.append(negated(event["amount"]))
         elif kind == "dividend":
-            dividends.append(_amount(event["amount"]))
+            dividends.append(fixed(event["amount"]))
         elif kind in ("buy", "sell"):
             row = trades[event["id"]]
-            fees.append(_amount(row["fee"]))
-            cash = _amount(event["amount"])
+            fees.append(fixed(row["fee"]))
+            cash = fixed(event["amount"])
             components[row["symbol"]].append(cash)
             gross = core.sum_amounts([cash, fees[-1]])
-            volumes.append(gross if kind == "sell" else _negative(gross))
+            volumes.append(gross if kind == "sell" else negated(gross))
             if kind == "sell":
-                sales.append(_amount(row["realized"]))
+                sales.append(fixed(row["realized"]))
     stocks = {s: core.sum_amounts(v) for s, v in components.items()}
     for symbol, value in stocks.items():
         sectors[get_sector(symbol)].append(value)
@@ -133,7 +125,7 @@ def report(path, cache, benchmark, start=None, end=None):
             if e["currency"] != base:
                 issues.append(f"{e['day']} 外部现金流缺少已核实的本币换算")
                 return result
-            external[e["day"]].append(_amount(e["amount"]))
+            external[e["day"]].append(fixed(e["amount"]))
     marks = {d: [r for r in snapshots[d]["result"]["lines"] if r["account_id"] in scope] for d in days}
     prices = {}
     if base == "USD":
@@ -146,10 +138,8 @@ def report(path, cache, benchmark, start=None, end=None):
     else:
         issues.append("美元基准与估值币种不同，暂停比较")
     try:
-        core = import_module("pios_core")
-        if core.API_VERSION != 1:
-            raise RuntimeError("incompatible API")
-        nav = {d: core.sum_amounts([(_negative if r["kind"] == "debt" else _amount)(r["value"])
+        core = require_core("sum_amounts", "portfolio_returns", "return_attribution", loader=import_module)
+        nav = {d: core.sum_amounts([(negated if r["kind"] == "debt" else fixed)(r["value"])
                                     for r in marks[d]]) for d in days}
         flows = {day: core.sum_amounts(legs) for day, legs in external.items()}
         dates = sorted(set(days) | {d for d, v in flows.items() if Decimal(v)})

@@ -9,14 +9,9 @@ they decide.
 
 On trigger
 ----------
-1. Snapshot all current positions via broker.get_positions().
-2. For each non-zero position, submit an opposing MARKET order
-   (SELL for longs, BUY for shorts).
-3. Set ``risk_ctrl.trading_paused = True`` so the daemon doesn't open
-   new positions until the user explicitly resets.
-4. Persist active flag + reason + timestamp via StateStore.
-5. Append to alert_history (audit trail).
-6. Push Feishu RED card via notifier.
+1. Claim the pause in SQLite and commit before contacting the broker.
+2. Snapshot positions and submit opposing MARKET orders.
+3. Record the outcome and send the notification.
 
 Reset
 -----
@@ -116,6 +111,25 @@ class KillSwitch:
     # Trigger
     # ------------------------------------------------------------------
 
+    def _set_active(self, active: bool, reason: str, timestamp: str) -> bool:
+        """Claim a transition once across processes, without holding a lock over broker I/O."""
+        with self.cache.write_transaction():
+            if self.is_active == active:
+                return False
+            state = {"active": active, "reason": reason, "triggered_at": timestamp}
+            self.cache.save_risk_state_many({
+                _KEY_STATE: json.dumps(state, ensure_ascii=False),
+                _KEY_ACTIVE: "1" if active else "0",
+                _KEY_REASON: reason,
+                _KEY_TRIGGERED_AT: timestamp,
+            })
+        try:
+            self.risk_ctrl.trading_paused = active
+            self.risk_ctrl.pause_reason = f"Kill Switch: {reason}" if active else ""
+        except Exception:
+            logger.exception("KillSwitch: failed to update local pause state")
+        return True
+
     def trigger(self, reason: str, dry_run: bool = False) -> dict:
         """Liquidate all open positions immediately.
 
@@ -148,7 +162,9 @@ class KillSwitch:
         if not reason or not reason.strip():
             raise ValueError("Kill Switch requires a non-empty reason")
 
-        if self.is_active:
+        ts = datetime.now().isoformat(timespec="seconds")
+        already_active = self.is_active if dry_run else not self._set_active(True, reason, ts)
+        if already_active:
             logger.warning("KillSwitch already active, skipping re-trigger")
             return {
                 "status": "already_active",
@@ -226,7 +242,6 @@ class KillSwitch:
                     logger.exception("KillSwitch: failed to liquidate %s", pos.symbol)
                 errors.append({"symbol": pos.symbol, "error": str(exc)})
 
-        ts = datetime.now().isoformat(timespec="seconds")
         payload = {
             "reason": reason,
             "n_positions": len(positions),
@@ -238,30 +253,6 @@ class KillSwitch:
         if dry_run:
             status = "preview" if positions else "no_positions"
             return {"status": status, **payload}
-
-        # Pause trading so the daemon doesn't open new positions
-        try:
-            self.risk_ctrl.trading_paused = True
-            self.risk_ctrl.pause_reason = f"Kill Switch: {reason}"
-        except Exception:
-            logger.exception("KillSwitch: failed to pause risk_ctrl")
-
-        # Persist active flag.  Atomic JSON write to _KEY_STATE so a crash
-        # mid-save can't leave "active=1 with empty reason/timestamp".
-        # Legacy individual keys are also written for backward-compat
-        # readers; they're best-effort if the JSON write succeeded.
-        state_blob = json.dumps({
-            "active": True, "reason": reason, "triggered_at": ts,
-        }, ensure_ascii=False)
-        self.cache.save_risk_state(_KEY_STATE, state_blob)
-        # Legacy mirror — failures here don't affect idempotency since
-        # is_active reads from _KEY_STATE first.
-        try:
-            self.cache.save_risk_state(_KEY_ACTIVE, "1")
-            self.cache.save_risk_state(_KEY_REASON, reason)
-            self.cache.save_risk_state(_KEY_TRIGGERED_AT, ts)
-        except Exception:
-            logger.warning("KillSwitch: legacy state mirror failed", exc_info=True)
 
         # Audit trail
         try:
@@ -320,21 +311,8 @@ class KillSwitch:
         The user is expected to manually review positions, confirm safe
         state, then reset.
         """
-        if not self.is_active:
+        if not self._set_active(False, "", ""):
             return
-        # Atomic clear; mirror to legacy keys for backward-compat readers.
-        cleared = json.dumps({"active": False, "reason": "",
-                              "triggered_at": ""}, ensure_ascii=False)
-        self.cache.save_risk_state(_KEY_STATE, cleared)
-        try:
-            self.cache.save_risk_state(_KEY_ACTIVE, "0")
-        except Exception:
-            logger.warning("KillSwitch: legacy reset mirror failed", exc_info=True)
-        try:
-            self.risk_ctrl.trading_paused = False
-            self.risk_ctrl.pause_reason = ""
-        except Exception:
-            logger.exception("KillSwitch: failed to unpause risk_ctrl")
         try:
             self.cache.record_alert("kill_switch_reset", {
                 "reason": reason,

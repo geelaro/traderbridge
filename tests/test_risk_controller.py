@@ -50,7 +50,7 @@ def controller(risk_limits, mock_cache, mock_broker, mock_notifier):
 @pytest.fixture
 def account():
     acc = MagicMock()
-    acc.total_equity = 100_000.0
+    acc.total_equity = acc.available_cash = 100_000.0
     return acc
 
 
@@ -383,3 +383,58 @@ class TestOnTradeFilled:
         )
         controller.on_trade_filled(order)
         assert controller.risk._daily_trade_count == 2
+
+
+def test_signed_exposure_is_consistent_across_entry_checks(controller, account):
+    from strategy.signal_gate import SignalGate
+
+    positions = {"LONG": MagicMock(market_value=40_000), "SHORT": MagicMock(market_value=-35_000)}
+    gate = SignalGate()
+    signal = {"symbol": "NEW", "_qty": 30, "price": 100}
+    assert controller.check_global(account, positions)
+    assert gate.allow_buy(signal, positions, account, reserved_value=2_000)[0]
+    assert not gate.allow_buy(signal, positions, account, reserved_value=2_001)[0]
+    positions["SHORT"].market_value = -45_000
+    assert not controller.check_global(account, positions)
+    assert controller.risk_snapshot(account, positions)["exposure_pct"] == 85
+    assert gate.allow_sell({"symbol": "LONG"})[0]
+
+
+@pytest.mark.parametrize("value", [None, float("nan"), float("inf")])
+def test_invalid_market_value_blocks_entries(controller, account, value):
+    from strategy.signal_gate import SignalGate
+
+    positions = {"X": MagicMock(market_value=value)}
+    assert not controller.check_global(account, positions)
+    assert controller.risk_snapshot(account, positions)["exposure_pct"] is None
+    assert not SignalGate().allow_buy({"price": 100, "_qty": 10}, positions, account)[0]
+
+
+@pytest.mark.parametrize("cash,price,atr,equity,expected", [
+    (99, 100, 1, 100_000, 0),
+    (10_000, 100, 500, 100_000, 0),
+    (10_000, 100, 1, 300, 0),
+    (250, 100, 0.01, 100_000, 2),
+    (float("inf"), 100, 1, 100_000, 0),
+    (10_000, float("nan"), 1, 100_000, 0),
+])
+def test_position_size_respects_all_caps(controller, cash, price, atr, equity, expected):
+    assert controller.calc_position_size(cash, price, atr, price, equity) == expected
+
+
+def test_entry_rechecks_cash_and_position_at_submission(controller, account):
+    signal = {"symbol": "AAPL", "price": 100}
+    account.available_cash = 1_000
+    assert controller.passes_risk(signal, 10, account)
+    assert not controller.passes_risk(signal, 11, account)
+    account.available_cash = 100_000
+    assert not controller.passes_risk(signal, 301, account)
+    assert not controller.passes_risk(dict(signal, price=float("nan")), 10, account)
+
+
+def test_invalid_equity_does_not_poison_high_water_mark(controller, account):
+    account.total_equity = float("inf")
+    controller.init_risk(account)
+    assert not controller.check_global(account, {})
+    assert controller.risk._peak_equity == 0
+    assert controller.risk_snapshot(account, {})["equity"] is None

@@ -23,7 +23,7 @@ from data.cache import CacheManager
 from analysis.risk_monitor import compute_symbol_sentiment, compute_directional_risk
 from utils import get_logger, load_toml
 from utils.notify import Notifier
-from utils.signal_scanner import SignalScanner
+from strategy.signal_scanner import SignalScanner
 from utils.trade_actions import action_label, has_action
 
 logger = get_logger("daily")
@@ -212,7 +212,7 @@ def show_history(cache: CacheManager = None, days: int = 7, *, end: date | None 
         cache = CacheManager()
     end = end or date.today()
     since = (end - timedelta(days=days - 1)).isoformat()
-    rows = [r for r in cache.query_signals(scan_date=since) if r["scan_date"] <= end.isoformat()]
+    rows = cache.query_signals(scan_date=since, through=end.isoformat())
     if not rows:
         print(f"近 {days} 天无扫描记录")
         return

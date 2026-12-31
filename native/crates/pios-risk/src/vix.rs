@@ -1,6 +1,8 @@
 //! Research-only VIX rules. No live trading thresholds or order side effects.
 use pios_types::{Money, RiskPercent};
 
+pub(crate) fn crosses(a:u128,b:u128,t:u128)->bool { a>=t && b<t }
+
 fn price(v: &Option<String>) -> Result<Option<u128>, &'static str> {
     v.as_deref()
         .map(|s| {
@@ -34,7 +36,7 @@ pub fn market(vix: &[Option<String>], spy: &[Option<String>]) -> Result<Market, 
     if let (Some(a), Some(b)) = (v[n - 2], v[n - 1]) {
         for level in [20u8, 16] {
             let threshold = level as u128 * 1_000_000;
-            if a >= threshold && b < threshold {
+            if crosses(a,b,threshold) {
                 stages.push(level);
             }
         }

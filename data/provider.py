@@ -10,12 +10,17 @@ Responsibilities
 
 import logging
 import time
-from datetime import date, datetime
-from typing import Dict, List, Optional, Tuple
+from collections import OrderedDict
+from datetime import datetime
+from threading import Lock
+from typing import Iterator, List, Optional, Tuple
 
 import pandas as pd
 
 from .cache import CacheManager
+from .daily_requests import DailyRequests
+from .market_coverage import uncovered
+from .quality import usable_daily
 from .protocol import (
     OHLCV_COLUMNS,
     SOURCE_PRIORITY,
@@ -36,11 +41,9 @@ from .source_health import is_in_cooldown, record_fetch_result
 logger = logging.getLogger(__name__)
 
 
-# A symbol whose full fetch returned nothing from every source is remembered
-# for this long before it's retried — mirrors the source_health cooldown
-# window (data/source_health.py), so a transient outage degrades fetches for
-# ~15 minutes, not for the rest of the process's life.
+# Limit retry traffic for an exact gap; keep memory bounded in long-lived services.
 _SYMBOL_RETRY_WINDOW_SECONDS = 15 * 60
+_MAX_GAP_MISSES = 1024
 
 
 # ---------------------------------------------------------------------------
@@ -77,11 +80,19 @@ def _get_calendar(market: str):
 # ---------------------------------------------------------------------------
 
 
+def _utc_now() -> pd.Timestamp:
+    return pd.Timestamp.now(tz="UTC")
+
+
 def _us_daily_end(end: str, now: pd.Timestamp) -> str:
-    """Do not request an unfinished US session (including early closes)."""
+    return _daily_end("us", end, now)
+
+
+def _daily_end(market: str, end: str, now: pd.Timestamp) -> str:
+    """Keep unfinished sessions out of daily history, including early closes."""
     if end < now.date().isoformat():
         return end
-    cal = _get_calendar("us")
+    cal = _get_calendar(market)
     if cal is None:
         return end
     closes = cal.schedule["close"]
@@ -117,14 +128,10 @@ class DataProvider:
             YahooChartSource(),
             AKShareSource(),
         ]
-        # (symbol, start, end) → monotonic() timestamp of the last full-fetch failure.
-        # Unlike the old set this expires (_SYMBOL_RETRY_WINDOW_SECONDS), so
-        # a symbol whose sources recover is retried instead of being silently
-        # short-circuited to cache for the rest of the session.
-        self._fetch_failures: Dict[Tuple[str, str, str], float] = {}
-        # (symbol, end) -> last incremental-fetch attempt; expire just like
-        # full-fetch failures so a transient outage cannot stale a long-lived UI.
-        self._tail_attempted: Dict[Tuple[str, str], float] = {}
+        # Throttle only the exact missing interval, never a whole symbol.
+        self._requests = DailyRequests()
+        self._misses = OrderedDict()
+        self._miss_lock = Lock()
         # Deduplicate cross-source drift warnings — only warn once per
         # (symbol, source) pair per session.
         self._cross_source_warned: set = set()
@@ -163,8 +170,8 @@ class DataProvider:
         if end is None:
             end = datetime.now().strftime("%Y-%m-%d")
 
-        if market == "us":
-            end = _us_daily_end(end, pd.Timestamp.now(tz="UTC"))
+        if market in ("us", "cn"):
+            end = _daily_end(market, end, _utc_now())
 
         # If no start, try to return whatever the cache has
         if start is None:
@@ -174,56 +181,87 @@ class DataProvider:
         if start > end:
             return pd.DataFrame(columns=OHLCV_COLUMNS)
 
-        if not force_refresh:
-            df = self._load_from_cache(sym, start, end)
-            if self._is_complete(df, start, end, market):
-                logger.info("[%s] 日线缓存命中，%d 根，截至 %s", sym, len(df), df.index[-1].date())
-                return df
-            # Tail-incomplete but no internal gaps → incremental fetch only
-            if not df.empty and not self._has_internal_gaps(df, market):
-                tail_start = (df.index[-1] + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-                dedup_key = (sym, end)
-                last_attempt = self._tail_attempted.get(dedup_key)
-                if tail_start <= end and (
-                    last_attempt is None
-                    or time.monotonic() - last_attempt >= _SYMBOL_RETRY_WINDOW_SECONDS
-                ):
-                    self._tail_attempted[dedup_key] = time.monotonic()
-                    fetched, src = self._fetch_from_sources(sym, tail_start, end)
-                    if fetched is not None and not fetched.empty:
-                        self._check_cross_source_drift(sym, fetched, src)
-                        self.cache.save(sym, fetched, source=src or "unknown")
-                return self._load_from_cache(sym, start, end)
+        return self._requests.run(
+            sym, (start, end, force_refresh), lambda: self._daily_window(sym, start, end, force_refresh)
+        )
 
-        # A pre-listing interval must not suppress a later request for this ticker.
-        request_key = (sym, start, end)
+    def _daily_window(self, sym, start, end, force_refresh):
+        cached = None if force_refresh else self._load_from_cache(sym, start, end)
+        gaps = self._find_gaps(sym, start, end, force_refresh, cached)
         if force_refresh:
-            self._fetch_failures.pop(request_key, None)
-        else:
-            fail_ts = self._fetch_failures.get(request_key)
-            if fail_ts is not None:
-                if time.monotonic() - fail_ts < _SYMBOL_RETRY_WINDOW_SECONDS:
-                    logger.info("[%s] %s 至 %s 仍在重试等待期，仅读缓存", sym, start, end)
-                    # Recent full-fetch failure — don't hammer the sources
-                    # again on every dashboard rerun; retry once the window
-                    # lapses (or on an explicit force_refresh).
-                    return self._load_from_cache(sym, start, end)
-                self._fetch_failures.pop(request_key, None)  # window lapsed → retry
+            with self._miss_lock:
+                for key in list(self._misses):
+                    if key[0] == sym and key[1] <= end and key[2] >= start:
+                        del self._misses[key]
 
-        gaps = self._find_gaps(sym, start, end, force_refresh)
-        any_fetched = False
-        for gap_start, gap_end in gaps:
-            fetched, actual_source = self._fetch_from_sources(
-                sym, gap_start, gap_end, bypass_cooldown=force_refresh,
+        changed = False
+        for batch in self._gap_batches(sym, gaps, start, end, force_refresh):
+            if self._fill_gaps(sym, batch, cached, force_refresh):
+                changed = True
+        if changed or cached is None:
+            return self._load_from_cache(sym, start, end)
+        return cached
+
+    def _gap_batches(self, sym, gaps, start, end, force_refresh):
+        """Batch interior holes. Keep pre-listing history and fresh tails independent."""
+        interior = []
+        for left, right in gaps:
+            skip = not force_refresh and self._recent_miss((sym, left, right))
+            if not skip and left != start and right != end:
+                interior.append((left, right))
+                continue
+            # Do not span a throttled gap with another request.
+            if interior:
+                yield interior
+                interior = []
+            if not skip:
+                yield [(left, right)]
+        if interior:
+            yield interior
+
+    def _fill_gaps(self, sym, pending, cached, force_refresh):
+        """Try each adapter at most once per batch. Earlier sources win ties."""
+        calendar = _get_calendar(classify_symbol(sym))
+        start, end = pending[0][0], pending[-1][1]
+        covered = cached.loc[start:end].index if len(pending) > 1 else pd.DatetimeIndex([])
+        initial_size = len(covered)
+        priorities = iter(self.list_sources(sym))
+        while pending:
+            # One bounding request even if many isolated bars failed validation.
+            fetched, source = self._fetch_from_sources(
+                sym, pending[0][0], pending[-1][1],
+                bypass_cooldown=force_refresh, priorities=priorities,
             )
-            if fetched is not None and not fetched.empty:
-                self._check_cross_source_drift(sym, fetched, actual_source)
-                self.cache.save(sym, fetched, source=actual_source or "unknown")
-                any_fetched = True
-        if gaps and not any_fetched:
-            self._fetch_failures[request_key] = time.monotonic()
+            if fetched is None or fetched.empty:
+                break
+            if len(covered):
+                fetched = fetched.loc[~fetched.index.isin(covered)]
+                if fetched.empty:
+                    continue
+            self._check_cross_source_drift(sym, fetched, source)
+            self.cache.save(sym, fetched, source=source or "unknown")
+            covered = covered.union(fetched.index)
+            pending = uncovered(covered, start, end, calendar, allow_tail_lag=True)
 
-        return self._load_from_cache(sym, start, end)
+        if pending:
+            with self._miss_lock:
+                for left, right in pending:
+                    key = (sym, left, right)
+                    self._misses[key] = time.monotonic()
+                    self._misses.move_to_end(key)
+                    if len(self._misses) > _MAX_GAP_MISSES:
+                        self._misses.popitem(last=False)
+        return len(covered) > initial_size
+
+    def _recent_miss(self, key):
+        with self._miss_lock:
+            now = time.monotonic()
+            while self._misses:
+                oldest = next(iter(self._misses.values()))
+                if now - oldest < _SYMBOL_RETRY_WINDOW_SECONDS:
+                    break
+                self._misses.popitem(last=False)
+            return key in self._misses
 
     def get_data(
         self,
@@ -269,7 +307,8 @@ class DataProvider:
 
     def cached_range(self, symbol: str) -> Tuple[Optional[str], Optional[str]]:
         """Return (earliest, latest) cached dates for *symbol*."""
-        return self.cache.date_range(symbol.upper())
+        sym = symbol.strip().upper()
+        return self.cache.date_range(CN_SYMBOLS.get(sym, sym).upper())
 
     def list_sources(self, symbol: str) -> List[str]:
         """Return ordered list of source names that can serve *symbol*."""
@@ -284,30 +323,18 @@ class DataProvider:
     def _load_from_cache(
         self, symbol: str, start: str, end: str
     ) -> pd.DataFrame:
-        return self.cache.load(symbol, start, end)
+        return usable_daily(self.cache.load(symbol, start, end))
 
-    def _find_gaps(
-        self, symbol: str, start: str, end: str, force: bool
-    ) -> List[Tuple[str, str]]:
-        """Determine date ranges that need fetching."""
+    def _find_gaps(self, symbol, start, end, force, cached=None):
         if force:
             return [(start, end)]
-        gaps = self.cache.missing_ranges(symbol, start, end)
-        cal = _get_calendar(classify_symbol(symbol))
-        if cal is None:
-            return gaps
-        trading_gaps = []
-        for gap_start, gap_end in gaps:
-            try:
-                if len(cal.sessions_in_range(gap_start, gap_end)):
-                    trading_gaps.append((gap_start, gap_end))
-            except Exception:
-                # Out-of-range calendars must not hide a real data gap.
-                trading_gaps.append((gap_start, gap_end))
-        return trading_gaps
+        if cached is None:
+            cached = self._load_from_cache(symbol, start, end)
+        calendar = _get_calendar(classify_symbol(symbol))
+        return uncovered(cached.index, start, end, calendar, allow_tail_lag=True)
 
     def _fetch_from_sources(
-        self, symbol: str, start: str, end: str, bypass_cooldown: bool = False,
+        self, symbol: str, start: str, end: str, *, bypass_cooldown: bool, priorities: Iterator[str],
     ) -> Tuple[pd.DataFrame, Optional[str]]:
         """Try sources in priority order; return (df, actual_source_name).
 
@@ -323,20 +350,20 @@ class DataProvider:
         swallowed by an unrelated recent failure's cooldown window. Ordinary
         gap-fill/incremental fetches still respect cooldown normally.
         """
-        market = classify_symbol(symbol)
-        priorities = SOURCE_PRIORITY.get(market, SOURCE_PRIORITY["default"])
-
         for source_name in priorities:
+            src = self._find_source_by_name(source_name)
+            if src is None:
+                continue
             if not bypass_cooldown and self._is_source_cooling_down(source_name):
                 logger.info("[%s] 数据源 %s 冷却中，跳过", symbol, source_name)
                 continue
-            src = self._find_source_by_name(source_name)
-            if src is None or not src.supports(symbol):
-                continue
-            logger.info("Fetching %s from %s (%s → %s)", symbol, source_name, start, end)
             try:
+                if not src.supports(symbol):
+                    continue
+                logger.info("Fetching %s from %s (%s → %s)", symbol, source_name, start, end)
                 df = src.fetch(symbol, start, end)
                 if df is not None and not df.empty:
+                    df = usable_daily(df)
                     df = df.loc[(df.index >= pd.Timestamp(start)) & (df.index <= pd.Timestamp(end))]
                 if df is not None and not df.empty:
                     logger.info("[%s] 从 %s 获取 %d 根日线，截至 %s", symbol, source_name,
@@ -348,7 +375,7 @@ class DataProvider:
                 detail = df.attrs.get("source_error") if df is not None else None
                 logger.info("[%s] %s 未返回有效日线 (%s 至 %s)", symbol, source_name, start, end)
                 self._record_health(source_name, success=False, detail=detail or "empty result",
-                                    cooldown=market != "us" or bool(detail))
+                                    cooldown=bool(detail))
             except (ConnectionError, TimeoutError, OSError, ValueError, KeyError) as exc:
                 logger.warning("Source %s failed for %s", source_name, symbol)
                 self._record_health(source_name, success=False, detail=str(exc)[:200])
@@ -456,65 +483,12 @@ class DataProvider:
             self._cross_source_warned.add(key)
 
     @staticmethod
-    def _has_internal_gaps(df: pd.DataFrame, market: str = "us") -> bool:
-        """Check for long gaps that contain an actual trading session."""
-        if df is None or df.empty or len(df) < 2:
-            return False
-        dates = pd.DatetimeIndex(df.index).sort_values().normalize()
-        cal = _get_calendar(market)
-        for previous, current in zip(dates[:-1], dates[1:]):
-            if (current - previous).days <= 7:
-                continue
-            if cal is None:
-                return True
-            try:
-                if len(cal.sessions_in_range(
-                    previous + pd.Timedelta(days=1),
-                    current - pd.Timedelta(days=1),
-                )):
-                    return True
-            except Exception:
-                return True
-        return False
-
-    @staticmethod
     def _is_complete(df: pd.DataFrame, start: str, end: str, market: str = "us") -> bool:
-        """Check if cached data is complete up to *end*.
+        """Check continuity from the first observed bar through the requested end.
 
-        Uses real exchange calendar when available (NYSE for US, SSE for CN):
-          - counts un-cached trading sessions between last bar and *end*
-          - if any → incomplete, triggers tail fetch
-
-        Falls back to weekday heuristic when ``exchange-calendars`` is not installed:
-          - Monday:      3-day buffer (covers weekends)
-          - Sat/Sun:     2-day buffer
-          - Tue–Fri:     1-day buffer
-
-        Internal holes > 7 calendar days also trigger re-fetch.
+        Callers checking a specific historical prefix use _find_gaps instead.
         """
         if df is None or df.empty:
             return False
-
-        last = pd.Timestamp(df.index[-1]).normalize()
-        expected_last = pd.Timestamp(end).normalize()
-
-        # ── Real trading calendar ─────────────────────────────────────
-        cal = _get_calendar(market)
-        if cal is not None:
-            sessions = cal.sessions_in_range(last + pd.Timedelta(days=1), expected_last)
-            if len(sessions) > 0:
-                return False
-        else:
-            # ── Fallback: weekday heuristic ───────────────────────────
-            gap = (expected_last - last).days
-            weekday = expected_last.weekday()
-            if weekday == 0:          # Monday
-                allowed = 3
-            elif weekday in (5, 6):   # Sat / Sun
-                allowed = 2
-            else:                     # Tue – Fri
-                allowed = 1
-            if gap > allowed:
-                return False
-
-        return not DataProvider._has_internal_gaps(df, market)
+        dates = pd.DatetimeIndex(df.index).sort_values()
+        return not uncovered(dates, dates[0].date(), end, _get_calendar(market), allow_tail_lag=True)

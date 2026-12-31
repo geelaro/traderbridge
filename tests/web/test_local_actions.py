@@ -52,12 +52,19 @@ def test_preview_bound_actions_are_not_replayable(client, monkeypatch):
     assert client.post(save, json={"token": token}).status_code == 409
     cache.save_risk_snapshot.assert_called_once_with("2024-01-02", {"var_pct": 2})
     notifier = Mock(available=True)
-    monkeypatch.setattr(actions, "Notifier", lambda **kwargs: notifier)
+    factory = Mock(return_value=notifier)
+    monkeypatch.setattr(actions, "Notifier", factory)
     token = actions.remember("report", {"as_of": "2024-01-02", "sections": [{"title": "demo"}]})
     assert client.post(send, json={"token": token}).status_code == 200
     assert client.post(send, json={"token": token}).status_code == 409
-    notifier._send.assert_called_once()
-    assert "demo" in str(notifier._send.call_args)
+    factory.assert_called_once_with(async_mode=False)
+    notifier.enqueue.assert_called_once()
+    assert "demo" in str(notifier.enqueue.call_args)
+    notifier.enqueue.return_value = False
+    failed = actions.remember("report", {"as_of": "2024-01-02", "sections": [{"title": "demo"}]})
+    assert client.post(send, json={"token": failed}).status_code == 502
+    assert client.post(send, json={"token": failed}).status_code == 409
+    assert notifier.enqueue.call_count == 2
     assert client.post("/api/v1/kill-switch/trigger", json={}).status_code == 404
 
 

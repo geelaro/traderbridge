@@ -16,7 +16,7 @@ class Conflict(Exception):
     pass
 
 
-def read(path, cutoff):
+def read(path, cutoff, latest_for=None):
     # Compare one canonical timestamp format even for whole-second replay requests.
     cutoff = _stamp(cutoff)
     if not path.exists():
@@ -24,10 +24,14 @@ def read(path, cutoff):
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_studies'").fetchone():
             return []
+        query = "SELECT id,version,recorded_at,reason,payload FROM strategy_studies WHERE recorded_at<=?"
+        if latest_for is None:
+            rows = db.execute(query + " ORDER BY recorded_at DESC,version DESC,id", (cutoff,))
+        else:
+            # append() enforces nondecreasing timestamps. Walk the (id,version) key backwards.
+            rows = db.execute(query + " AND id=? ORDER BY version DESC LIMIT 1", (cutoff, latest_for))
         return [dict(id=k, version=v, recorded_at=t, reason=why, item=json.loads(payload))
-                for k, v, t, why, payload in db.execute(
-                    """SELECT id,version,recorded_at,reason,payload FROM strategy_studies
-                       WHERE recorded_at<=? ORDER BY recorded_at DESC,version DESC,id""", (cutoff,))]
+                for k, v, t, why, payload in rows]
 
 
 def append(path, key, previous, item, reason, clock):

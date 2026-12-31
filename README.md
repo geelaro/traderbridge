@@ -7,7 +7,7 @@ TraderBridge 是运行在本机的个人投资工作台。它把多券商记账�
 [![CI](https://github.com/geelaro/traderbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/geelaro/traderbridge/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/geelaro/traderbridge/branch/master/graph/badge.svg)](https://codecov.io/gh/geelaro/traderbridge)
 
-[快速开始](#快速开始) · [页面导航](#dashboard) · [本机权限与接口](docs/local_api.md) · [项目结构](#项目结构) · [架构](docs/architecture.md) · [验收进度](docs/pios/pios-progress.md#当前进度)
+[快速开始](#快速开始) · [页面导航](#dashboard) · [本机权限与接口](docs/local_api.md) · [项目结构](#项目结构) · [项目架构图](docs/architecture.svg) · [架构说明](docs/architecture.md) · [验收进度](docs/pios/pios-progress.md#当前进度)
 
 ## 快速开始
 
@@ -24,7 +24,7 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 打开[今日概览](http://127.0.0.1:8000/)或[接口文档](http://127.0.0.1:8000/docs)。请只绑定本机回环地址。首次构建前若已启动 API，构建后需重启才能挂载页面。开发时可另开终端运行 `npm --prefix frontend run dev`，见[开发模式](docs/local_api.md#启动)。
 
-**升级已有工作台**：先备份账本并停止旧 API，再执行上述步骤。当前仓库构建 `pios_core 0.27.0`；只更新 Python 依赖不会更新扩展。检查命令核对接口可用性，不验证账本或计算结果。正常启动默认启用今日预热和[每日收盘归档](#每日收盘归档)。
+**升级已有工作台**：先备份账本并停止旧 API，再执行上述步骤。当前仓库构建 `pios_core 0.29.0`。只更新 Python 依赖不会更新扩展。检查命令核对接口可用性，不验证账本或计算结果。正常启动默认启用今日预热和[每日收盘归档](#每日收盘归档)。
 
 ## Dashboard
 
@@ -135,6 +135,10 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 ## 项目结构
 
+[![TraderBridge 项目总览，五条运行路径与共享模块](docs/architecture.png)](docs/architecture.svg)
+
+点击图片查看矢量原图。网页和交易守护进程独立启动。R18 离线实验读取冻结快照，VIX/SPY 前瞻档案由独立 CLI 手动采集。
+
 [架构说明](docs/architecture.md) · [PIOS 长期开发计划](docs/pios/pios-v1.md) · [开发计划进度书](docs/pios/pios-progress.md) · [项目路线图](docs/ROADMAP.md)
 
 从仓库根目录运行命令。Python 业务包保持平级，网页通过 API 调用业务模块。
@@ -146,7 +150,9 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 | 金融计算内核 | [native/](native/README.md) 下的 `crates/` 实现新增计算，`bindings/python/` 提供 `pios_core`；日线网格保留独立进程 |
 | 调整数据处理 | `api/services/` 组合数据，`analysis/` 做纯计算，`data/` 负责行情与 SQLite |
 | 开发策略与回测 | `strategy/` 策略，`engine/` 回测与优化，`utils/` 共享工具 |
-| 日常扫描和交易 | `scripts/daily_scan.py` 扫描；`live_trader.py`、`live/`、`broker/` 独立于网页运行 |
+| 日常扫描和交易 | `scripts/daily_scan.py` 和 `live_trader.py` 共用 [扫描器](strategy/signal_scanner.py)。[信号门控](strategy/signal_gate.py)与 `live/`、`broker/` 中的委托执行分开 |
+| 离线实验 | [R18 A–D](docs/pios/r18/README.md) 按冻结协议运行基准、成本与样本外检验 |
+| 时点档案 | [PIT 操作与恢复](docs/pios/r18/pit-archive.md) 记录收件时间、版本与备份，历史旁证独立保存 |
 | 本地工具 | `scripts/` 日报、周报、优化、手动暂停、诊断和研究脚本 |
 | 回归检查 | `pipenv run pytest tests/web -q` 检查看板，`pipenv run pytest -q` 跑全量 |
 
@@ -176,6 +182,10 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 | `trading_data.db` | 行情、策略记录、手工持仓和研究数据。[手工账本备份](docs/local_api.md#手工账本加密备份)不等于整库备份 |
 | `trading_data.db.pios.db` | [多券商分户账本](docs/local_api.md#分户账本加密备份与恢复)，与主库分开备份 |
 | `trading_data.db.pios.db.wealth-auto.db` | [每日估值归档](docs/local_api.md#每日估值归档备份与恢复)，不在分户账本备份内 |
+| `trading_data.db.vix.db` | Cboe 历史观察库，批次回填时间仅证明当时取得数据 |
+| `output/r18/` | 冻结研究快照、独立研究库和复核证据 |
+| `output/pit/`、`output/pit-backups/` | 原始响应、验证事件、回执链及独立副本，另行保留可信链头摘要 |
+| `output/pit-history/` | 只读抢救的历史证据，按内容摘要分目录 |
 | `.trading_data.db.pios.db.owner` | 网页首次设置产生的口令校验文件，需单独保管 |
 
 不要将数据库、WAL/SHM 或口令文件当作构建产物清理。`frontend/dist/` 为前端构建目录，`charts/`、`reports/`、`logs/` 分别存放图表、报告和日志。
@@ -267,6 +277,8 @@ pipenv run python scripts/optimize.py --apply        # 写回符合条件且无�
 
 每天北京时间 06:30 按纽约证券交易所日历选取最近已收盘的交易日，扫描观察列表的主策略和监控策略。周末、休市或重启遇到已归档的日期会跳过。启动时只检查最近一次到期的任务，API 停止期间无法定时运行。任务不发送飞书消息，也不下单。
 
+归档或分户收盘估值抛出异常时，调度器最多再试 3 次，每次分别在上次失败后等待 1、5、15 分钟。重试不会覆盖已有归档。若信号已归档，重试时仍会检查分户估值。有行情缺口但已保存的归档不会自动重做。等待期间继续核对已配置的简报回执，到下一个北京时间 06:30 后只处理新任务。重试次数仅保存在内存中，重启或切换调度进程后会重新检查最近一期。
+
 信号保存在 `signal_history`。策略持仓、截至该交易日的手工持仓和收盘市场环境分别保存在 `strategy_position_history`、`portfolio_daily_snapshot` 和 `market_state_history`，三张表按 `scan_date` 保存 JSON 格式的 `payload` 和 UTC 写入时间 `recorded_at`。可在市场环境的 `archive_gaps` 查看缺口。完全没有信号时不写入归档。
 
 ```bash
@@ -301,7 +313,7 @@ pipenv run python scripts/kill_switch.py status
 pipenv run python scripts/kill_switch.py preview --reason "本地演练"
 ```
 
-`trigger` 和 `reset` 需要原因与交互确认，会修改共享暂停状态。详情见[操作说明](docs/local_api.md)。
+`trigger` 和 `reset` 需要原因与交互确认，会修改共享暂停状态。暂停生效后守护进程拒绝新的开仓请求。**暂停不会撤销此前已登记或发出的委托**，恢复前请核对未决委托、成交和持仓。详情见[操作说明](docs/local_api.md)。
 
 VIX 和回撤只用于风险分析，不自动触发 Kill Switch。
 
@@ -398,7 +410,7 @@ result, _ = run_backtest(
 
 ## 风控
 
-组合回测支持完整的风控层级，所有被拦截信号记录 `rejections`：
+组合回测在生成开仓计划时检查风控条件，拒单原因记录在 `rejections`。总敞口按已有多空持仓的绝对市值与本次拟开仓金额计算。分批退出按完整交易周期统计盈亏，详见[组合回测与成交记账](docs/architecture.md#组合回测与成交记账)。
 
 ```python
 from engine.portfolio import PortfolioBacktest, Leg
@@ -592,6 +604,32 @@ proxy_symbol = "SPY"
 
 ## 接入券商
 
-守护进程在提交前记录委托意图，收到编号后按券商编号恢复对账。若日志提示「委托回执未知」，说明本地只有 `intent:` 编号，无法判断券商是否受理。此时会暂停该券商的后续提交，重启也不会重发。请先停守护进程，按 `order_log` 中的时间、标的、方向和数量核对券商委托、成交及持仓。未确认前不要清除 `risk_state` 的 `pending_order:<券商名>` 标记或手工重发。
+### 富途多市场资金与汇率
 
-本机演练可用 `pipenv run python live_trader.py --broker mock --dry-run`。这是独立的命令行入口，仍可能读取行情和记录日志。新增券商适配器需实现 `broker/base.py` 中的 `Broker` 接口，不要从网页路由调用。
+单市场按当地币种计价。多市场交易按美元检查风险，守护进程每轮从启动时指定的 TOML 文件读取一次 `[execution.fx]`。填写本机当天日期和经核实的直接汇率，数值为一单位外币可兑换的美元数量，使用带引号的正十进制字符串，最多十位小数。以下为格式示例，日期和数值只用于测试。
+
+```toml
+[execution.fx]
+auto = false
+as_of = "2000-01-01"
+HKDUSD = "0.125"
+CNHUSD = "0.14"
+```
+
+默认手动配置。开启 `auto = true` 后，每轮优先采用当天填写的汇率，缺少的币种从 Yahoo Finance 查询 `HKDUSD=X` 或 `CNHUSD=X`。只接受本机当天且不晚于当前时间的直接报价，不沿用昨日数据，不改写配置文件。当天显式填写的无效值需要手动修正。自动报价及失败原因可在运行日志中核查。
+
+缺少有效汇率或[原生扩展](native/README.md)时，跳过依赖换算的新开仓。已有持仓无法折算时，总敞口未知，暂停整组新开仓，保留平仓和空头回补。成交回报和滑点仍按原币核对。请核对券商账户快照采用的汇率与本机配置的差异。
+
+### 未决委托与升级核对
+
+富途模拟盘提交新订单前需[重建原生扩展](native/README.md)并运行 `pipenv run check-core`。新版记录下单前股数，成交后核对该标的的券商持仓。若出现 `position_mismatch`，系统暂停该组合后续委托，下一轮重新查询，重启后继续核对。若差异持续，请停守护进程，核实账户、成交明细、人工交易及公司行动，保留对账标记。升级前未记录期初股数的委托仍需人工核对持仓。
+
+首次使用新版富途适配器前，请核对旧版未决委托、交易计数、历史权益峰值和持仓成本。旧版共享状态缺少账户归属，新版保留原记录，不会自动归入某个富途账户组合。出现旧版未决标记时，新提交会暂停。恢复带账户标识的未决委托时，请使用原市场和账户组合。
+
+守护进程在提交前记录委托意图，收到编号后按券商编号恢复对账。若日志提示「委托回执未知」，说明本地只有 `intent:` 编号，无法判断券商是否受理。此时会暂停该券商的后续提交，重启也不会重发。请先停守护进程，按 `order_log` 中的时间、标的、方向和数量核对券商委托、成交及持仓。未确认前不要清除 `risk_state` 的 `pending_order:<账户组合或券商名>` 标记或手工重发。
+
+收到「未决委托回报异常」时，先核对券商订单号、标的、方向、原始委托数量与累计成交数量。部分成交后，`order_log.qty` 保存累计成交数量，`risk_state` 的 `pending_order_qty:<账户组合或券商名>` 保存原始委托数量。撤单请求被接受后，守护进程仍会等券商确认最终状态。收到一致的终态回报后，系统自动对账并清除未决标记。详见[交易风控与委托恢复](docs/architecture.md#order-recovery)。
+
+本机演练可用 `pipenv run python live_trader.py --broker mock --dry-run`。请保留 `--dry-run`，单独使用 `--broker mock` 仍会写入持久化交易状态。演练从当前风控计数和持仓成本开始，模拟成交、盈亏和决策记录只保留在本次会话的内存中。演练仍会读写行情缓存、检查共享手动暂停状态并记录日志。启用 `--notify` 仍可能发送通知。
+
+富途港股请使用带市场前缀的代码，如 `HK.00700`。行情、持仓、平仓和回报使用相同标识。已有的无前缀记录请按券商原始回报核实市场。新增券商适配器需实现 `broker/base.py` 中的 `Broker` 接口，不要从网页路由调用。

@@ -760,3 +760,156 @@ class TestPortfolioRejectionSummary:
         r.summary()
         out = capsys.readouterr().out
         assert "风控拦截" not in out
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("forced", [False, True])
+def test_partial_exit_includes_every_fill_in_round_trip(side, forced, monkeypatch):
+    from types import SimpleNamespace
+
+    # Entry on day 2. On day 4 the volume cap permits only four of ten shares.
+    # Day 5 either fills the remainder or forces the final liquidation.
+    prices = [100, 100, 100, 100 + side * 10, 100 + side * 20]
+    frame = pd.DataFrame({k: prices for k in ("Open", "High", "Low", "Close")},
+                         index=pd.bdate_range("2025-01-06", periods=5))
+    frame["Volume"] = [1000, 1000, 1000, 40, 0 if forced else 1000]
+    strategy = SimpleNamespace(min_bars=0, long_only=False, calculate_indicators=lambda df: df,
+                               entry_signal=lambda df, i: side, position_size=lambda *args: 10,
+                               check_exit=lambda *args, **kwargs: (True, "exit"))
+    leg = Leg("AAA")
+    monkeypatch.setattr(leg, "create_strategy", lambda **kwargs: strategy)
+    provider = SimpleNamespace(get_daily=lambda *args, **kwargs: frame)
+    bt = PortfolioBacktest([leg], initial_capital=10000, commission_rate=0.001,
+                           slippage_pct=0, max_participation_rate=0.1)
+    result = bt.run("2025-01-06", "2025-01-10", provider=provider)
+    trade, = result.trades
+    assert trade.qty == 10
+    assert trade.exit_price == pytest.approx(100 + side * 16)
+    assert trade.pnl == pytest.approx(160 - (2000 + side * 160) * 0.001)
+    assert trade.pnl == pytest.approx(result.final_equity - result.initial_capital)
+    assert trade.reason == ("end_of_period" if forced else "exit")
+
+
+def test_repeated_runs_do_not_share_rejections_or_cooldowns(ohlcv):
+    from types import SimpleNamespace
+
+    provider = SimpleNamespace(get_daily=lambda *args, **kwargs: ohlcv.copy())
+    bt = PortfolioBacktest([Leg("AAA", "weekly_macd_kdj")], max_positions=0)
+    first = bt.run(provider=provider)
+    previous = list(first.rejections)
+    bt._stop_dates["AAA"] = pd.Timestamp("2025-01-01")
+    second = bt.run(provider=provider)
+    assert "AAA" not in bt._stop_dates
+    assert first.rejections is not second.rejections
+    assert first.rejections == second.rejections == previous
+
+
+def test_gross_limit_counts_short_holdings_at_absolute_value(monkeypatch):
+    from types import SimpleNamespace
+
+    dates = pd.bdate_range("2025-01-06", periods=5)
+    frame = pd.DataFrame(100., index=dates, columns=["Open", "High", "Low", "Close"])
+    provider = SimpleNamespace(get_daily=lambda *args, **kwargs: frame)
+    legs = [Leg("SHORT"), Leg("LONG")]
+    for leg, side, day in zip(legs, (-1, 1), (0, 2)):
+        strategy = SimpleNamespace(min_bars=0, long_only=False, calculate_indicators=lambda df: df,
+                                   entry_signal=lambda df, i, d=day, s=side: s if i == d else 0,
+                                   position_size=lambda *args: 20, check_exit=lambda *args, **kwargs: (False, ""))
+        monkeypatch.setattr(leg, "create_strategy", lambda strategy=strategy, **kwargs: strategy)
+
+    # NAV is 10,000. A short of 2,000 plus a long of 2,000 is 40% gross, 0% net.
+    def run(limit):
+        bt = PortfolioBacktest(legs, initial_capital=10000, commission_rate=0, slippage_pct=0,
+                               max_gross_exposure=limit)
+        return bt.run("2025-01-06", "2025-01-10", provider=provider)
+
+    assert [t.symbol for t in run(0.4).trades] == ["SHORT", "LONG"]
+    limited = run(0.3)
+    assert [t.symbol for t in limited.trades] == ["SHORT"]
+    assert limited.rejections[0]["reason"] == "总敞口上限"
+
+
+def test_portfolio_reads_one_snapshot_per_symbol_and_isolates_strategies(ohlcv, monkeypatch):
+    from unittest.mock import Mock
+
+    provider = Mock()
+    provider.get_daily.return_value = ohlcv
+    seen = []
+
+    class NoTrade:
+        min_bars = 0
+
+        def calculate_indicators(self, df):
+            seen.append(df.Close.iat[0])
+            df["Close"] = 17.
+            return df
+
+        def entry_signal(self, df, i):
+            return 0
+
+    monkeypatch.setattr(Leg, "create_strategy", lambda *a, **kw: NoTrade())
+    engine = PortfolioBacktest([Leg("AAA"), Leg("BBB"), Leg("AAA")])
+    initial = ohlcv.Close.iat[0]
+    for i in range(2):
+        result = engine.run("2020-01-01", "2021-03-01", provider)
+        assert result.final_equity == engine.initial_capital
+        assert provider.get_daily.call_count == 2 * (i + 1)
+    assert seen == [initial] * 6
+    assert ohlcv.Close.iat[0] == initial
+
+
+def test_portfolio_ensemble_reuses_spy_leg_snapshot(ohlcv):
+    from unittest.mock import Mock
+
+    provider = Mock()
+    provider.get_daily.return_value = ohlcv
+    legs = [Leg("SPY", "weekly_macd"), Leg("AAA", members=["weekly_macd", "turtle_trading"])]
+    PortfolioBacktest(legs).run("2020-01-01", "2021-03-01", provider)
+    assert [call.args[0] for call in provider.get_daily.call_args_list] == ["SPY", "AAA"]
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_portfolio_releases_signal_frames_after_run(ohlcv, monkeypatch, interrupt):
+    import gc
+    import weakref
+    from unittest.mock import Mock
+
+    provider = Mock()
+    provider.get_daily.return_value = ohlcv
+    refs = []
+
+    class Observe:
+        min_bars = 0
+
+        def calculate_indicators(self, df):
+            refs.append(weakref.ref(df))
+            return df
+
+        def entry_signal(self, df, i):
+            if interrupt:
+                raise RuntimeError("stop replay")
+            return 0
+
+    monkeypatch.setattr(Leg, "create_strategy", lambda *a, **kw: Observe())
+    engine = PortfolioBacktest([Leg("AAA")])
+    if interrupt:
+        with pytest.raises(RuntimeError, match="stop replay"):
+            engine.run("2020-01-01", "2021-03-01", provider)
+    else:
+        engine.run("2020-01-01", "2021-03-01", provider)
+    gc.collect()
+    assert refs[0]() is None
+
+
+@pytest.mark.parametrize("missing", [None, "outside"])
+def test_missing_leg_prices_are_shared_only_within_one_run(ohlcv, missing):
+    from unittest.mock import Mock
+
+    provider = Mock()
+    provider.get_daily.side_effect = [None if missing is None else ohlcv.iloc[-1:], ohlcv]
+    engine = PortfolioBacktest([Leg("AAA", "weekly_macd"), Leg("AAA", "turtle_trading")])
+    with pytest.raises(RuntimeError, match="所有标的均无数据"):
+        engine.run("2020-01-01", "2020-12-31", provider)
+    result = engine.run("2020-01-01", "2020-12-31", provider)
+    assert result.equity_history
+    assert provider.get_daily.call_count == 2
