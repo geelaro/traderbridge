@@ -110,18 +110,22 @@ class SignalStore(_CacheBase):
                     "SELECT 1 FROM market_state_history WHERE scan_date=?", (day,)
                 ).fetchone():
                     return False
-                # The day is replaced in full. Retain the final occurrence of
-                # each key in publication order, including its relative ID order.
-                latest = {}
+                rows = []
                 for row in signals:
                     if row["scan_date"] != day:
                         raise ValueError("Signal date does not match archive day")
-                    values = _signal_values(**row)
-                    key = values[:3]
-                    latest.pop(key, None)
-                    latest[key] = values
+                    rows.append(_signal_values(**row))
                 self.conn.execute("DELETE FROM signal_history WHERE scan_date=?", (day,))
-                _insert_signals(self.conn, list(latest.values()))
+                _insert_signals(self.conn, rows)
+                # Validate every input through SQLite before discarding earlier
+                # duplicates. Keep the same IDs as sequential replacements.
+                if len({row[1:3] for row in rows}) < len(rows):
+                    self.conn.execute(
+                        """DELETE FROM signal_history WHERE scan_date=?1 AND id NOT IN (
+                               SELECT MAX(id) FROM signal_history WHERE scan_date=?1
+                               GROUP BY symbol, strategy
+                           )""", (day,),
+                    )
                 stamp = self.conn.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
                 for table, payload in zip(_ARCHIVE_TABLES, (positions, portfolio, market)):
                     self.conn.execute(

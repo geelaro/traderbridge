@@ -132,7 +132,7 @@ def test_archive_bulk_replacement_preserves_latest_signal_and_bounded_writes(tem
     assert by_strategy["weekly"]["price"] == 11.
     assert by_strategy["weekly"]["id"] > by_strategy["daily"]["id"]
     assert by_strategy["daily"]["indicators"] == ""
-    assert sum("DELETE FROM signal_history" in s for s in statements) == 1
+    assert sum("DELETE FROM signal_history" in s for s in statements) <= 2
     assert sum("INSERT INTO signal_history" in s for s in statements) <= 3
 
 
@@ -177,3 +177,12 @@ def test_archive_refuses_pending_transaction_without_rolling_it_back(temp_cache)
     assert db.in_transaction
     assert temp_cache.date_range("AAA") == ("2026-01-06", "2026-01-06")
     db.rollback()
+
+
+def test_duplicate_cannot_hide_invalid_signal_in_same_archive(temp_cache):
+    day = "2026-01-06"
+    bad = signal("AAA", signal=None)
+    with pytest.raises(sqlite3.IntegrityError):
+        temp_cache.save_archive(day, [bad, signal("aaa")], {}, {}, {})
+    assert not temp_cache.has_archive(day)
+    assert not temp_cache.query_signals()
