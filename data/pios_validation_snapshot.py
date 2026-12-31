@@ -42,7 +42,8 @@ def protocol(path=CONFIG):
     return obj
 
 
-def safe(path, root=BASE):
+def safe(path, root=None):
+    root=root or BASE
     p = Path(path).absolute()
     if not p.is_relative_to(root) or p == root or p.resolve() != p or '..' in p.parts:
         raise ValueError('outside research directory or alias')
@@ -190,11 +191,11 @@ def audit(cache_db,vix_db,as_of,output_dir,synthetic=False):
     if paths!=expected:
         raise ValueError('unapproved source')
     for x in paths:
-        safe(x,ROOT)
+        safe(x,BASE if synthetic else ROOT)
         if not x.is_file():
             raise FileNotFoundError(x.name)
         for suffix in ('-wal','-shm','-journal'):
-            safe(str(x)+suffix,ROOT)
+            safe(str(x)+suffix,BASE if synthetic else ROOT)
     before=stamp(paths)
     cutoff=datetime.now(timezone.utc)
     spy={}

@@ -7,6 +7,10 @@ import tempfile
 def inputs(snapshot,config):
     from data.pios_validation_snapshot import HASH,RULES,protocol,safe,encode,digest,unique,sessions,END
     import json
+    from data.pios_validation_snapshot import CONFIG
+    from pathlib import Path
+    if Path(config).absolute()!=CONFIG and safe(config).name!='protocol.json':
+        raise ValueError('unapproved protocol path')
     p=protocol(config)
     f=safe(snapshot)
     if f.name!='manifest.json':
@@ -42,7 +46,7 @@ def calculate(out,p,m,rows,experiments):
     work=[dict(a) for a in experiments]
     main=rows[-1260:]
     paths={}
-    if any(not x['close'] or not x['vix'] or x['issue'] in ('INVALID_SCALE','CHECK_SPLIT','UNKNOWN_SOURCE') for x in main):
+    if any(not x['close'] or not x['vix'] or (x['issue'] and (x['open'] or x['issue']!='INVALID')) for x in main):
         for a in work:
             if a['status']=='REGISTERED':
                 a['status']='DATA_INSUFFICIENT'
@@ -50,7 +54,25 @@ def calculate(out,p,m,rows,experiments):
         save('gate_report.json',{'engineering_status':'BLOCKED','evidence_status':'DATA_INSUFFICIENT'})
         raise ValueError('incomplete calendar')
     b=list(v.bars(main))
-    v.native()
+    core=v.native()
+    # R15 uses the trailing range only. Never rank against the future.
+    history=rows[-2520:]
+    vix=[x['vix'] for x in history]
+    spy=[x['close'] for x in history]
+    background=[]
+    for i in range(1261,len(history)+1):
+        _,changes,ranks,ma,_=core.vix_market(vix[i-1260:i],spy[i-1260:i])
+        record=dict(day=history[i-1]['day'],ma200_distance=ma)
+        record.update(zip(('change1','change5','change20'),changes))
+        record.update(zip(('rank252','rank756','rank1260'),ranks))
+        for n in (20,60):
+            prices=spy[i-n-1:i]
+            if all(prices):
+                from decimal import Decimal
+                ret=[float(Decimal(y)/Decimal(x)-1) for x,y in zip(prices,prices[1:])]
+                record['vol'+str(n)]=v.statistics(ret)['vol']
+        background.append(record)
+    table(out/'background.csv',background)
     errors=[]
     for a in work:
         if a['status']=='NOT_TESTED':
@@ -77,6 +99,12 @@ def calculate(out,p,m,rows,experiments):
     table(out/'daily_nav.csv',daily)
     table(out/'events.csv',events)
     table(out/'metrics.csv',metrics)
+    table(out/'cost_comparison.csv',[dict(name=x['name'],period=x['period'],return_net=x['cumulative'],
+          return_C0=ideal['cumulative'],delta=x['cumulative']-ideal['cumulative'],
+          initial_fee=x.get('initial_fee',0),fees=x['fee'],interest=x['interest'],finance=x['finance'],
+          cash_opportunity=x['cash_opportunity'],financing_saved=x['financing_saved'])
+          for x in metrics if x['period'] in ('OOS','locked') and x['name'].count('.')==2
+          for ideal in metrics if ideal['period']==x['period'] and ideal['name']==x['name'][:2]+'C0'+x['name'][4:]])
     names={x['name'] for x in work if x['labels']}
     table(out/'sensitivity.csv',[x for x in metrics if x['name'] in names and x['period']=='OOS'])
     save('bootstrap.json',ci)
@@ -108,17 +136,121 @@ def calculate(out,p,m,rows,experiments):
     for s,g in gates.items():
         lines.extend(['',s+' '+g['evidence_status'],'未满足 '+', '.join(k for k,t in g['checks'].items() if not t['passed'])])
     (out/'report.md').write_text('\n'.join(lines)+'\n',encoding='utf8')
-    hashes={k:digest(encode(value)) for k,value in dict(daily=daily,events=events,metrics=metrics,ci=ci,gates=gates,stress=stress,experiments=work).items()}
+    hashes={k:digest(encode(value)) for k,value in dict(daily=daily,events=events,metrics=metrics,ci=ci,gates=gates,stress=stress,background=background,experiments=work).items()}
     result=digest(encode(hashes))
     save('hashes.json',dict(economic=result,**hashes))
     return result,daily,events,metrics,gates
 
 
+def build_meta(m,experiments):
+    from data.pios_validation_snapshot import ROOT,digest,encode,HASH,RULES
+    import subprocess
+    def git(*args):
+        return subprocess.check_output(['git',*args],cwd=ROOT)
+    files=['analysis/pios_validation.py','scripts/pios_r18.py','data/pios_validation_runs.py',
+           'data/pios_validation_snapshot.py','native/crates/pios-risk/src/r18.rs','native/bindings/python/src/lib.rs']
+    return dict(protocol=HASH,rules=RULES,snapshot=m['snapshot_id'],content=m['content_sha256'],
+                calendar=m['calendar'],level=m['level'],seed=18,schema=1,core='0.28.0',api=1,
+                commit=git('rev-parse','HEAD').decode().strip(),
+                diff=digest(git('diff','HEAD','--',*files)),
+                sources=digest(encode({k:digest((ROOT/k).read_bytes().replace(b'\r\n',b'\n')) for k in files})),
+                experiments=digest(encode(experiments)))
+
+
 def run(snapshot,protocol,output_dir):
     from analysis.pios_validation import matrix
-    from data.pios_validation_snapshot import fresh,HASH
+    from data.pios_validation_snapshot import safe,HASH
+    from data.pios_validation_runs import execute,status
+    from pathlib import Path
+    import uuid
     p,m,rows=inputs(snapshot,protocol)
-    print(calculate(fresh(output_dir),p,m,rows,matrix(p,HASH))[0])
+    experiments=matrix(p,HASH)
+    meta=build_meta(m,experiments)
+    out=safe(output_dir)
+    if out.is_relative_to(Path(snapshot).absolute().parent):
+        raise ValueError('separate output required')
+    f=out/'r18.db'
+    def compute():
+        tmp=out/('attempt-'+uuid.uuid4().hex)
+        tmp.mkdir()
+        result=calculate(tmp,p,m,rows,experiments)
+        for x in tmp.iterdir():
+            dest=safe(out/x.name)
+            if dest.exists():
+                if dest.read_bytes()!=x.read_bytes():
+                    raise ValueError('artifact conflict')
+                continue
+            x.rename(dest)
+        if not any(tmp.iterdir()):
+            tmp.rmdir()
+        return result
+    key=execute(f,meta,compute)
+    print(key,status(f,key)['economic'])
+    return key
+
+
+def show(run_id,research_db):
+    import json
+    from data.pios_validation_runs import status
+    print(json.dumps(status(research_db,run_id),sort_keys=True))
+
+
+def replay(run_id,research_db,output_dir):
+    import json
+    from data.pios_validation_snapshot import fresh,safe,encode
+    from data.pios_validation_runs import status,backup,connection
+    f=safe(research_db)
+    old=status(f,run_id)
+    if not old['economic']:
+        raise ValueError('incomplete run')
+    out=fresh(output_dir)
+    copy=out/'backup/r18.db'
+    restored=out/'restore/r18.db'
+    backup(f,copy)
+    backup(copy,restored)
+    if status(restored,run_id)!=old:
+        raise ValueError('restore mismatch')
+    target=out/'recomputed'
+    key=run(f.parent/'manifest.json',f.parent/'protocol.json',target)
+    other=status(target/'r18.db',key)
+    def contents(db):
+        import hashlib
+        with connection(db) as c:
+            result={}
+            for table in ('observations','decision_events','metrics'):
+                h=hashlib.sha256()
+                for row in c.execute('SELECT payload FROM '+table+' ORDER BY 1'):
+                    h.update(row[0])
+                result[table]=h.hexdigest()
+            return result
+    a=contents(f)
+    b=contents(restored)
+    c=contents(target/'r18.db')
+    same=key==run_id and a==b==c and old['economic']==other['economic'] and old['gates']==other['gates']
+    check=dict(consistent=same,run_id=run_id,original=old['counts'],restored=status(restored,run_id)['counts'],
+               recomputed=other['counts'],economic=other['economic'],tables=a,platform_abs_tol=1e-10)
+    (out/'verification.json').write_bytes(encode(check))
+    print(json.dumps(check))
+    if not same:
+        raise ValueError('replay mismatch')
+
+
+def monitor(run_id,research_db,observations,output_dir):
+    import json
+    from data.pios_validation_snapshot import fresh,safe,encode,unique
+    from data.pios_validation_runs import append,resume
+    from analysis.pios_validation import assess
+    source=safe(observations)
+    if source.suffix!='.json' or not source.name.startswith('observations'):
+        raise ValueError('observations JSON required')
+    request=json.loads(source.read_bytes(),object_pairs_hook=unique)
+    out=fresh(output_dir)
+    if 'revision' in request:
+        result=resume(research_db,run_id,request['revision'],request['rows'],assess)
+    else:
+        result=append(research_db,run_id,request,assess)
+    (out/'monitor.json').write_bytes(encode(result))
+    print(result)
 
 
 def main():
@@ -137,6 +269,9 @@ def main():
             return sub
         command('audit',audit,'cache-db vix-db as-of output-dir').add_argument('--synthetic',action='store_true')
         command('run',run,'snapshot protocol output-dir')
+        command('status',show,'run-id research-db')
+        command('replay',replay,'run-id research-db output-dir')
+        command('monitor',monitor,'run-id research-db observations output-dir')
         args=vars(parser.parse_args())
         args.pop('fn')(**args)
 

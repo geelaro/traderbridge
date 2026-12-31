@@ -247,3 +247,42 @@ def evaluate(p,experiments,paths,complete):
                            robust=sum(positive(x) and x['MDD_reduction_B0']>=0 and x['dCAGR_B0']>=-.02 for x in pairs),
                            ci0=lower('B0'),ci2=lower('B2')))
     return metrics,ci,gates
+
+
+def assess(rows,falsified=False,risk=False):
+    if not rows:
+        return dict(state='REVIEW_REQUIRED',reason='DATA_BLOCKED')
+    if any(x['trade']<0 or x.get('cost',0) is not None and x.get('cost',0)<0 or x.get('nav',1)<=0 for x in rows):
+        return dict(state='REVIEW_REQUIRED',engineering_status='FAIL',reason='invalid NAV or costs')
+    def window(part):
+        def get(k):
+            return [r[k] for r in part]
+        p=statistics(get('p'),get('rf'),get('b0'))
+        b=statistics(get('b0'),get('rf'))
+        c=statistics(get('b2'),get('rf'))
+        return dict(n=len(part),mdd=p['mdd'],sharpe0=delta(p,b),sharpe2=delta(p,c),
+                    cagr0=delta(p,b,'cagr'),cagr2=delta(p,c,'cagr'),excess=delta(p,b,'cumulative'),
+                    turnover=sum(get('turnover')),signals=sum(get('signal')),trades=sum(bool(x) for x in get('trade')),
+                    costs=None if any(x.get('cost') is None for x in part) else sum(get('cost')))
+    windows={str(n):window(rows[-n:]) for n in (63,126,252) if len(rows)>=n}
+    months={}
+    for x in rows:
+        if x['trade']:
+            months.setdefault(x['day'][:7],[]).append(x)
+    costs=[None if any(x.get('cost') is None for x in part) else
+           sum(x['cost'] for x in part)*10000/sum(x['trade'] for x in part) for part in months.values()]
+    breach=any(a is not None and b is not None and a>5 and b>5 for a,b in zip(costs,costs[1:]))
+    state='NOT_ENOUGH_OBSERVATIONS'
+    if len(rows)>=126 and sum(bool(x['trade']) for x in rows)>=5:
+        state='PROSPECTIVE_OBSERVING'
+        recent=[window(rows[-126:-63]),windows['63']]
+        if all(x['sharpe0'] is not None and x['sharpe0']<=0 and x['excess']<=0 for x in recent):
+            state='REVIEW_REQUIRED'
+        y=windows.get('252')
+        if y and (any(y[k] is not None and y[k]<=0 for k in ('sharpe0','sharpe2')) or y['cagr0']<-.02):
+            state='INVALIDATED'
+    if (risk or breach) and state!='INVALIDATED':
+        state='REVIEW_REQUIRED'
+    if falsified:
+        state='INVALIDATED'
+    return dict(state=state,windows=windows,cost_review=breach,monthly_bp=dict(zip(months,costs)),coverage=len(rows))
