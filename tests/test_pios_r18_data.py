@@ -1,0 +1,80 @@
+from data.pios_validation_snapshot import sessions, inspect_rows, latest
+from datetime import datetime, timezone
+
+
+def sample():
+    cal = sessions()
+    spy = {d: (100,101,99,100,1,'test') for d in cal if d >= '2006-12-29'}
+    vix = {d: ('21','2026-12-29T00:00:00+00:00') for d in cal}
+    return cal, spy, vix
+
+
+def test_D01():
+    cal,s,v = sample()
+    rows,m = inspect_rows(s,v,True)
+    assert m['expected']==m['valid']==1260
+    assert rows[-1]['day']=='2026-12-28' and rows[-1260]['day']==list(cal)[-1260]
+
+
+def test_D02():
+    cal,s,v=sample()
+    d=list(cal)[-500]
+    s[d]=(100,101,99,None,1,'test')
+    r,m=inspect_rows(s,v,True)
+    assert m['valid']==1259 and m['expected']==1260 and m['status']=='DATA_INSUFFICIENT'
+    assert r[-500]['day']==d and 'INVALID' in r[-500]['issue']
+
+
+def test_D05():
+    d='2026-12-24'
+    versions=[(d,21,'2026-12-24T19:00:00Z'),(d,15,'2026-12-24T18:00:00-05:00')]
+    assert latest(versions,datetime(2026,12,24,22,tzinfo=timezone.utc))[d][0]==21
+    _,s,v=sample()
+    assert inspect_rows(s,v,True,strict=True)[0][-2]['vix'] is None
+
+
+def test_D06():
+    cal,s,v=sample()
+    gaps=['2009-08-11','2015-04-09']
+    for d in gaps:
+        del s[d]
+    old,m=inspect_rows(s,v,True)
+    for d in gaps:
+        s[d]=(100,101,99,100,1,'test')
+    new,n=inspect_rows(s,v,True)
+    assert m['historical_gaps']==gaps and not n['historical_gaps']
+    assert old!=new and n['repairs'][gaps[0]]['source']=='test'
+    assert not m['full_history_peak_verified']
+
+
+def test_D07():
+    cal,s,v=sample()
+    a,b,c=list(cal)[-3:]
+    s[a]=(0,1,2,3,1,'test')
+    s[b]=(100,101,99,100,-1,'test')
+    s[c]=None
+    s['2026-12-25']=s[a]
+    r,m=inspect_rows(s,v,True)
+    assert all('INVALID' in x['issue'] for x in r[-3:-1])
+    assert 'DUPLICATE' in r[-1]['issue'] and '2026-12-25' in m['wrong_session']
+    assert m['mode']=='PRICE_ONLY' and r[-1]['dividend'] is None
+
+
+def test_D08():
+    cal,s,v=sample()
+    assert '2026-12-25' not in cal and '18:00' in cal['2026-12-24'][1]
+    assert '13:30' in cal['2026-07-01'][0] and '14:30' in cal['2026-12-28'][0]
+    v['2026-12-24']=('19','2026-12-24T19:00:00+00:00')
+    r,_=inspect_rows(s,v,True,strict=True)
+    assert r[-2]['vix']=='19' and r[-2]['next_open']==cal['2026-12-28'][0]
+    assert 'LATE' in r[-3]['issue']
+
+
+def test_D09():
+    cal,s,v=sample()
+    del s['2007-09-04']
+    r,m=inspect_rows(s,v,True)
+    assert r[0]['day'].startswith('1990') and not r[0]['close']
+    a,b,c=m['stress']
+    assert a['warmup_valid']<200 and b['warmup_valid']==200
+    assert all(x['valid']==x['expected'] for x in [a,b,c])

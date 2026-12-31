@@ -43,3 +43,4 @@ frontend/dist/
 
 # Local Codex skills
 /.agents/skills/
+/output/r18/
