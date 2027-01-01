@@ -1,0 +1,114 @@
+"""Run after npm run build with Python Playwright and Chromium. No live API."""
+from pathlib import Path
+import shutil
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+DIST = Path(__file__).resolve().parents[1] / "dist"
+DAY = "2025-01-02"
+STAMP = DAY + "T08:00:00+08:00"
+TEXT = "本周行业订单呈现分化，设备交付与客户验收仍有时间差，需要结合后续公告核对实际需求。" * 4
+REPORT = f"""# 每日观察与午间更新
+
+{TEXT}
+
+## 重点变化
+
+- **需求**：{TEXT}
+- [合成来源](https://example.org) citeref
+
+|板块|变动|趋势|订单|交付|成本|风险|待核实信息|观察条件|下次更新|
+|---|---|---|---|---|---|---|---|---|---|
+|设备|+1.2%|回升|平稳|正常|未变|汇率|{TEXT}|{TEXT}|明天|
+|材料|-0.7%|平稳|下降|正常|未变|库存|期末库存需要核对|下周再看|后天|
+
+{TEXT}
+
+[{'x'*180}](https://example.org)
+
+<script>window.unsafe=true</script>
+"""
+BASE = dict(day=DAY, source="合成样本", event_at=STAMP, acquired_at=STAMP, imported_at=STAMP,
+            digest="0"*64, version=1, slot="08:00", baseline=None)
+NOON = dict(BASE, slot="14:00", baseline=1)
+
+
+def serve(route):
+    url = urlsplit(route.request.url)
+    path = url.path
+    if path == "/research/briefings":
+        route.fulfill(path=DIST / "index.html")
+    elif path.startswith("/assets/"):
+        route.fulfill(path=DIST / "assets" / Path(path).name)
+    elif path.endswith("/briefings"):
+        route.fulfill(json=dict(day=DAY, can_import=False, rows=[BASE, dict(NOON, version=2), NOON]))
+    elif path.endswith("/archive"):
+        item = dict(BASE, published_at=STAMP, message_id="synthetic", capture_version=1,
+                    missing={"event_at":"未知"}, content=REPORT, research_version=None)
+        route.fulfill(json=[item, dict(item, research_version=1)])
+    elif path.endswith("/edition"):
+        version = parse_qs(url.query)["version"][0]
+        route.fulfill(json=dict(content=REPORT + "\n\n版本 " + version))
+    elif path.endswith("/review"):
+        route.fulfill(json=dict(previous=0, selected=None, delta=None, checks=[], fields=[], draft={}))
+    else:
+        route.abort()
+
+
+def measure(body):
+    expect(body.locator("tbody")).to_be_visible()
+    return body.evaluate("""el => {
+      const p = el.querySelector('p'), cell = el.querySelector('td:nth-child(8)');
+      const scroller = el.querySelector('.brief-table');
+      const width = node => Math.round(node.getBoundingClientRect().width);
+      const chars = node => {
+        const s = getComputedStyle(node);
+        return Math.floor((width(node)-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight))/parseFloat(s.fontSize));
+      };
+      return [width(p), chars(p), chars(cell), scroller.scrollWidth > scroller.clientWidth,
+              document.documentElement.scrollWidth <= innerWidth, el.scrollWidth <= el.clientWidth+1];
+    }""")
+
+
+def check(browser, width):
+    page = browser.new_page(viewport=dict(width=width, height=920))
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.route("**/*", serve)
+    page.goto(f"http://localhost/research/briefings?date={DAY}")
+    capture = page.locator(".brief-captures")
+    expect(capture.locator("article")).to_have_count(1)
+    expect(capture.locator(".brief-warning")).to_contain_text("待核验")
+    first = measure(capture.locator(".brief-reading"))
+    expect(capture.locator(".brief-citation")).to_be_visible()
+    assert not page.evaluate("window.unsafe")
+    capture.get_by_role("button", name="原文", exact=True).click()
+    expect(capture.locator("pre")).to_have_text(REPORT)
+    capture.get_by_role("button", name="阅读", exact=True).click()
+    page.locator(".brief-slots button").last.click()
+    page.locator(".brief-actions select").select_option("1")
+    expect(page.locator(".brief-reading")).to_contain_text("版本 1")
+    page.get_by_role("button", name="对照晨报 V1").click()
+    bodies = page.locator(".brief-reading")
+    expect(bodies).to_have_count(2)
+    metrics = [first, measure(bodies.first), measure(bodies.last)]
+    print(width, metrics)
+    for pixels, paragraph, column, scroll, fits, contained in metrics:
+        assert pixels >= min(630, width - 100) and paragraph >= 17
+        assert column >= 12 and scroll and fits and contained
+    table = bodies.last.locator(".brief-table")
+    table.focus()
+    table.press("ArrowRight")
+    page.wait_for_function("document.activeElement.scrollLeft > 0")
+    assert not errors, errors
+    page.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+        for viewport in (1440, 1200, 1024, 768, 390):
+            check(browser, viewport)
+        browser.close()
