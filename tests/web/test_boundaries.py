@@ -24,6 +24,7 @@ def test_only_explicit_non_trading_writes():
         *(("/api/v1/accounts" + action, "POST") for action in account_actions),
         ("/api/v1/config/watchlist", "POST"),
         ("/api/v1/config/briefing-sync", "POST"),
+        ("/api/v1/config/r18", "POST"),
         ("/api/v1/holdings", "POST"),
         ("/api/v1/holdings/correct", "POST"),
         ("/api/v1/holdings/intraday", "POST"),

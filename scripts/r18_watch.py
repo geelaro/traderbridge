@@ -2,10 +2,7 @@
 import argparse
 import json
 import math
-import os
 import time
-from pathlib import Path
-from uuid import uuid4
 
 from utils.bootstrap import setup_runtime
 
@@ -80,41 +77,8 @@ def update(db, key, coverage, attempts, at):
 
 
 def tick(collect, monitor):
-    from data import pit_archive as pit, r18_forward as forward
-    from data import pios_validation_runs as runs, pios_validation_snapshot as snap
-    snap.protocol()
-    folder = Path(os.getenv("TRADERBRIDGE_R18_RUN", "review/final"))
-    check(not folder.anchor and folder.parts and ".." not in folder.parts)
-    db = runs.checked(snap.BASE / folder / "r18.db")
-    with runs.connection(db) as conn:
-        (key,), = conn.execute("SELECT id FROM run LIMIT 2").fetchall()
-        meta = runs.identity(conn, key)
-        check(meta["protocol"] == snap.HASH and meta["rules"] == snap.RULES and meta["level"] == "L1")
-    snap.safe(db.parent / "watch.lock")
-    with runs.writer(snap.safe(db.parent / "watch")):
-        target = snap.safe(db.parent / "watch.json")
-        prior = json.loads(target.read_bytes(), object_pairs_hook=snap.unique) if target.exists() else None
-        if prior:
-            check(prior["run_id"] == key and pit.utc(prior["checked_at"]) <= pit.now())
-        capture = forward.collect_due() if collect else {}
-        at = pit.now()
-        rows, attempts = forward.coverage(at)
-        # Preserve the previous checkpoint if a valid-looking archive lost its tail.
-        if prior and prior["head"]:
-            check(any(event["receipt"] == prior["head"] for event in attempts))
-        report = forward.summary(rows, attempts)
-        state = "OFF"
-        if monitor:
-            try:
-                state = update(db, key, rows, attempts, at)
-            except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, IndexError, RuntimeError):
-                state = "INPUT_BLOCKED"
-        report.update(run_id=key, checked_at=at.isoformat(), monitor=state, collecting=collect,
-                      head=attempts[-1]["receipt"] if attempts else None)
-        temp = snap.safe(db.parent / ("watch-"+uuid4().hex+".tmp"))
-        pit.durable(temp, snap.encode(report))
-        temp.replace(target)
-        return dict(report, capture=capture)
+    from data.r18_forward import checkpoint
+    return checkpoint(collect, update if monitor else None)
 
 
 def main():

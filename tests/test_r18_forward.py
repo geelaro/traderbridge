@@ -35,6 +35,13 @@ def test_close_retry_and_duplicate(monkeypatch, tmp_path):
     clock[0] = "2027-01-04T14:30:00Z"
     assert forward.collect_due() == {}
     assert len(events) == 3
+    clock[0] = "2026-12-31T21:10:00Z"
+    events.clear()
+    assert forward.collect_due(manual=True, allowed=lambda: False) == {}
+    assert forward.collect_due(manual=True) == {"VIX":"STALE"}
+    assert forward.collect_due(manual=True) == {}
+    clock[0] = "2027-01-04T14:30:00Z"
+    assert forward.collect_due(manual=True) == {}
 
 
 @pytest.fixture

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from api.book_setup import local_setup
+from api import r18_scheduler as collector
 from api.dependencies import private_response
 from api.schemas.briefing_settings import Action
 
@@ -21,6 +25,40 @@ def local_owner(request: Request, response: Response):
     private_response(response)
     if not local_setup(request) or getattr(request.state, "dashboard_role", None) != "owner":
         raise HTTPException(403, "请从本机工作台以所有者身份登录")
+
+
+class CollectionAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["enable", "disable", "collect"]
+    revision: str = Field(max_length=32)
+
+
+@router.get("/config/r18", dependencies=[Depends(local_owner)])
+def collection_status(request: Request):
+    try:
+        worker = getattr(request.app.state, "r18", None)
+        return collector.status(bool(worker and not worker[0].is_set()))
+    except Exception:
+        raise HTTPException(503, "无法读取 R18 采集配置") from None
+
+
+@router.post("/config/r18", dependencies=[Depends(local_owner), Depends(actions.require_local)])
+async def collection_action(body: CollectionAction, request: Request):
+    worker = getattr(request.app.state, "r18", None)
+    if body.action != "disable" and (not worker or worker[0].is_set() or not collector.available()):
+        raise HTTPException(409, "当前后端未启动采集服务")
+    try:
+        if body.action == "collect":
+            await run_in_threadpool(collector.execute, worker[0], manual=True, revision=body.revision)
+        else:
+            await run_in_threadpool(collector.configure, body.action == "enable", body.revision)
+            if worker:
+                worker[1].set()
+        return await run_in_threadpool(collection_status, request)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "采集操作未完成，请核对研究库及本机存储") from None
 
 
 @router.get("/config/briefing-sync", dependencies=[Depends(local_owner)])

@@ -1,7 +1,12 @@
 """Receipt-aware collection and read-only coverage for prospective monitoring."""
+import json
+import os
 from datetime import timedelta
+from pathlib import Path
+from uuid import uuid4
 
 from data import pit_archive as pit
+from data import pios_validation_runs as runs, pios_validation_snapshot as snap
 
 FIRST = "2026-12-31"  # previous close for the first post-freeze trading session
 MINUTE = 60_000_000
@@ -13,7 +18,7 @@ def calendar(at):
             if day >= FIRST and bounds[0] < pit.micros(at)}
 
 
-def collect_due():
+def collect_due(*, manual=False, allowed=lambda: True):
     """One attempt per missing symbol per slot. Recover scheduling state from receipts."""
     with pit.collector_lock():
         at = pit.now()
@@ -24,15 +29,16 @@ def collect_due():
         close, deadline = days[day]
         slots = (close + 30*MINUTE, close + 120*MINUTE, deadline - 60*MINUTE)
         due = [s for s in slots if s <= pit.micros(at) < deadline]
-        if not due:
+        if pit.micros(at) >= deadline or (not manual and not due):
             return {}
         view = pit.report(day, day, at)
         attempted = {e["symbol"] for e in view["attempts"]
-                     if pit.micros(pit.utc(e["started_at"])) >= max(due)}
+                     if pit.micros(pit.utc(e["started_at"])) >= (
+                         pit.micros(at) - MINUTE if manual else max(due))}
         result = {}
         for symbol in pit.FEEDS:
             if (not view["coverage"][day][symbol] and symbol not in attempted
-                    and pit.micros(pit.now()) < deadline):
+                    and pit.micros(pit.now()) < deadline and allowed()):
                 result[symbol] = pit.capture(symbol, day)
         return result
 
@@ -60,3 +66,50 @@ def summary(rows, attempts):
         feeds[symbol] = state
     return dict(session=day, expected=len(rows), complete=len(rows)-len(gaps),
                 pairs=sum(r["adjacent_complete"] for r in rows.values()), gaps=gaps[-10:], feeds=feeds)
+
+
+def check(ok):
+    if not ok:
+        raise ValueError("invalid research checkpoint")
+
+
+def research_target():
+    snap.protocol()
+    folder = Path(os.getenv("TRADERBRIDGE_R18_RUN", "review/final"))
+    check(not folder.anchor and folder.parts and ".." not in folder.parts)
+    db = runs.checked(snap.BASE / folder / "r18.db")
+    with runs.connection(db) as conn:
+        (key,), = conn.execute("SELECT id FROM run LIMIT 2").fetchall()
+        meta = runs.identity(conn, key)
+        check(meta["protocol"] == snap.HASH and meta["rules"] == snap.RULES and meta["level"] == "L1")
+    return db, key
+
+
+def checkpoint(collect, monitor=None, *, manual=False, allowed=lambda: True, run_id=None):
+    db, key = research_target()
+    check(run_id is None or run_id == key)
+    snap.safe(db.parent / "watch.lock")
+    with runs.writer(snap.safe(db.parent / "watch")):
+        target = snap.safe(db.parent / "watch.json")
+        prior = json.loads(target.read_bytes(), object_pairs_hook=snap.unique) if target.exists() else None
+        if prior:
+            check(prior["run_id"] == key and pit.utc(prior["checked_at"]) <= pit.now())
+        capture = collect_due(manual=manual, allowed=allowed) if collect else {}
+        at = pit.now()
+        rows, attempts = coverage(at)
+        # Preserve the previous checkpoint if a valid-looking archive lost its tail.
+        if prior and prior["head"]:
+            check(any(event["receipt"] == prior["head"] for event in attempts))
+        report = summary(rows, attempts)
+        state = prior.get("monitor", "OFF") if prior and monitor is None else "OFF"
+        if monitor:
+            try:
+                state = monitor(db, key, rows, attempts, at)
+            except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, IndexError, RuntimeError):
+                state = "INPUT_BLOCKED"
+        report.update(run_id=key, checked_at=at.isoformat(), monitor=state, collecting=collect,
+                      head=attempts[-1]["receipt"] if attempts else None)
+        temp = snap.safe(db.parent / ("watch-"+uuid4().hex+".tmp"))
+        pit.durable(temp, snap.encode(report))
+        temp.replace(target)
+        return dict(report, capture=capture)

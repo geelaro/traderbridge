@@ -1,6 +1,7 @@
 import { useConfiguration, type Config } from "../configuration";
 import Sparkline from "./Sparkline";
 import BriefingSync from "./BriefingSync";
+import R18Collection from "./R18Collection";
 import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { submitLocal, useApiResource } from "../api";
@@ -69,7 +70,7 @@ function WatchEditor({config, entry, close}: {
 export default function SettingsPage({refreshKey,onRetry}:{refreshKey:number;onRetry:()=>void}) {
   const [editing, setEditing] = useState<Entry | null | undefined>();
   const [query,setQuery] = useState("");
-  const [sync,setSync] = useState(false);
+  const [tab,setTab] = useState("list");
   const [selected,setSelected] = useState("");
   const {data,loading,error} = useConfiguration();
   const trends = useApiResource<Record<string,[string,number][]>>("/api/v1/config/watchlist/trends",refreshKey);
@@ -79,13 +80,14 @@ export default function SettingsPage({refreshKey,onRetry}:{refreshKey:number;onR
   const strategy = data?.strategy_names.includes(selected) ? selected : data?.strategy_names[0] ?? "";
   return <main className="main-content">
     <div className="page-title-row"><h1>设置</h1>
-      {!sync && <button className="primary-button" disabled={!data?.revision || loading} onClick={()=>setEditing(null)}><Plus size={16}/>新增标的</button>}
+      {tab==="list" && <button className="primary-button" disabled={!data?.revision || loading} onClick={()=>setEditing(null)}><Plus size={16}/>新增标的</button>}
     </div>
     <nav className="sync-nav" aria-label="设置分类">
-      <button aria-pressed={!sync} onClick={()=>setSync(false)}>观察列表与策略</button>
-      <button aria-pressed={sync} onClick={()=>setSync(true)}>简报同步</button>
+      <button aria-pressed={tab==="list"} onClick={()=>setTab("list")}>观察列表与策略</button>
+      <button aria-pressed={tab==="sync"} onClick={()=>setTab("sync")}>简报同步</button>
+      <button aria-pressed={tab==="r18"} onClick={()=>setTab("r18")}>R18 前瞻采集</button>
     </nav>
-    {sync ? <BriefingSync/> : loading ? <LoadingBlock /> : !data ? <ErrorBlock message={error ?? "配置不可用"} onRetry={onRetry}/> : <>
+    {tab==="r18" ? <R18Collection key={refreshKey}/> : tab==="sync" ? <BriefingSync/> : loading ? <LoadingBlock /> : !data ? <ErrorBlock message={error ?? "配置不可用"} onRetry={onRetry}/> : <>
       <SectionHeader title="观察列表" subtitle={rows.length+" / "+data.watchlist.length}>
         <label className="search-field"><Search size={15}/><input type="search" aria-label="搜索观察列表" placeholder="标的、名称或策略" value={query} onChange={e=>setQuery(e.target.value)}/></label>
       </SectionHeader>

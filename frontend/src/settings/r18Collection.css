@@ -1,0 +1,16 @@
+.r18-settings :is(header button,a,label) { display:inline-flex; align-items:center; gap:8px; }
+.r18-settings a { color:var(--link); font-size:14px; }
+.r18-settings label { font-size:14px; font-weight:600; min-height:44px; cursor:pointer; margin:0; }
+.r18-settings [role=switch] { appearance:none; width:44px; height:26px; margin:0; border-radius:16px; background:var(--muted); padding:3px; cursor:pointer; }
+.r18-settings [role=switch]::before { content:""; display:block; width:20px; height:20px; background:white; border-radius:50%; }
+.r18-settings [role=switch]:checked { background:var(--accent); }
+.r18-settings [role=switch]:checked::before { transform:translateX(18px); }
+.r18-settings [role=switch]:disabled { opacity:.55; cursor:default; }
+.r18-settings :is(input,button,a):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.r18-settings p.r18-problem { color:var(--warning-text); background:var(--warning-bg); padding:10px; }
+.r18-settings footer { margin-top:18px; }
+@media(max-width:500px) {
+  .sync-nav { gap:4px; }
+  .sync-nav button { font-size:13px; min-height:44px; }
+  .r18-settings .sync-summary { padding:12px; flex-direction:row; align-items:center; }
+}
