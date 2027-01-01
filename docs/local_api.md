@@ -469,6 +469,32 @@ pipenv run python scripts/briefing_status.py current.db --destination fixture --
 
 如需后台检查，将正式预检输出的 destination 代号填入 `TRADERBRIDGE_BRIEFING_AUDIT_TARGET` 后重启 API。使用正式研究库对应的代号，勿填群 ID、密钥或测试代号。默认关闭。复用每日归档任务，每轮约一分钟，归档耗时可能延迟检查。每次启动重新读取当天回执，同一进程只在状态改变时记录摘要。关闭每日归档也会关闭该检查。检查不预约、不发消息，回执未知时请人工核对。
 
+#### API 自动投递飞书
+
+默认关闭。启用后会向指定飞书群发送**当日已归档的最新简报全文**或**收盘市场红灯提醒**。只选择获准外发的内容和窗口。自动模式只支持有群 ID 和消息回执的应用渠道，Webhook 仍可手动发送。
+
+1. 在本机项目根目录的 `.env` 配置 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 和 `FEISHU_CHAT_ID`。运行 `pipenv run python scripts/risk_receipt.py`，离线读取当前应用群对应的 `feishu-` 代号。此命令不发送消息，也不验证应用权限。
+2. 确认群、API 数据库及允许外发的内容，在同一文件加入下面两项，替换示例代号。可选 `briefings` 只发简报、`risk` 只发红灯、`both` 两者都发、`off` 关闭。更换群后须重新核实代号。
+3. 重启 API。调度复用每日归档锁，约每分钟检查一次，归档耗时可能延迟发送。API 停机、沙盒模式或 `TRADERBRIDGE_DAILY_ARCHIVE=0` 时不工作。单独配置 `TRADERBRIDGE_BRIEFING_AUDIT_TARGET` 只会核对。暂停发送请设为 `off` 并重启，已发出的请求无法撤回。
+
+```dotenv
+TRADERBRIDGE_FEISHU_AUTO=both
+TRADERBRIDGE_FEISHU_AUTO_TARGET=feishu-替换成上一步的代号
+```
+
+**晨午报**按新加坡时间在 08:00 至 14:00 前、14:00 至当天结束分别检查当前时段。只读 API 主库中已导入的简报，内容晚到可在时段内补发，跨时段不追发。此任务不生成简报，导入时间会影响实际送达时间。午报必须引用同一目标已确认送达的最新晨报。手动和自动发送共用回执，已送达后修订不会再发。
+
+**市场红灯**只检查最近已收盘的美股交易日归档，每个交易日每个目标最多确认一次。仅发送日期、红灯状态与核对提示，不含账户、持仓或交易指令。连续多日红灯按交易日分别提醒。此任务与交易进程的实时告警独立。
+
+**异常恢复**先暂停发送，查看日志并在原窗口核实。认证失败且尚未预约时，下轮可重新检查。预约后超时、进程中断或回执不匹配会保留 `unknown`，重启不会重发。简报按下方投递记录命令核对。风险提醒用以下命令，替换库路径、美股交易日和尝试编号。
+
+```bash
+pipenv run python scripts/risk_receipt.py --db trading_data.db --day 2026-12-31
+pipenv run python scripts/risk_receipt.py --db trading_data.db --day 2026-12-31 --attempt 1 --result delivered
+```
+
+第二条仅在核实后执行，按提示输入唯一回执依据编号。确证未送达才用 `not_delivered`，否则保持未知。登记命令本身不发消息。恢复任务后只重试仍符合时段和条件的记录。切换备份前先核实原窗口和两库的投递记录，避免因缺少历史回执而重发。
+
 #### 晨午报投递前检查
 
 仅在本地演练库执行，下例中的目标为脱敏代号。命令不会发送消息，也不会添加调度任务。

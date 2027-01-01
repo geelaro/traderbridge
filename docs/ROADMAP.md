@@ -4,7 +4,7 @@
 
 [开发计划](pios/pios-v1.md) · [开发计划进度书与验收记录](pios/pios-progress.md) · [投资总览设计稿](pios/pios-dashboard-reference.svg) · [历史工程计划](#历史工程计划)
 
-**2027-01-01 · [V1.0 本地范围已验收 27/28（96.4%）](pios/pios-progress.md#v10-local)。** R13 离线对账与本机恢复通过。当前排期移除本地模型与真实券商 API。飞书手动双报已验证，剩余 [R14A](pios/pios-progress.md#r14) 定时投递及风险提醒实际送达与恢复。
+**2027-01-01 · [V1.0 本地范围已验收 27/28（96.4%）](pios/pios-progress.md#v10-local)。** R13 离线对账与本机恢复通过。当前排期移除本地模型与真实券商 API。飞书手动双报已验证，[定时简报和收盘红灯提醒](local_api.md#api-自动投递飞书)已通过本地测试。剩余 [R14A](pios/pios-progress.md#r14) 真实定时送达与恢复验收。
 
 **PIOS V1.1 后续增量** · [开发计划 R15–R18](pios/pios-v1.md#v11) · [独立验收清单](pios/pios-progress.md#v11-progress)。原 V1.0 发布复核后，依次完善风险贡献、事件与策略档案、连续仓位与执行缓冲区、样本外验证及模拟监控。2026-12-29 [R15](pios/pios-progress.md#r15-acceptance)、[R16](pios/pios-progress.md#r16-acceptance) 与 [R17](pios/pios-progress.md#r17-acceptance) 研究和模拟验收通过，2027-01-01 [R18 工程验收](pios/pios-progress.md#r18-technical)通过。技术交付 4/4，包含长期证据的整轮验收 3/4，真实策略有效性持续跟踪，不改变原 28 项验收口径、持仓专项或原排期。R15 纳入 [VIX 与逆周期仓位管理](pios/pios-v1.md#vix-risk)，R18 验证降杠杆与现金储备规则。
 
