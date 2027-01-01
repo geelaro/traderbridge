@@ -1,3 +1,4 @@
+import ReceiptGaps, {feedLabels, type Coverage} from "../components/ReceiptGaps";
 import {useEffect, useRef, useState} from "react";
 import {ArrowUpRight, CircleCheck, Clock3, Download, RefreshCw} from "lucide-react";
 import {postLocal} from "../api";
@@ -6,16 +7,9 @@ import "./r18Collection.css";
 import R18Review, {type Strategy} from "./R18Review";
 
 type Last = {at:number; manual:boolean; outcome:string; capture:Record<string,string>};
-type Watch = {checked_at:string; session:string|null; feeds:Record<string,string>;
-  expected:number; complete:number; pairs:number; gaps:string[]; monitor:string};
 type State = {enabled:boolean; active:boolean; revision:string; problem:string;
-  running:boolean; watch:Watch|null; last:Last|null; interval:number; next_check:number|null; strategy:Strategy|null};
+  running:boolean; watch:Coverage|null; last:Last|null; interval:number; next_check:number|null; strategy:Strategy|null};
 const path="config/r18";
-const labels:Record<string,string> = {
-  TIMELY:"按时收到", MISSING:"缺失", EARLY:"过早", LATE:"迟到", PENDING:"等待采集",
-  NETWORK_ERROR:"网络异常", HTTP_ERROR:"来源异常", STALE:"行情过旧", INVALID:"格式异常",
-  REDIRECT:"等待来源跳转", OBSERVED:"已收到",
-};
 const outcomes:Record<string,string> = {
   failed:"采集失败，请检查研究库和回执链", unchanged:"没有需要或可以补采的行情",
   stopped:"已停止", partial:"部分来源未能取得有效行情", collected:"已完成采集",
@@ -80,16 +74,16 @@ export default function R18Collection() {
       const code=watch?.feeds[symbol],ok=code==="TIMELY", Icon=ok?CircleCheck:Clock3;
       return <section key={symbol} className="sync-feed">
         <div className="sync-feed-heading"><h3>{symbol}</h3>
-          <span data-state={ok?"complete":"waiting"}><Icon size={16}/>{code?labels[code]??code:"暂无记录"}</span></div>
+          <span data-state={ok?"complete":"waiting"}><Icon size={16}/>{code?feedLabels[code]??code:"暂无记录"}</span></div>
         <p>{name} · {watch?.session??"等待首个交易日"}</p>
       </section>;
     })}</div>
     {watch && <p>最近核对 {stamp(watch.checked_at)}　双源齐全 {watch.complete}/{watch.expected} 日　相邻完整 {watch.pairs} 对</p>}
-    {!!watch?.gaps.length && <p>近期缺口　{watch.gaps.join("、")}</p>}
+    {watch && <ReceiptGaps watch={watch}/>}
     <div aria-live="polite">
       {last && <p className={["failed","partial"].includes(last.outcome)?"r18-problem":""}>
         {stamp(last.at*1000)} · {last.manual?"手动补采":"自动检查"} · {outcomes[last.outcome]}
-        {Object.entries(last.capture).map(([k,v])=>"　"+k+" "+(labels[v]??v))}</p>}
+        {Object.entries(last.capture).map(([k,v])=>"　"+k+" "+(feedLabels[v]??v))}</p>}
       {notice && <p>{notice}</p>}
     </div>
     <footer>

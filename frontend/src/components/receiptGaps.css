@@ -1,0 +1,8 @@
+.receipt-gaps { font-size:14px; font-variant-numeric:tabular-nums; }
+.receipt-gaps summary { padding:12px 0; cursor:pointer; color:var(--link); }
+.receipt-gaps ul { margin:0; padding:0; list-style:none; }
+.receipt-gaps li { padding:12px 0; border-top:1px solid var(--line); }
+.receipt-gaps li > div { display:flex; flex-wrap:wrap; gap:3px 18px; align-items:baseline; }
+.receipt-gaps li b { min-width:9em; font-weight:600; }
+.receipt-gaps li span { font-size:13px; color:var(--muted); }
+.receipt-gaps .gap-source { margin-top:6px; color:var(--warning-text); }

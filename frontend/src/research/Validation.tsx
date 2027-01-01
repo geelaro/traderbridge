@@ -1,3 +1,4 @@
+import ReceiptGaps, {feedLabels, type Coverage} from "../components/ReceiptGaps";
 import {useRef, useState} from "react";
 import {Activity, ArrowRight, CircleAlert, Database, LockKeyhole} from "lucide-react";
 import {CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis} from "recharts";
@@ -39,10 +40,7 @@ type Report = {
   level:"L0"|"L1"; state:string; protocol:string; core:string; side:string;
   snapshot:string; run_id:string; results:Results|null;
   watch_error:boolean;
-  watch:null|{
-    checked_at:string; collecting:boolean; monitor:string; session:string|null;
-    expected:number; complete:number; pairs:number; gaps:string[]; feeds:Record<string,string>;
-  };
+  watch:null|(Coverage & {collecting:boolean});
 };
 const tabs = ["样本外表现","成本压力","验证条件","前瞻监控"];
 const folds = ["F1","F2","F3","F4","F5"];
@@ -197,8 +195,7 @@ function Conditions({results}:{results:Results}) {
 }
 
 const receiptStates:Record<string,string> = {
-  TIMELY:"按时收到", MISSING:"缺失", EARLY:"过早", LATE:"迟到", PENDING:"等待采集",
-  NETWORK_ERROR:"网络异常",HTTP_ERROR:"来源异常",STALE:"行情过旧",INVALID:"格式异常",
+  ...feedLabels,
   WAITING_INPUT:"等待已批准的策略观测", INPUT_BLOCKED:"观测校验失败，保留此前结果", OFF:"未处理策略观测",
   INPUT_BEHIND:"观测尚未覆盖最新收盘日，以下为上次评估",
 };
@@ -215,7 +212,7 @@ function Receipts({report}:{report:Report}) {
           <span>相邻完整 <b>{w.pairs} 对</b></span>
           {Object.entries(w.feeds).map(([symbol,status])=><span key={symbol}>{w.session} · {symbol} <b className={status==="TIMELY"?"v-ok":"v-warn"}>{receiptStates[status]??status}</b></span>)}
         </div>
-        {w.gaps.length>0 && <p>最近未齐日期　{w.gaps.join("、")}</p>}
+        <ReceiptGaps watch={w}/>
         <p>含冻结日收盘基线。仅核对本机接收时间，未认证行情终值或官方首次发布时间。</p>
         <p role="status" className={w.monitor==="INPUT_BLOCKED"?"v-warn":""}>上次观测处理 · {receiptStates[w.monitor]??states[w.monitor]??w.monitor}</p>
       </>}

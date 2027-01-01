@@ -1,4 +1,4 @@
-// Run after npm run build with playwright-core and Microsoft Edge. All requests intercepted.
+// Run after npm run build with playwright-core and Edge or CHROMIUM_PATH. All requests intercepted.
 const {chromium}=require("playwright-core");
 const assert=require("node:assert/strict");
 const path=require("node:path");
@@ -22,6 +22,12 @@ async function verify(browser,width) {
       return route.fulfill({status:503,json:{detail:"模拟状态不可用"}});
     }
     if(url==="/api/v1/config/r18") return route.fulfill({json:{
+      watch:{checked_at:"2027-01-04T22:20:00Z",session:"2027-01-04",complete:0,expected:2,pairs:0,
+        gaps:["2026-12-31","2027-01-04"],feeds:{SPY:"STALE",VIX:"TIMELY"},monitor:"WAITING_INPUT",
+        gap_details:[
+          {day:"2026-12-31",deadline:"2027-01-04T14:30:00Z",missing:{VIX:{status:"MISSING",last_status:null,last_attempt:null}}},
+          {day:"2027-01-04",deadline:"2027-01-05T14:30:00Z",missing:{SPY:{status:"PENDING",last_status:"STALE",last_attempt:"2027-01-04T21:30:00Z"}}},
+        ]},
       enabled:true,active:true,interval:900,revision:"r",strategy:{
         count,run_id:"run",head:count?"new":"",day:count?"2027-01-04":null,side:count?"U":null,
         state:count?"NOT_ENOUGH_OBSERVATIONS":"WAITING_INPUT"},
@@ -49,6 +55,13 @@ async function verify(browser,width) {
   await page.getByText("模拟状态不可用").waitFor();
   await button("重试").click();
   await page.getByText("等待首日观测").waitFor();
+  const gaps=page.locator(".receipt-gaps");
+  await gaps.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await gaps.locator("li").first().waitFor();
+  assert.match(await gaps.locator("li").first().innerText(),/SPY.*等待采集[\s\S]*行情过旧/);
+  assert.match(await gaps.locator("li").last().innerText(),/已截止[\s\S]*VIX[\s\S]*尚无采集尝试/);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const toggle=page.locator(".r18-review summary");
   await toggle.focus();
   await page.keyboard.press("Enter");
@@ -76,7 +89,7 @@ async function verify(browser,width) {
 }
 
 (async()=>{
-  const browser=await chromium.launch({channel:"msedge"});
+  const browser=await chromium.launch(process.env.CHROMIUM_PATH ? {executablePath:process.env.CHROMIUM_PATH} : {channel:"msedge"});
   try {
     for(const width of [1440,768,390,320]) await verify(browser,width);
   } finally {await browser.close()}
