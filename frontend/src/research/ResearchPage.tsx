@@ -20,6 +20,7 @@ const PortfolioResearch = loadView(() => import("./PortfolioResearch"));
 const Execution = loadView(() => import("./Execution"));
 const Coverage = loadView(() => import("./Coverage"));
 const Studies = loadView(() => import("./Studies"));
+const Validation = loadView(() => import("./Validation"));
 const Company = loadView(() => import("./Company"));
 const Evidence = loadView(() => import("./Evidence"));
 
@@ -33,6 +34,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
     ["/research/coverage",Coverage],
     ["/research/company",Company],
     ["/research/studies",Studies],
+    ["/research/r18",Validation],
     ["/research/opportunities",Opportunities],
     ["/research/execution",Execution],
     ["/research/reviews",ReviewPage],

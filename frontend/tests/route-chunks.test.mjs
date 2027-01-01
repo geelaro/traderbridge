@@ -41,7 +41,7 @@ test("research loads independent views only when selected", () => {
   const views = [
     "ResearchCatalog", "Briefings", "Evidence", "Coverage", "Company", "Opportunities",
     "Execution", "OpportunityReviews", "PortfolioResearch", "SignalHistory", "ForwardReturns",
-    "Analog", "DecisionCards", "Brinson", "Factors", "MonteCarlo",
+    "Analog", "DecisionCards", "Brinson", "Factors", "MonteCarlo", "Validation",
   ];
   checkRoutes("src/research/ResearchPage.tsx", views.map(name => `src/research/${name}.tsx`));
   const catalog = staticFiles(["index.html", "src/research/ResearchPage.tsx", "src/research/ResearchCatalog.tsx"]);

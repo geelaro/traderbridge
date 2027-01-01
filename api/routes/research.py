@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.dependencies import get_cache, get_config, get_provider
 from api.routes import decision_cards, research_records
+from api.schemas.research_validation import Side, ValidationReport
+from api.services.research_validation import InvalidReport, read_report
 from api.schemas.research import (
     ResearchCatalog,
     SingleBacktestResponse,
@@ -43,6 +45,15 @@ from strategy import STRATEGY_MAP
 router = APIRouter()
 router.include_router(research_records.router)
 router.include_router(decision_cards.router)
+
+
+@router.get("/research/r18")
+def validation_report(response: Response, side: Side = "U") -> ValidationReport | None:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return read_report(side)
+    except InvalidReport:
+        raise HTTPException(503, "研究报告不完整或与冻结协议不符，请核对离线研究库。") from None
 
 
 @router.get("/research/catalog", response_model=ResearchCatalog)

@@ -23,6 +23,7 @@ const groups: {name: string; links: Link[]}[] = [
     {path: "/research/catalog", title: "研究目录", icon: LibraryBig, nested: true},
     {path: "/research/briefings", title: "每日简报", icon: Newspaper, nested: true},
     {path: "/research/studies", title: "策略与事件", icon: ClipboardCheck, nested: true},
+    {path: "/research/r18", title: "样本外验证", icon: ChartNoAxesCombined, nested: true},
     {path: "/research/company", title: "公司深研", icon: Building2, nested: true},
     {path: "/research/opportunities", title: "机会池", icon: Compass, nested: true},
   ]},
