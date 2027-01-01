@@ -1,10 +1,47 @@
 """Public projection of a frozen R18 run. No observations from live accounts."""
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, FiniteFloat
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 Side = Literal["U", "L"]
+Micros = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,26})$")]
+
+
+class ObservationRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    day: str = Field(max_length=10)
+    signal_at: str = Field(max_length=40)
+    observed: str = Field(max_length=40)
+    source: str = Field(min_length=1, max_length=200)
+    nav: Micros
+    trade: Micros
+    cost: Micros | None
+    new_debt: Micros
+    gross_bp: int = Field(ge=0, le=2147483647)
+    p: FiniteFloat
+    b0: FiniteFloat
+    b2: FiniteFloat
+    rf: FiniteFloat
+    turnover: FiniteFloat
+    signal: bool
+
+
+class ObservationPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    run_id: str = Field(max_length=64)
+    revision: str = Field(max_length=32)
+    head: str = Field(max_length=64)
+    side: Side
+    row: ObservationRow
+    risk: bool
+    falsified: bool
+
+
+class ObservationConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    token: str = Field(min_length=1, max_length=100)
+    verified: bool
 
 
 class Metric(BaseModel):

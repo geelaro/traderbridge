@@ -1,4 +1,4 @@
-"""Opt-in public PIT collection. Never consume strategy approvals from the dashboard."""
+"""Opt-in PIT collection and verification of already confirmed research events."""
 import asyncio
 import json
 import logging
@@ -58,13 +58,19 @@ def available():
 
 
 def status(active):
-    from data.r18_forward import research_target
+    from data.r18_forward import latest, research_target
     cfg = settings()
     problem = ""
     key = None
     receipt = None
+    strategy = None
     try:
         db, key = research_target()
+        head, prior, result = latest(db)
+        rows = prior["rows"]
+        strategy = dict(run_id=key, head=head, count=len(rows), side=prior.get("side"),
+                        day=rows[-1]["day"] if rows else None,
+                        state=result.get("state", "WAITING_INPUT"))
         file = snap.safe(db.parent / "watch.json")
         if file.exists():
             row = json.loads(file.read_bytes(), object_pairs_hook=snap.unique)
@@ -79,7 +85,7 @@ def status(active):
     if not available():
         problem = "当前为隔离环境，采集已停用。"
     return dict(enabled=enabled, active=active and available(), revision=cfg.get("revision",""),
-                problem=problem, watch=receipt, interval=INTERVAL,
+                problem=problem, watch=receipt, strategy=strategy, interval=INTERVAL,
                 next_check=next_check(cfg) if enabled and active and not problem else None,
                 running=cfg.get("started",0) > time.time()-RUNNING_TIMEOUT,
                 last=cfg.get("last") if cfg.get("run")==key else None)
@@ -101,7 +107,7 @@ def configure(enabled, revision):
 
 
 def execute(stop, *, manual=False, revision=None):
-    from data.r18_forward import checkpoint, research_target
+    from data.r18_forward import checkpoint, research_target, monitor_approved
     if not available() or stop.is_set():
         return
     # A separate OS-released lease keeps configuration changes responsive during HTTP.
@@ -132,7 +138,8 @@ def execute(stop, *, manual=False, revision=None):
         outcome = "failed"
         captured = {}
         try:
-            report = checkpoint(True, manual=manual, allowed=allowed, run_id=key)
+            report = checkpoint(True, monitor=None if manual else monitor_approved,
+                                manual=manual, allowed=allowed, run_id=key)
             captured = report["capture"]
             if not allowed():
                 outcome = "stopped"

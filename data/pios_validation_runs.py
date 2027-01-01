@@ -157,7 +157,7 @@ def validate(rows,synthetic):
             raise ValueError('late or unverified')
 
 
-def append(path,key,request,assess,*,revision=None):
+def append(path,key,request,assess,*,revision=None,expected_head=None):
     f=checked(path)
     if not f.is_file():
         raise ValueError('existing research run required')
@@ -168,6 +168,10 @@ def append(path,key,request,assess,*,revision=None):
             raise ValueError('scope mismatch')
         raw=encode(dict(request,revision=revision))
         rid=digest(raw)
+        if expected_head is not None:
+            head=c.execute('SELECT request FROM status_events ORDER BY seq DESC LIMIT 1').fetchone()
+            if (head[0] if head else '') != expected_head:
+                raise ValueError('observation preview expired')
         old=c.execute('SELECT result FROM status_events WHERE request=?',(rid,)).fetchone()
         if old:
             # A stale retry must never resurrect a previous observing state.

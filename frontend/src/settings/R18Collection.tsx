@@ -3,12 +3,13 @@ import {ArrowUpRight, CircleCheck, Clock3, Download, RefreshCw} from "lucide-rea
 import {postLocal} from "../api";
 import {ErrorBlock, LoadingBlock} from "../components/Shared";
 import "./r18Collection.css";
+import R18Review, {type Strategy} from "./R18Review";
 
 type Last = {at:number; manual:boolean; outcome:string; capture:Record<string,string>};
 type Watch = {checked_at:string; session:string|null; feeds:Record<string,string>;
-  expected:number; complete:number; pairs:number; gaps:string[]};
+  expected:number; complete:number; pairs:number; gaps:string[]; monitor:string};
 type State = {enabled:boolean; active:boolean; revision:string; problem:string;
-  running:boolean; watch:Watch|null; last:Last|null; interval:number; next_check:number|null};
+  running:boolean; watch:Watch|null; last:Last|null; interval:number; next_check:number|null; strategy:Strategy|null};
 const path="config/r18";
 const labels:Record<string,string> = {
   TIMELY:"按时收到", MISSING:"缺失", EARLY:"过早", LATE:"迟到", PENDING:"等待采集",
@@ -64,7 +65,7 @@ export default function R18Collection() {
     <header><h2>R18 前瞻行情采集</h2>
       <button onClick={refresh} disabled={!!busy}><RefreshCw size={15}/>刷新状态</button>
     </header>
-    <p>采集 Cboe VIX 和 Yahoo SPY 的收盘行情，保存至独立研究档案。此开关不导入策略观测，不连接券商。</p>
+    <p>采集 Cboe VIX 和 Yahoo SPY 的收盘行情，保存至独立研究档案。后台只核对已确认的观测，不连接券商。</p>
     {error && <ErrorBlock message={error} onRetry={refresh}/>}
     {problem && <p className="r18-problem" role="alert">{problem}</p>}
     <div className="sync-summary">
@@ -97,5 +98,8 @@ export default function R18Collection() {
       <a href="/research/r18">查看样本外验证 <ArrowUpRight size={15}/></a>
     </footer>
     <p>手动补采仅检查最近已收盘且尚未到下次开盘的交易日。同一来源一分钟内不重复请求，已错过的时点保留缺口。</p>
+    {data.strategy&&<R18Review key={data.strategy.run_id+data.strategy.head+data.revision}
+      strategy={data.strategy} revision={data.revision} blocked={blocked||!!busy}
+      monitor={watch?.monitor} refresh={refresh}/>}
   </section>;
 }

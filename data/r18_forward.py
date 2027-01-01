@@ -1,5 +1,6 @@
 """Receipt-aware collection and read-only coverage for prospective monitoring."""
 import json
+import math
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -114,3 +115,93 @@ def checkpoint(collect, monitor=None, *, manual=False, allowed=lambda: True, run
         pit.durable(temp, snap.encode(report))
         temp.replace(target)
         return dict(report, capture=capture)
+
+
+def observations(request, key, coverage, attempts, at):
+    check(request["run_id"] == key and request["synthetic"] is False and request["side"] in ("U", "L"))
+    check(set(request) <= {"run_id", "synthetic", "side", "rows", "risk", "falsified"})
+    check(all(type(request.get(k, False)) is bool for k in ("risk", "falsified")))
+    rows = request["rows"]
+    check(isinstance(rows, list) and rows and all(isinstance(row, dict) for row in rows))
+    days = list(coverage)
+    check([r["day"] for r in rows] == days[1:1+len(rows)])
+    runs.validate(rows, False)
+    # Reconstruct what was observable at each historical decision and measurement.
+    # Never substitute a later correction for an earlier version.
+    by_day = {}
+    for event in attempts:
+        if event["status"] == "OBSERVED":
+            by_day.setdefault(event["session_date"], []).append(event)
+    bounds = pit.grid(days[0], days[len(rows)])
+    bound = []
+    for i, row in enumerate(rows):
+        check(set(row) <= {"day", "p", "b0", "b2", "rf", "trade", "cost", "turnover", "signal",
+                           "nav", "gross_bp", "new_debt", "approval", "price_valid", "source",
+                           "observed", "signal_at"})
+        check(isinstance(row["source"], str) and row["source"].strip() and row["source"].lower().strip() != "test")
+        check(type(row["signal"]) is bool and row["nav"] > 0)
+        check(all(type(row[k]) is int and 0 <= row[k] <= 10**26 for k in ("nav","trade","new_debt")))
+        cost = row.get("cost")
+        check(cost is None or (type(cost) is int and 0 <= cost <= 10**26 and (row["trade"] or not cost)))
+        check(all(type(row[k]) in (int, float) and math.isfinite(row[k]) for k in ("p","b0","b2","rf","turnover")))
+        check(row["turnover"] >= 0 and all(row[k] > -1 for k in ("p","b0","b2","rf")))
+        check(coverage[row["day"]]["adjacent_complete"] and pit.utc(row["observed"]) <= at)
+        references = {}
+        for day, field in ((days[i], "signal_at"), (days[i+1], "observed")):
+            events = by_day.get(day, [])
+            candidates = [(0, int(e["symbol"] == "SPY"),
+                           *(pit.micros(pit.utc(e[k])) for k in
+                             ("started_at","received_at","validated_at","committed_at"))) for e in events]
+            vix, spy, _, _ = pit.select({day: bounds[day]}, candidates, pit.utc(row[field]))[0]
+            check(vix is not None and spy is not None)
+            references[field] = {"VIX": events[vix]["receipt"], "SPY": events[spy]["receipt"]}
+        bound.append(dict(row, pit_receipts=references))
+    return dict(request, rows=bound)
+
+
+def latest(db):
+    """A head token also protects previews against concurrent CLI appends."""
+    with runs.connection(db) as conn:
+        event = conn.execute(
+            "SELECT request,input,result FROM status_events ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+    if not event:
+        return "", {"rows": []}, {}
+    head, raw, result = event
+    check(snap.digest(raw) == head)
+    return head, json.loads(raw), json.loads(result)
+
+
+def observation_state(result, rows, coverage):
+    if (result["state"] in ("NOT_ENOUGH_OBSERVATIONS", "PROSPECTIVE_OBSERVING")
+            and len(rows) < len(coverage) - 1):
+        return "INPUT_BEHIND"
+    return result["state"]
+
+
+def unbound(rows):
+    return [{k: v for k, v in item.items() if k != "pit_receipts"} for item in rows]
+
+
+def monitor_approved(db, key, coverage, attempts, at):
+    # Recheck immutable receipts. Never infer strategy returns or accept files from disk.
+    head, prior, result = latest(db)
+    if not head:
+        return "WAITING_INPUT"
+    request = {k: prior[k] for k in ("run_id", "synthetic", "side")}
+    request["rows"] = unbound(prior["rows"])
+    check(observations(request, key, coverage, attempts, at)["rows"] == prior["rows"])
+    return observation_state(result, prior["rows"], coverage)
+
+
+def candidate(db, key, coverage, attempts, at, side, row, risk, falsified):
+    head, prior, result = latest(db)
+    check(result.get("state") not in ("REVIEW_REQUIRED", "INVALIDATED"))
+    check(prior.get("side", side) == side)
+    check(not head or (prior["run_id"] == key and prior["synthetic"] is False))
+    prefix = unbound(prior["rows"])
+    request = dict(run_id=key, synthetic=False, side=side, rows=prefix + [row],
+                   risk=risk, falsified=falsified)
+    payload = observations(request, key, coverage, attempts, at)
+    check(payload["rows"][:-1] == prior["rows"])
+    return head, payload

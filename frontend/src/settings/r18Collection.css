@@ -9,6 +9,24 @@
 .r18-settings :is(input,button,a):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .r18-settings p.r18-problem { color:var(--warning-text); background:var(--warning-bg); padding:10px; }
 .r18-settings footer { margin-top:18px; }
+.r18-review { margin-top:24px; border-top:1px solid var(--line); padding:20px 0 32px; }
+.r18-review strong { font-size:14px; }
+.r18-review strong[role=status] { color:var(--ink); }
+.r18-review strong:is([data-state=INPUT_BEHIND],[data-state=REVIEW_REQUIRED]) { color:var(--warning-text); }
+.r18-review strong:is([data-state=INVALIDATED],[data-state=INPUT_BLOCKED]) { color:var(--red); }
+.r18-review summary { cursor:pointer; color:var(--link); font-size:14px; padding:12px 0; }
+.r18-review .r18-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.r18-settings .r18-review fieldset label { display:grid; gap:6px; font-weight:500; cursor:default; }
+.r18-review select { width:100%; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:9px; margin-bottom:14px; }
+.r18-review .r18-flags { display:flex; flex-wrap:wrap; gap:4px 18px; margin-top:12px; }
+.r18-settings .r18-review .r18-flags label { display:flex; cursor:pointer; }
+.r18-review input[type=checkbox] { flex:none; width:17px; height:17px; accent-color:var(--accent); }
+.r18-review .r18-check { line-height:1.6; }
+.r18-review fieldset:disabled :is(input,select) { opacity:1; -webkit-text-fill-color:currentColor; background:var(--wash); }
+@media(max-width:640px) {
+  .r18-review .r18-fields { grid-template-columns:minmax(0,1fr); }
+  .r18-review select,.r18-settings .r18-review input:not([type=checkbox]) { font-size:16px; min-height:44px; }
+}
 @media(max-width:500px) {
   .sync-nav { gap:4px; }
   .sync-nav button { font-size:13px; min-height:44px; }

@@ -128,3 +128,111 @@ def test_preserves_observation_status_and_rejects_run_change(local, monkeypatch)
     scheduler.poll(Event())
     assert not (snap.BASE/"other/watch.json").exists()
     assert scheduler.settings()["last"]["outcome"] == "failed"
+
+
+@pytest.fixture
+def draft(local, monkeypatch):
+    from datetime import datetime
+    import exchange_calendars as xc
+    from data import pit_archive as pit
+
+    at = pit.utc("2027-01-04T23:00:00Z")
+    monkeypatch.setattr(pit, "now", lambda: at)
+    monkeypatch.setattr(runs, "datetime", type("Clock", (datetime,), {"now": lambda tz: at}))
+    events = []
+    days = ["2026-12-31", "2027-01-04"]
+    for day in days:
+        stamp = day + "T21:15:00Z"
+        for symbol in pit.FEEDS:
+            events.append(dict(symbol=symbol, session_date=day, status="OBSERVED",
+                               receipt=str(len(events)), calendar="XNYS "+xc.__version__,
+                               started_at=stamp, received_at=stamp, validated_at=stamp, committed_at=stamp))
+    monkeypatch.setattr(forward, "coverage", lambda at: (
+        {d: dict(VIX=True, SPY=True, adjacent_complete=True,
+                 status={s:"TIMELY" for s in pit.FEEDS}) for d in days}, events))
+    row = dict(day=days[1], p=.001, b0=.002, b2=.001, rf=0, nav="9007199254740993",
+               trade="0", cost=None, turnover=0, signal=False, gross_bp=10000, new_debt="0",
+               source="isolated fixture", signal_at="2026-12-31T22:00:00Z",
+               observed="2027-01-04T22:00:00Z")
+    return dict(run_id=forward.research_target()[1], revision="", side="U", head="",
+                row=row, risk=False, falsified=False), events
+
+
+def test_web_observation_single_use_and_background(local, draft):
+    body, events = draft
+    db, _ = forward.research_target()
+    def preview():
+        response = local.post(URL+"/preview", json=body)
+        assert response.status_code == 200, response.text
+        assert response.json()["receipts"]["observed"]["VIX"] == "2"
+        return dict(token=response.json()["token"], verified=True)
+    first, stale = preview(), preview()
+    assert not forward.latest(db)[0]
+    assert local.post(URL+"/confirm", json=dict(first, verified=False)).status_code == 422
+    local.auth = READER
+    assert local.post(URL+"/preview", json=body).status_code == 403
+    assert local.post(URL+"/confirm", json=first).status_code == 403
+    local.auth = OWNER
+    assert local.post(URL+"/confirm", json=first).json()["monitor"] == "NOT_ENOUGH_OBSERVATIONS"
+    for retry in (first, stale):
+        assert local.post(URL+"/confirm", json=retry).status_code == 409
+    assert local.get(URL).json()["watch"]["monitor"] == "NOT_ENOUGH_OBSERVATIONS"
+    head, prior, _ = forward.latest(db)
+    assert prior["rows"][0]["nav"] == 9007199254740993 and prior["confirmed_at"]
+    assert local.get(URL).json()["strategy"]["count"] == 1
+    scheduler.configure(True, "")
+    scheduler.poll(Event())
+    assert local.get(URL).json()["watch"]["monitor"] == "NOT_ENOUGH_OBSERVATIONS"
+    events[0]["receipt"] = "changed"
+    scheduler.change(lambda cfg: cfg.update(due=0))
+    scheduler.poll(Event())
+    assert local.get(URL).json()["watch"]["monitor"] == "INPUT_BLOCKED"
+    assert forward.latest(db)[0] == head
+
+
+def test_web_observation_stale_and_denied(local, draft, monkeypatch):
+    body, events = draft
+    url = URL+"/preview"
+    for field, value in (("nav", 1.5), ("signal_at", "2027-01-04T16:00:00Z"), ("approval", True)):
+        assert local.post(url, json=dict(body, row=dict(body["row"], **{field:value}))).status_code == 422
+    assert local.post(url, json=body, headers={"Forwarded":"for=remote"}).status_code == 403
+    token = local.post(url, json=body).json()["token"]
+    events[0]["receipt"] = "changed"
+    assert local.post(URL+"/confirm", json=dict(token=token, verified=True)).status_code == 409
+    token = local.post(url, json=body).json()["token"]
+    scheduler.configure(False, "")
+    assert local.post(URL+"/confirm", json=dict(token=token, verified=True)).status_code == 409
+    monkeypatch.setenv("TRADERBRIDGE_SANDBOX","1")
+    assert local.post(url, json=body).status_code == 409
+    assert not forward.latest(forward.research_target()[0])[0]
+
+
+def test_web_appends_one_day_and_stops_on_risk(local, draft, monkeypatch):
+    from datetime import datetime
+    from data import pit_archive as pit
+    body, events = draft
+    preview = URL+"/preview"
+
+    def approve():
+        token = local.post(preview, json=body).json()["token"]
+        return local.post(URL+"/confirm", json=dict(token=token, verified=True)).json()["monitor"]
+
+    assert approve() == "NOT_ENOUGH_OBSERVATIONS"
+    body["head"] = local.get(URL).json()["strategy"]["head"]
+    at = pit.utc("2027-01-05T23:00:00Z")
+    monkeypatch.setattr(pit, "now", lambda: at)
+    monkeypatch.setattr(runs, "datetime", type("Clock", (datetime,), {"now": lambda tz: at}))
+    coverage, _ = forward.coverage(at)
+    coverage["2027-01-05"] = coverage["2027-01-04"]
+    monkeypatch.setattr(forward, "coverage", lambda at: (coverage, events))
+    stamp = "2027-01-05T21:15:00Z"
+    for event in events[2:]:
+        events.append(dict(event, session_date="2027-01-05", receipt=str(len(events)),
+                           started_at=stamp, received_at=stamp, validated_at=stamp, committed_at=stamp))
+    assert forward.checkpoint(False, forward.monitor_approved)["monitor"] == "INPUT_BEHIND"
+    body["row"].update(day="2027-01-05", signal_at=body["row"]["observed"], observed="2027-01-05T22:00:00Z")
+    assert local.post(preview, json=dict(body, side="L")).status_code == 422
+    body["risk"] = True
+    assert approve() == "REVIEW_REQUIRED"
+    assert forward.checkpoint(False, forward.monitor_approved)["monitor"] == "REVIEW_REQUIRED"
+    assert local.get(URL).json()["strategy"]["count"] == 2

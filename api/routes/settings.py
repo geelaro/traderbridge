@@ -15,6 +15,8 @@ from api.schemas.briefing_settings import Action
 
 from api.dependencies import get_cache, get_config
 from api.schemas.settings import ConfigurationResponse
+from api.schemas.research_validation import ObservationConfirm, ObservationPreview
+from api.services import r18_review
 from api.services import local_actions as actions
 from strategy import STRATEGY_MAP
 
@@ -59,6 +61,35 @@ async def collection_action(body: CollectionAction, request: Request):
         raise
     except Exception:
         raise HTTPException(503, "采集操作未完成，请核对研究库及本机存储") from None
+
+
+_review_access = [Depends(local_owner), Depends(actions.require_local)]
+
+
+@router.post("/config/r18/preview", dependencies=_review_access)
+def preview_observation(body: ObservationPreview):
+    try:
+        return r18_review.preview(body)
+    except HTTPException:
+        raise
+    except (ValueError, TypeError, KeyError, IndexError, ArithmeticError):
+        raise HTTPException(422, "请核对连续交易日、情景、金额、信号与观测时间及双源回执") from None
+    except Exception:
+        raise HTTPException(503, "无法预览，请检查研究库和行情档案") from None
+
+
+@router.post("/config/r18/confirm", dependencies=_review_access)
+def confirm_observation(body: ObservationConfirm):
+    if not body.verified:
+        raise HTTPException(422, "请先核实观测来源、价格与批准信息")
+    try:
+        return r18_review.confirm(body.token)
+    except HTTPException:
+        raise
+    except ValueError:
+        raise HTTPException(409, "研究版本或时点档案已变化，请重新预览") from None
+    except Exception:
+        raise HTTPException(503, "确认结果未知，请刷新核对已确认日期") from None
 
 
 @router.get("/config/briefing-sync", dependencies=[Depends(local_owner)])
