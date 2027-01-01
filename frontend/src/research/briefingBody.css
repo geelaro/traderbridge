@@ -1,24 +1,26 @@
 .brief-body {margin-top:14px;border-top:1px solid var(--line);padding-top:14px;min-width:0}
 .brief-mode {display:flex;justify-content:flex-end;gap:6px;margin-bottom:12px}
 .briefings .brief-mode button {font-size:14px;min-width:64px;min-height:36px;padding:4px 14px}
-.brief-body .brief-reading {max-width:780px;margin:0 auto 20px;line-height:1.8;font-size:16px;overflow-wrap:anywhere}
-.brief-body .brief-reading p {font-size:inherit;color:inherit;line-height:inherit;margin:10px 0}
-.brief-reading :is(h4,h5,h6) {margin:24px 0 10px;font-size:17px;line-height:1.45;font-weight:650}
-.brief-reading .brief-highlight {margin:0 0 18px;font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
+.brief-body .brief-reading {margin:0 0 20px;line-height:1.8;font-size:16px;overflow-wrap:anywhere}
+.brief-body .brief-reading > :not(.brief-table,.brief-plot) {max-width:49rem;margin-inline:auto}
+.brief-body .brief-reading p {font-size:inherit;color:inherit;line-height:inherit;margin-block:12px}
+.brief-reading :is(h4,h5,h6) {margin-block:24px 10px;font-size:17px;line-height:1.45;font-weight:650}
+.brief-reading .brief-highlight {margin-block:0 18px;font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
 .brief-reading .brief-highlight:first-child {font-size:clamp(22px,2vw,28px);margin-bottom:14px}
-.brief-reading .brief-section {font-size:20px;color:var(--link);margin-top:32px}
-.brief-reading :is(ul,ol) {padding-inline-start:1.5em;margin:10px 0}
+.brief-reading .brief-section {font-size:21px;color:var(--ink);margin-top:28px}
+.brief-reading :is(ul,ol) {padding-inline-start:1.5em;margin-block:12px}
 .brief-reading li {margin:4px 0}
-.brief-reading hr {border:0;border-top:1px solid var(--line);margin:24px 0}
-.brief-reading blockquote {border-left:3px solid var(--accent);padding:4px 16px;margin:16px 0;background:var(--wash)}
+.brief-reading hr {border:0;border-top:1px solid var(--line);margin-block:24px}
+.brief-reading blockquote {border-left:3px solid var(--accent);padding:4px 16px;margin-block:16px;background:var(--wash)}
 .brief-reading a {color:var(--link);text-underline-offset:3px;text-decoration:underline}
 .brief-reading :is(a,.brief-table):focus-visible {outline:2px solid var(--accent);outline-offset:3px}
 .brief-reading .brief-citation {font-size:12px;white-space:nowrap;color:var(--warning-text)}
 .brief-reading code {background:var(--wash);font-size:.9em;white-space:pre-wrap}
 .brief-reading pre {margin:12px 0;padding:12px;border:none;background:var(--wash)}
-.brief-table {max-width:100%;overflow-x:auto;margin:16px 0;border:1px solid var(--line);border-radius:6px}
-.brief-reading table {border-collapse:collapse;width:100%;font-size:14px;line-height:1.6;font-variant-numeric:tabular-nums}
-.brief-reading :is(th,td) {padding:10px 12px;text-align:left;vertical-align:top;white-space:normal;min-width:6em;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+/* Reserve natural space for prose columns, keeping overflow inside the focusable region. */
+.brief-table {width:fit-content;min-width:min(100%,49rem);max-width:100%;overflow-x:auto;margin:18px auto;border:1px solid var(--line);border-radius:6px}
+.brief-reading table {border-collapse:collapse;width:max-content;min-width:100%;font-size:14px;line-height:1.6;font-variant-numeric:tabular-nums}
+.brief-reading :is(th,td) {padding:10px 12px;text-align:left;vertical-align:top;white-space:normal;min-width:6em;max-width:22em;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
 .brief-reading th {background:var(--wash);color:var(--ink);font-weight:600}
 .brief-reading tr:last-child td {border-bottom:0}
 .brief-bars {margin:20px 0;padding:14px 16px;background:var(--wash);border-radius:8px;font-size:14px;font-variant-numeric:tabular-nums}
