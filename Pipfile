@@ -24,6 +24,8 @@ tomlkit = "*"
 exchange-calendars = "*"
 statsmodels = "*"
 fastapi = "*"
+# Remove this bound once FastAPI stops importing opentelemetry._logs (deprecated in 1.46).
+opentelemetry-api = ">=1.45.3,<1.46"
 uvicorn = "*"
 requests = "*"
 # Starlette TestClient is also used by the in-process briefing receiver on Python 3.10.
