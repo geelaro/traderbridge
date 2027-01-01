@@ -95,7 +95,7 @@ def _matches(item, meta):
                             and meta["baseline_sha256"] in (None, baseline["content_sha256"]))
 
 
-def history(path, day):
+def history(path, day, *, include_repeats=False):
     with _transaction(path) as db:
         if not _exists(db, "briefing_captures"):
             return []
@@ -109,8 +109,8 @@ def history(path, day):
                     key = row["slot"], meta["source"], meta["message_id"], row["digest"]
                     links.setdefault(key, []).append((meta, row["version"]))
         result = []
-        for row in db.execute("""SELECT * FROM briefing_captures WHERE day=? AND original=capture_version
-                                 ORDER BY slot,capture_version DESC""", (day,)):
+        for row in db.execute("""SELECT * FROM briefing_captures WHERE day=? AND (? OR original=capture_version)
+                                 ORDER BY slot,capture_version DESC""", (day, include_repeats)):
             item = _read(row)
             key = row["slot"], item["source"], item["message_id"], row["digest"]
             match = next((version for meta, version in links.get(key, [])

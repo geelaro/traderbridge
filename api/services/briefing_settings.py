@@ -1,8 +1,10 @@
 """Owner-managed Windows sync. All remote requests use the existing receiver."""
 from collections import Counter
+from contextlib import closing
 from datetime import datetime
 import os
 import re
+import sqlite3
 from uuid import uuid4
 
 import requests
@@ -12,6 +14,8 @@ from api.schemas.briefings import SGT
 from api.services import briefing_vault as vault
 from briefing_sync import receiver, schedule, source
 from briefing_sync.runtime import Rejected, check, exclusive
+from data import briefing_captures
+from data.briefings import SyncConflict
 from data.cache import default_db_path
 
 
@@ -28,7 +32,8 @@ def status():
         return {"unavailable": "当前由外部同步配置管理。切换至页面管理前，请移除启动环境中的同步配置路径并重启后端。"}
     if os.name != "nt":
         return {"unavailable": "页面加密保存需要 Windows。此环境可使用外部同步配置。"}
-    state = vault.load(default_db_path())
+    target = default_db_path()
+    state = vault.load(target)
     config = state.get("config", {})
     return dict(configured=bool(state), revision=config.get("revision", ""),
                 repository=config.get("repository", "geelaro/pios-briefings"),
@@ -36,7 +41,8 @@ def status():
                 allowed_sources=config.get("allowed_sources", []),
                 pull_times=config.get("pull_times", ["09:00", "15:00"]),
                 allow_archive=config.get("allow_archive", False), allow_import=config.get("allow_import", False),
-                automatic=config.get("schedule_enabled", False), last=state.get("last"))
+                automatic=config.get("schedule_enabled", False),
+                last=display_last(target, config, state.get("last")))
 
 
 def check_revision(state, revision):
@@ -95,11 +101,106 @@ def update(body, header):
     return "已验证连接并加密保存配置"
 
 
+def tier_report(counts, due_missing):
+    errors = counts.keys() - {"archived_unverified", "archived", "duplicate", "not_generated",
+                              "not_acquired", "empty_source", "pending_baseline"}
+    if errors:
+        status = "attention"
+    elif counts["empty_source"]:
+        status = "empty"
+    elif due_missing or counts["not_acquired"] or counts["pending_baseline"]:
+        status = "waiting"
+    elif counts["archived_unverified"] + counts["archived"] + counts["duplicate"]:
+        status = "complete"
+    else:
+        status = "idle"
+    return dict(status=status, counts=dict(counts), due_missing=due_missing)
+
+
+def tier_counters(config):
+    return {root: Counter() for root, flag in (("archive", "allow_archive"), ("briefings", "allow_import"))
+            if config.get(flag)}
+
+
+def tier_issue(tiers):
+    names = {"archive": "待核原文", "briefings": "正式研究版"}
+    notices = {"waiting": "等待补齐", "empty": "暂无清单", "attention": "有异常，请核对"}
+    return "，".join(names[root] + notices[t["status"]] for root, t in tiers.items()
+                    if t["status"] in notices)
+
+
+def reports(target, by_tier, missing, receipts):
+    """Count linked originals only under the exact research edition in this pass."""
+    tiers = {root: tier_report(values, missing[root]) for root, values in by_tier.items()}
+    if not {"archive", "briefings"} <= tiers.keys():
+        return tiers
+    editions = set()
+    captures = {}
+    for name, (result, version) in receipts.items():
+        if result not in ("archived_unverified", "archived", "duplicate"):
+            continue
+        if not re.fullmatch(r"(archive|briefings)/\d{4}-\d\d-\d\d/(0800|1400)(-capture)?-v\d+\.json", name):
+            continue
+        root, day, file = name.split("/")
+        key = day, file[:2] + ":" + file[2:4], version
+        if root == "archive":
+            captures[key] = result
+        else:
+            editions.add(key)
+    visible = by_tier["archive"].copy()
+    try:
+        for day in {k[0] for k in captures} & {k[0] for k in editions}:
+            for row in briefing_captures.history(target, day, include_repeats=True):
+                result = captures.get((day, row["slot"], row["capture_version"]))
+                if result and (day, row["slot"], row["research_version"]) in editions:
+                    visible[result] -= 1
+    except (sqlite3.Error, SyncConflict, ValueError, KeyError):
+        # A failed read must not erase the receipt or hide an unconfirmed match.
+        return tiers
+    if visible != by_tier["archive"]:
+        tiers["archive"]["visible_counts"] = dict(+visible)
+    return tiers
+
+
+def display_last(target, config, last):
+    """Split a legacy receipt only when its journal still matches the entire pass."""
+    if not last or "tiers" in last or last["code"] == 2:
+        return last
+    fallback = dict(last, issue="")
+    journal = target.with_name(target.name + ".sync.sqlite")
+    if journal.is_symlink() or not journal.is_file():
+        return fallback
+    by_tier = tier_counters(config)
+    receipts = {}
+    try:
+        with closing(sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            for name, result, version in db.execute("SELECT name, status, version FROM results"):
+                # Research slot placeholders predate the briefings/ prefix.
+                root = "archive" if name.startswith("archive/") else "briefings"
+                if root in by_tier:
+                    by_tier[root][result] += 1
+                    receipts[name] = result, version
+    except sqlite3.Error:
+        return fallback
+    if not all(by_tier.values()) or sum(by_tier.values(), Counter()) != last["counts"]:
+        return fallback
+    tiers = reports(target, by_tier, Counter(), receipts)
+    issue = tier_issue(tiers)
+    if bool(issue) != bool(last["code"]):
+        return fallback  # Old scheduler receipts may lack per-feed due slots.
+    return dict(last, tiers=tiers, issue=issue)
+
+
 def run(target, state, header, stop=None):
     automatic = stop is not None
     config = state["config"]
-    counts = Counter()
+    by_tier = tier_counters(config)
+    receipts = {}
+    missing = Counter()
     failure = ""
+
+    def record_missing(slots):
+        missing.update(root for root, day, slot in slots)
 
     def current():
         live = vault.load(target).get("config")
@@ -109,10 +210,14 @@ def run(target, state, header, stop=None):
     def receive(*args, observe=None, **kwargs):
         nonlocal failure
         failure = ""
-        counts.clear()
+        missing.clear()
+        receipts.clear()
+        for counts in by_tier.values():
+            counts.clear()
 
         def record(name, result, item):
-            counts[result] += 1
+            by_tier[item["tier"]][result] += 1
+            receipts[name] = result, item.get("version")
             if observe:
                 observe(name, result, item)
 
@@ -126,16 +231,12 @@ def run(target, state, header, stop=None):
     try:
         with remote() as client:
             if automatic:
-                code = schedule.run(current, True, client, receive, stop=stop, backend_config=config)
+                code = schedule.run(current, True, client, receive, stop=stop, backend_config=config,
+                                    on_missing=record_missing)
             else:
                 with exclusive(target):
                     code = receive(current, True, client, quiet=True)
-        if code == 1 and set(counts) == {"not_acquired"}:
-            issue = f"已连接 GitHub，源端清单有 {counts['not_acquired']} 期尚未取得正式简报（not_acquired），等待发布。"
-        elif code == 1:
-            issue = "到期简报尚未全部确认"
-        else:
-            issue = (failure or "同步失败，请检查网络和令牌") if code else ""
+        issue = (failure or "同步失败，请检查网络和令牌") if code == 2 else ""
     except Rejected as exc:
         if str(exc) in ("already_running", "schedule_changed", "stopped"):
             raise
@@ -143,8 +244,13 @@ def run(target, state, header, stop=None):
         code = 2
     except Exception:
         issue, code = "同步失败，请检查网络、配置及本机存储", 2
+    # Keep the original totals and exit code for existing clients.
+    counts = sum(by_tier.values(), Counter())
+    tiers = reports(target, by_tier, missing, receipts)
+    if code == 1:
+        issue = tier_issue(tiers)
     last = dict(at=datetime.now(SGT).isoformat(timespec="seconds"), automatic=automatic,
-                counts=dict(counts), issue=issue, code=code)
+                counts=dict(counts), tiers=tiers, issue=issue, code=code)
     with exclusive(target, ".briefing-settings.lock"):
         current()
         state["last"] = last

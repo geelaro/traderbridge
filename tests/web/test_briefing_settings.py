@@ -1,4 +1,6 @@
 import os
+import sqlite3
+from contextlib import closing
 from threading import Event
 
 import pytest
@@ -9,7 +11,8 @@ from api import briefing_scheduler
 from api.main import create_app
 from api.services import briefing_settings as service, briefing_vault as vault
 from briefing_sync.runtime import Rejected, exclusive
-from .test_briefing_sync import URL, env, export, github_client, github_response, mock_repository, publish, rows
+from .test_briefing_archive import capture, write
+from .test_briefing_sync import DAY, URL, env, export, github_client, github_response, mock_repository, publish, rows
 from .test_briefings import HOST, READER
 
 PATH = "/api/v1/config/briefing-sync"
@@ -136,7 +139,87 @@ def test_manifest_alone_is_not_an_edition(dashboard, tmp_path, monkeypatch):
     rev = c.post(PATH, json=dict(BODY, action="save")).json()["state"]["revision"]
     last = c.post(PATH, json=dict(action="sync", revision=rev)).json()["state"]["last"]
     assert last["code"] == 1 and last["counts"] == {"not_acquired": 2}
-    assert "not_acquired" in last["issue"] and not db.exists()
+    assert last["issue"] == "正式研究版等待补齐" and not db.exists()
+    assert set(last["tiers"]) == {"briefings"}
+
+
+def test_legacy_receipt_needs_matching_journal(tmp_path):
+    db = tmp_path / "test.db"
+    journal = tmp_path / "test.db.sync.sqlite"
+    config = dict(allow_archive=True, allow_import=True)
+    old = dict(code=1, issue="到期简报尚未全部确认", counts={"duplicate": 1, "not_acquired": 1})
+    assert "tiers" not in service.display_last(db, config, old)
+    assert not journal.exists()
+    with closing(sqlite3.connect(journal, isolation_level=None)) as conn:
+        conn.execute("CREATE TABLE results (name TEXT, status TEXT, version INTEGER)")
+        conn.execute("INSERT INTO results VALUES ('archive/2025-01-02/0800-capture-v1.json', 'duplicate', 1)")
+        assert "tiers" not in service.display_last(db, config, old)
+        conn.execute("INSERT INTO results VALUES ('2025-01-02 08:00', 'not_acquired', NULL)")
+        result = service.display_last(db, config, old)
+        assert result["tiers"]["archive"]["counts"] == {"duplicate": 1}
+        assert result["tiers"]["briefings"]["counts"] == {"not_acquired": 1}
+        assert result["issue"] == "正式研究版等待补齐" and "tiers" not in old
+        conn.execute("INSERT INTO results VALUES ('archive/2025-01-02 14:00', 'not_generated', NULL)")
+        assert "tiers" not in service.display_last(db, config, old)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
+@pytest.mark.parametrize("published", [False, True])
+def test_separate_archive_and_research_results(dashboard, tmp_path, monkeypatch, published):
+    c, _ = dashboard
+    repo = tmp_path / "upstream"
+    write(repo, [capture(), capture(slot="14:00")])
+    publish(repo, [export(), export("14:00")] if published else [])
+    config = repo / "config.json"
+    config.write_text('{"directory":"unused"}')
+    respond = mock_repository(repo, config, monkeypatch, [])
+    monkeypatch.setattr(service, "remote", lambda: github_client(respond))
+    saved = c.post(PATH, json=dict(BODY, allow_archive=True, automatic=True, action="save"))
+    rev = saved.json()["state"]["revision"]
+    manual = c.post(PATH, json=dict(action="sync", revision=rev)).json()
+    last = manual["state"]["last"]
+    assert last["tiers"]["archive"]["status"] == "complete"
+    assert last["tiers"]["archive"]["counts"] == {"archived_unverified": 2}
+    assert last["tiers"]["archive"].get("visible_counts") == ({} if published else None)
+    assert last["tiers"]["briefings"]["counts"] == ({"archived": 2} if published else {"not_acquired": 2})
+    assert manual["message"] == ("已完成同步核对" if published else "正式研究版等待补齐")
+
+    stop = Event()
+    monkeypatch.setattr(service.schedule, "due", lambda *_: {(DAY, "08:00"), (DAY, "14:00")})
+    monkeypatch.setattr(stop, "wait", lambda seconds: stop.set() if seconds == 10 else False)
+    briefing_scheduler.managed_worker(stop)
+    last = c.get(PATH).json()["last"]
+    assert last["automatic"] and last["code"] == (0 if published else 1)
+    assert last["tiers"]["archive"]["status"] == "complete"
+    assert last["tiers"]["archive"]["counts"] == {"duplicate": 2}
+    assert last["tiers"]["archive"].get("visible_counts") == ({} if published else None)
+    research = last["tiers"]["briefings"]
+    if published:
+        assert research == dict(status="complete", counts={"duplicate": 2}, due_missing=0)
+        assert last["counts"] == {"duplicate": 4}
+    else:
+        assert research == dict(status="waiting", counts={"not_acquired": 2}, due_missing=2)
+        assert last["issue"] == "正式研究版等待补齐"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
+def test_only_linked_originals_are_hidden(dashboard, tmp_path, monkeypatch):
+    c, db = dashboard
+    repo = tmp_path / "upstream"
+    # Same day and text, but the noon original has a different publication time.
+    write(repo, [capture(), dict(capture(slot="14:00"), published_at=DAY+"T14:01:00+08:00")])
+    publish(repo, [export(), export("14:00")])
+    config = repo / "config.json"
+    config.write_text('{"directory":"unused"}')
+    respond = mock_repository(repo, config, monkeypatch, [])
+    monkeypatch.setattr(service, "remote", lambda: github_client(respond))
+    saved = c.post(PATH, json=dict(BODY, allow_archive=True, action="save"))
+    rev = saved.json()["state"]["revision"]
+    for result in ("archived_unverified", "duplicate"):
+        last = c.post(PATH, json=dict(action="sync", revision=rev)).json()["state"]["last"]
+        assert last["tiers"]["archive"]["counts"] == {result: 2}
+        assert last["tiers"]["archive"]["visible_counts"] == {result: 1}
+        assert len(rows(db)) == 2
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
@@ -172,7 +255,9 @@ def test_managed_manual_sync_during_backoff(dashboard, monkeypatch):
     briefing_scheduler.managed_worker(stop)
     assert passes == [True, False, True, True]
     assert len(rows(db)) == 2
-    assert c.get(PATH).json()["last"]["automatic"]
+    last = c.get(PATH).json()["last"]
+    assert last["automatic"] and last["tiers"]["briefings"]["due_missing"] == 1
+    assert last["tiers"]["briefings"]["status"] == "waiting"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows managed scheduler")

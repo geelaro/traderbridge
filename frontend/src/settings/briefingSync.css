@@ -6,10 +6,26 @@
 .sync-nav button[aria-pressed=true] {color:var(--accent);border-color:currentColor}
 .sync-panel {max-width:880px;min-width:0;overflow-wrap:anywhere}
 .sync-panel header,.sync-summary {justify-content:space-between}
+.sync-panel button:not(.primary-button) {background:var(--surface);color:var(--ink);border:1px solid var(--edge);border-radius:7px;padding:8px 14px;min-height:38px;font-size:14px;cursor:pointer}
+.sync-panel button:not(.primary-button):hover:enabled {border-color:var(--accent);color:var(--accent)}
+.sync-panel button:disabled {cursor:default;opacity:.6}
 .sync-panel h2,.sync-panel legend {font-weight:600;font-size:17px}
 .sync-summary {background:var(--wash);padding:16px;margin-top:14px;border-radius:8px}
 .sync-summary strong {display:block;margin-top:5px;font-size:14px;font-variant-numeric:tabular-nums}
 .sync-panel small,.sync-panel p {color:var(--muted);font-size:13px;line-height:1.6;margin:10px 0}
+.sync-feeds {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:18px 0;border-bottom:1px solid var(--line)}
+.sync-feed {padding:0 18px;min-width:0;font-variant-numeric:tabular-nums}
+.sync-feed:only-child {grid-column:1/-1}
+.sync-feed+.sync-feed {border-left:1px solid var(--line)}
+.sync-feed-heading,.sync-feed-heading span {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.sync-feed-heading {justify-content:space-between;gap:10px}
+.sync-feed-heading h3 {font-size:15px;font-weight:600;margin:0}
+.sync-feed-heading span {font-size:13px;color:var(--muted);font-weight:500}
+.sync-feed-heading [data-state=complete] {color:var(--green)}
+.sync-feed-heading [data-state=waiting] {color:var(--warning-text)}
+.sync-feed-heading :is([data-state=attention],[data-state=interrupted]) {color:var(--red)}
+.sync-feed strong {display:block;font-size:16px;font-weight:600;margin-top:10px}
+.sync-feed p {margin:6px 0 0}
 .sync-panel fieldset {border:0;min-width:0;padding:0;margin:22px 0}
 .sync-panel label {display:grid;gap:6px;font-size:14px;min-width:0;margin-top:16px}
 .sync-grid {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px}
@@ -17,8 +33,12 @@
 .sync-panel :focus-visible,.sync-nav :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
 .sync-panel footer {margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}
 .sync-panel [role=status] {color:var(--accent)}
-.sync-panel [role=alert] {color:#bb463e}
+.sync-panel [role=alert] {color:var(--red)}
 @media(max-width:620px) {
   .sync-grid {grid-template-columns:minmax(0,1fr);gap:0}
   .sync-summary {align-items:flex-start;flex-direction:column}
+  .sync-feeds {grid-template-columns:1fr;padding:0}
+  .sync-feed {padding:14px 4px}
+  .sync-feed+.sync-feed {border-left:0;border-top:1px solid var(--line)}
+  .sync-panel button:not(.primary-button),.sync-panel .primary-button,.sync-nav button,.sync-panel .sync-auto {min-height:44px}
 }

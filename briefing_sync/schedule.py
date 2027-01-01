@@ -25,7 +25,7 @@ def due(now, times):
     return {(day.isoformat(), slot) for slot in slots}
 
 
-def run(path, apply, remote, sync, *, stop=None, backend_config=None):
+def run(path, apply, remote, sync, *, stop=None, backend_config=None, on_missing=None):
     config = read_config(path)
     check(config.get("schedule_enabled") is True, "schedule_disabled")
     backend = backend_config is not None
@@ -83,6 +83,8 @@ def run(path, apply, remote, sync, *, stop=None, backend_config=None):
                 emit("preflight_only")
                 return result
             missing = expected - {key for key, verified in latest.items() if verified}
+            if on_missing is not None:
+                on_missing(missing)
             if not missing and result != 2:
                 emit("due_verified" if not result else "due_verified_other_issues")
                 return result

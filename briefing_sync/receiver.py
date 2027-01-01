@@ -157,7 +157,7 @@ def sync_tier(config_path, config, target, allowed, files, read, root, apply,
         if not quiet:
             print(root, "empty_source")
         if observe:
-            observe(root, "empty_source", {})
+            observe(root, "empty_source", {"tier": root})
         return 1
     days = set()
     for name in files:
@@ -192,7 +192,8 @@ def sync_tier(config_path, config, target, allowed, files, read, root, apply,
                 nonlocal failed
                 state = state or {}
                 if observe:
-                    observe(name, status, state)
+                    # A duplicate or a missing slot has the same status in both feeds.
+                    observe(name, status, dict(state, tier=root))
                 failed |= status not in ("archived", "archived_unverified", "duplicate", "pending_import", "pending_prior", "not_generated")
                 if not quiet:
                     print(name, status, "capture" if capture else "PIOS", state.get("version", "-"), "baseline", state.get("baseline", "-"))
@@ -219,7 +220,7 @@ def sync_tier(config_path, config, target, allowed, files, read, root, apply,
                         hashes = []
                     names = {prefix + str(i) + ".json" for i in range(1, len(hashes)+1)}
                     if any(f.startswith(prefix) and f not in names for f in files):
-                        report(day + " " + slot, "unlisted_version")
+                        report(("archive/" if capture else "") + day + " " + slot, "unlisted_version")
                         continue
                     waiting = False
                     for version, digest in enumerate(hashes, 1):
