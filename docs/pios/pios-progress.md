@@ -183,6 +183,32 @@ npm --prefix frontend run build
 - 验证核验日期边界、冲突、重复或无效 CUSIP、空来源及只读隔离。未调整观察列表、真实持仓或交易配置。
 - Edge 验证 1366、820、390、320 像素布局、键盘展开、来源链接、分组、标识搜索、历史待核、空结果、加载、失败和重试。前端构建通过，Web 109 项通过，全量 1588 项通过、3 跳过、3 条警告。
 
+### R04B 单向同步增量验收
+
+**双级核验增量（基于 cefe5dc）** · [归档契约与五份合成样例](briefing-archive.md)。Linux Python 3.10 临时研究库跑通同一后端生命周期、CLI 和模拟私有 GitHub。五份原文均无截止证据，三份无源版本，两份午报无基线。实际 CLI 预检 5，首次 archived_unverified 5，重跑 duplicate 5，研究版 0。验证只读拦截、确认前撤权、并发、修订冲突、午报先到、后续严格版只读关联。未改变 pending、研究级准入或交易流程。
+
+`pipenv run python -m pytest -q tests/web tests/test_daily_archive.py tests/test_briefing_delivery.py tests/test_golden.py` 对应范围共 487 通过，6 项 Windows DPAPI 和托管调度测试跳过。前端生产构建通过。Chromium 加载构建产物和隔离 API 响应，1366、820、390、320 像素验证晨午切换、键盘焦点、纯文本转义、无横向溢出，另测加载、错误重试和空态。未验证 Windows 本机、真实私有仓库、真实历史五份或线上端到端，未启用真实同步。
+
+同步分支已接入 master 的 ea9a5fc。保留工作台资源管理、归档与预热退出流程，简报线程共享停止信号。Linux Python 3.10 全量回归 2449 项通过、3 项条件跳过、61 条警告。Rust 工作区 61 项通过，pios_core 0.29.0 的 42 个接口、前端构建及 Pipenv 锁校验通过。该轮未连接真实 Windows 和私有仓库接收端，未启用实际导入。
+
+[协议与操作](briefing-sync.md) · [接收端测试](../../tests/web/test_briefing_sync.py)。Linux 临时研究库使用合成 JSON 跑通 CLI 预检、确认、跨日补录、重启、确认响应丢失、并发、映射错位、精确基线、冲突拦截、撤销权限和现有 edition API 回读。GitHub 只使用模拟 HTTP。未改手工导入逻辑和页面，未启动调度。
+
+当前使用[PIOS 后端内置同步](../../deploy/briefing-sync/README.md)。正常部署只启动原后端，已移除试验性的系统定时任务模板。独立线程和跨 worker 互斥锁随 FastAPI 生命周期管理，未改动交易归档。Linux 隔离库实测 FastAPI 启停、双 worker、重启补录、重复时段、权限关闭、确认前撤销、中断等待与凭据隔离。以下命令覆盖原 99 项、后端同步与每日归档，共 124 项通过、0 跳过、2 条依赖弃用警告。Pipenv 锁校验通过。未启用真实后端同步，Windows、真实只读远端与真实双报仍待验收。
+
+```bash
+pipenv run python -m pytest -q tests/web/test_briefing_backend.py tests/web/test_briefing_sync.py tests/web/test_briefings.py tests/web/test_briefing_reviews.py tests/web/test_briefing_preview.py tests/test_briefing_delivery.py tests/test_daily_archive.py
+```
+
+第三阶段曾试验系统定时任务（模板已移除）。Linux Python 3.12 与 pios_core 0.27.0 复跑下列范围，99 项通过、0 跳过、2 条依赖弃用警告。实际 CLI 在隔离库连续两次执行定时写入，两天四期仍为四条。模拟时钟、断网、迟到、缺当期、并发锁及撤销均通过。systemd 257 使用本机测试路径替换模板后通过用户单元语法检查，日历解析对应 UTC 01:00、07:00。未实际启用系统计划任务，Windows、真实只读远端与真实双报仍待验收。
+
+第二阶段在 Linux Python 3.12 以同分支源码离线构建 pios_core 0.27.0，35 个接口检查通过。以下范围复跑 93 项通过、0 跳过，2 条依赖弃用警告。合成待核目录经本地 CLI 和模拟 GitHub 各预检两次，均只报告两期 not_acquired，退出码 1，无研究库及回执写入。模拟请求只下载正式清单，未下载待核正文。已关闭 CLI 常规 HTTP 请求日志。未验证接收器专用只读凭据，真实远端 dry-run、正式双报入库和 Windows 仍待验收。
+
+第一阶段在 Linux Python 3.12 隔离环境使用以下测试范围，91 项通过，原预览测试 1 项因缺 pios_core 跳过。未取得可核实真实截止时间和完整性的授权历史原文。真实私有仓库端到端、真实历史样本、Windows 运行及浏览器验收均待完成。
+
+```bash
+pipenv run python -m pytest -q tests/web/test_briefing_sync.py tests/web/test_briefings.py tests/web/test_briefing_reviews.py tests/web/test_briefing_preview.py tests/test_briefing_delivery.py
+```
+
 ### R04B 每日简报验收
 
 2026-12-18 通过。[手工导入与归档说明](../local_api.md#每日投资简报) · [回归样本](../../tests/web/test_briefings.py) · [版本存储](../../data/briefings.py)。

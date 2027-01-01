@@ -288,11 +288,29 @@ class TestIsComplete:
 
 
 class TestCalendarAwareGaps:
-    def _seed(self, cache, dates):
+    def _seed(self, cache, dates, symbol="SH510300"):
         df = pd.DataFrame({
             "Open": 100, "High": 101, "Low": 99, "Close": 100, "Volume": 1000,
         }, index=pd.DatetimeIndex(dates, name="date"))
-        cache.save("SH510300", df, source="sina")
+        cache.save(symbol, df, source="sina")
+
+    @pytest.mark.parametrize("symbol", ["510300", "510500"])
+    def test_tail_outside_xshg_calendar_keeps_cached_bars(self, temp_cache, monkeypatch, symbol):
+        from types import SimpleNamespace
+
+        dates = pd.DatetimeIndex(["2026-12-31"])
+        self._seed(temp_cache, dates, "SH" + symbol)
+        monkeypatch.setattr("data.provider._get_calendar", lambda _: SimpleNamespace(sessions=dates))
+        monkeypatch.setattr("data.provider._utc_now", lambda: pd.Timestamp("2027-01-05", tz="UTC"))
+        source = _MockSource(name="sina")
+        source.fetch = MagicMock(return_value=pd.DataFrame(columns=OHLCV_COLUMNS))
+        provider = DataProvider(cache=temp_cache, sources=[source])
+
+        cached = provider.get_daily(symbol, start="2026-12-31", end="2027-01-01")
+
+        assert cached.index.equals(dates)
+        source.fetch.assert_called_once_with("SH" + symbol, "2027-01-01", "2027-01-01")
+        assert not provider._is_complete(cached, "2026-12-31", "2027-01-01", "cn")
 
     def test_holiday_gap_does_not_fetch(self, temp_cache):
         self._seed(temp_cache, ["2024-02-08", "2024-02-19"])

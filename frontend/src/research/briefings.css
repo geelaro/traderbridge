@@ -40,3 +40,6 @@
   .briefings :is(input,textarea,select) {font-size:16px}
   .briefings dl {gap:8px}
 }
+.brief-captures {grid-template-columns:minmax(0,1fr);margin-bottom:20px}
+.brief-captures summary {padding:8px 0}
+.brief-captures a {color:var(--link);text-decoration:underline}

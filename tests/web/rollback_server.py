@@ -6,7 +6,7 @@ import socket
 import sys
 from unittest.mock import patch
 
-import httpx
+import httpx2
 
 
 def _serve(control, book, research, missing):
@@ -65,7 +65,7 @@ def cold_api(book, research, missing, auth):
         try:
             assert parent.poll(90), "API startup timed out"
             port = parent.recv()
-            with httpx.Client(base_url=f"http://127.0.0.1:{port}", auth=auth, trust_env=False) as client:
+            with httpx2.Client(base_url=f"http://127.0.0.1:{port}", auth=auth, trust_env=False) as client:
                 yield client
         finally:
             # On Windows polling a closed pipe can raise WinError 109. Keep our
