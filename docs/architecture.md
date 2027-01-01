@@ -8,6 +8,8 @@
 
 [放大查看 SVG](architecture.svg) · [下载 PNG](architecture.png) · [开发与验收进度](pios/pios-progress.md#当前进度)
 
+[性能基准与 Rust 迁移优先级](performance-baseline.md)覆盖这五条路径的代表性工作负载，包含耗时、内存、复跑命令和测量边界。
+
 从左向右读每一行。工作台与交易守护进程可以分别运行。中间三行均为独立脚本，分别用于日常研究、冻结实验和行情取证。底部列出可复用模块，具体依赖见第二节。
 
 ## 项目定位

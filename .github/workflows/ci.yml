@@ -54,6 +54,11 @@ jobs:
         run: pipenv run check-core
       - name: Check the grid binary
         run: pipenv run python -c "from engine.daily_grid import require_binary; require_binary()"
+      - name: Smoke check isolated performance measurements
+        run: >-
+          pipenv run python -m tests.benchmark_project --repeat 1
+          --cases rust-300 scan-20 portfolio-5 warm budget exposure guard
+          --out reports/ci-performance.jsonl
       - name: Check market data coverage, fallback and concurrent refreshes
         run: >-
           pipenv run pytest -q --durations=5
