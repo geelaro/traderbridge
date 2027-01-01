@@ -56,18 +56,37 @@ def coverage(at):
 
 def summary(rows, attempts):
     if not rows:
-        return dict(session=None, expected=0, complete=0, pairs=0, gaps=[], feeds={})
+        return dict(session=None, expected=0, complete=0, pairs=0, gaps=[], gap_details=[], feeds={})
     day = max(rows)
-    gaps = [d for d, r in rows.items() if not all(r[s] for s in pit.FEEDS)]
+    gaps = sorted(d for d, r in rows.items() if not all(r[s] for s in pit.FEEDS))
+    recent = gaps[-10:]
+    wanted = set(recent) | {day}
+    latest = {(e["session_date"], e["symbol"]): e for e in attempts if e["session_date"] in wanted}
     feeds = {}
     for symbol in pit.FEEDS:
-        last = next((e for e in reversed(attempts) if e["symbol"] == symbol and e["session_date"] == day), None)
+        last = latest.get((day, symbol))
         state = rows[day]["status"][symbol]
         if last and last["status"] != "OBSERVED" and not rows[day][symbol]:
             state = last["status"]
         feeds[symbol] = state
+
+    # Keep the PIT decision separate from transport failures. Only project
+    # timestamps and status codes, never raw receipts or source URLs.
+    details = []
+    for session in recent:
+        row = rows[session]
+        missing = {}
+        for symbol in pit.FEEDS:
+            if row[symbol]:
+                continue
+            event = latest.get((session, symbol))
+            missing[symbol] = dict(status=row["status"][symbol],
+                                   last_status=event["status"] if event else None,
+                                   last_attempt=event["started_at"] if event else None)
+        details.append(dict(day=session, deadline=row["deadline"], missing=missing))
     return dict(session=day, expected=len(rows), complete=len(rows)-len(gaps),
-                pairs=sum(r["adjacent_complete"] for r in rows.values()), gaps=gaps[-10:], feeds=feeds)
+                pairs=sum(r["adjacent_complete"] for r in rows.values()), gaps=recent,
+                gap_details=details, feeds=feeds)
 
 
 def check(ok):

@@ -105,6 +105,18 @@ class Results(BaseModel):
     monitor: Monitor | None
 
 
+class MissingFeed(BaseModel):
+    status: Literal["PENDING", "MISSING", "EARLY", "LATE"]
+    last_status: Literal["OBSERVED", "NETWORK_ERROR", "HTTP_ERROR", "INVALID", "STALE", "REDIRECT"] | None
+    last_attempt: datetime | None
+
+
+class ReceiptGap(BaseModel):
+    day: date
+    deadline: datetime
+    missing: dict[Literal["VIX", "SPY"], MissingFeed]
+
+
 class Watch(BaseModel):
     checked_at: datetime
     collecting: bool
@@ -114,6 +126,7 @@ class Watch(BaseModel):
     complete: int
     pairs: int
     gaps: list[date]
+    gap_details: list[ReceiptGap] = Field(default_factory=list, max_length=10)
     feeds: dict[str, str]
 
 

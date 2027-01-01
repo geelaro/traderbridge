@@ -118,6 +118,14 @@ def test_watch_status_is_read_only_and_bound_to_run(store):
     response = client.get(URL)
     assert response.json()["watch"]["pairs"] == 0 and "DO_NOT_RETURN" not in response.text
     assert watch.read_bytes() == snap.encode(receipt)
+    assert response.json()["watch"]["gap_details"] == []
+    missing = dict(status="PENDING", last_status="STALE", last_attempt="2027-01-04T21:10:00Z",
+                   receipt="DO_NOT_RETURN")
+    receipt["gap_details"] = [dict(day="2027-01-04", deadline="2027-01-05T14:30:00Z", missing={"SPY": missing})]
+    watch.write_bytes(snap.encode(receipt))
+    response = client.get(URL)
+    assert response.json()["watch"]["gap_details"][0]["missing"]["SPY"]["last_status"] == "STALE"
+    assert "DO_NOT_RETURN" not in response.text
     watch.write_bytes(snap.encode(dict(receipt, run_id="wrong")))
     body = client.get(URL).json()
     assert body["watch_error"] and body["watch"] is None and body["results"]["monitor"] is None

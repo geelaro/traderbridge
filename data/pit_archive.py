@@ -291,6 +291,7 @@ def report(first, last, cutoff):
     for day, (v, s, pair, status) in zip(days, select(days, observations, cutoff), strict=True):
         coverage[day] = dict(VIX=rows[v] if v is not None else None,
                              SPY=rows[s] if s is not None else None, adjacent_complete=pair,
+                             deadline=(EPOCH + timedelta(microseconds=days[day][1])).isoformat(),
                              status=dict(zip(FEEDS, status, strict=True)))
     return dict(level="LOCAL_RECEIPT_ONLY", protocol=HASH, cutoff=cutoff.isoformat(),
                 coverage=coverage, attempts=[e for e in events if e["session_date"] in days

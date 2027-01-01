@@ -113,6 +113,28 @@ def test_gap(feed):
     result = watch.tick(False, True)
     assert result["monitor"] == "INPUT_BLOCKED" and result["pairs"] == 0
     assert result["gaps"] == ["2027-01-04"]
+    assert result["gap_details"] == [dict(
+        day="2027-01-04", deadline="2027-01-05T14:30:00+00:00",
+        missing={"SPY": dict(status="PENDING", last_status=None, last_attempt=None)},
+    )]
+
+
+def test_gap_summary_keeps_last_ten_and_separates_receipt_from_transport():
+    days = list(pit.grid("2027-03-01", "2027-03-19"))
+    rows = {day: dict(VIX=None, SPY=True, adjacent_complete=False,
+                      deadline="2027-03-22T13:30:00+00:00",
+                      status=dict(VIX="MISSING", SPY="TIMELY")) for day in reversed(days)}
+    attempts = [
+        dict(session_date=days[-1], symbol="VIX", status=code, started_at=stamp, receipt="PRIVATE")
+        for code, stamp in [("STALE", "2027-03-19T20:30:00Z"), ("HTTP_ERROR", "2027-03-19T22:00:00Z")]
+    ]
+    summary = forward.summary(rows, attempts)
+    assert summary["expected"] == len(days) and summary["complete"] == 0
+    assert [r["day"] for r in summary["gap_details"]] == summary["gaps"] == days[-10:]
+    assert summary["gap_details"][-1]["missing"] == {"VIX": dict(
+        status="MISSING", last_status="HTTP_ERROR", last_attempt="2027-03-19T22:00:00Z")}
+    assert "PRIVATE" not in json.dumps(summary)
+    assert forward.summary({}, [])["gap_details"] == []
 
 
 def test_continuous_windows_and_invalidation(feed, monkeypatch):
