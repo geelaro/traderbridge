@@ -1,5 +1,5 @@
 """Public projection of a frozen R18 run. No observations from live accounts."""
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, FiniteFloat
@@ -68,6 +68,18 @@ class Results(BaseModel):
     monitor: Monitor | None
 
 
+class Watch(BaseModel):
+    checked_at: datetime
+    collecting: bool
+    monitor: str
+    session: date | None
+    expected: int
+    complete: int
+    pairs: int
+    gaps: list[date]
+    feeds: dict[str, str]
+
+
 class ValidationReport(BaseModel):
     run_id: str
     protocol: str
@@ -77,3 +89,5 @@ class ValidationReport(BaseModel):
     side: Side
     state: Literal["PASS", "BLOCKED", "FAIL", "INTERRUPTED", "RUNNING"]
     results: Results | None
+    watch: Watch | None = None
+    watch_error: bool = False

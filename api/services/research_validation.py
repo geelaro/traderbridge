@@ -5,7 +5,7 @@ import sqlite3
 from decimal import Decimal
 from pathlib import Path
 
-from api.schemas.research_validation import Metric, Monitor, Point, Results, Side, ValidationReport
+from api.schemas.research_validation import Metric, Monitor, Point, Results, Side, ValidationReport, Watch
 from data import pios_validation_runs as runs
 from data import pios_validation_snapshot as snapshot
 
@@ -122,7 +122,16 @@ def read_report(side: Side) -> ValidationReport | None:
             return None
         protocol = snapshot.protocol()
         with runs.connection(path) as db:
-            return _load(db, side, protocol)
+            report = _load(db, side, protocol)
+        try:
+            status = snapshot.safe(path.with_name("watch.json"))
+            if status.exists():
+                data = json.loads(status.read_bytes(), object_pairs_hook=snapshot.unique)
+                _require(data["run_id"] == report.run_id)
+                report.watch = Watch.model_validate(data)
+        except (ValueError, TypeError, KeyError, OSError, InvalidReport):
+            report.watch_error = True
+        return report
     except (ValueError, TypeError, KeyError, AttributeError, IndexError, OSError,
             sqlite3.Error, OverflowError, RecursionError, RuntimeError) as exc:
         raise InvalidReport() from exc

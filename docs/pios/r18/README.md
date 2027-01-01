@@ -21,6 +21,25 @@ pipenv run python -m scripts.pios_r18_matrix --evidence output/r18/review/accept
 
 原始快照、合成数据、日志及研究库只保存在忽略目录。run 绑定源码提交、差异和文件指纹，跨提交需切换到对应源码及构建；status 可独立读旧库。失败尝试保留在 attempt 表，持锁进程退出后下次写入会把未结束尝试标为 INTERRUPTED。经济摘要按规范 JSON 生成，剔除绝对路径和运行时钟。相同构建严格核对，跨平台统计绝对容差 1e-10，金额及离散状态精确比较。固定金额以微美元表示，成本分项向上取整，单项误差小于 1 微美元。开仓按各组目标建仓，转换成本差为相对 B0 的开仓费差，未多扣一次。B2hold 不再平衡。指标表内回撤位置从窗口前置 NAV 的 0 开始，持仓周期包含开仓标记的信号，完整周期要求起点也在评估窗口。有效性和工程状态分别读取 gate_report.json 和专项证据。缺分红一律 PRICE_ONLY。F4 与 F5 锁定的是实验流程，历史已经可见。
 
+## 前瞻采集与持续监控
+
+在工作台「研究 → 样本外验证 → 前瞻监控」查看最近检查时间、双源齐全天数、相邻完整对数、最近 10 个缺口、观测处理与滚动结果。刷新页面只读最近一次检查。检查时间不代表进程仍在运行。
+
+在项目根目录使用同一 Pipenv 与 `TRADERBRIDGE_R18_RUN`。默认目录为 `output/r18/review/final`，必须已有同一协议的 L1 研究库。以下命令分别用于单次离线核对、单次采集并处理观测、持续前台运行。
+
+```powershell
+pipenv run python -m scripts.r18_watch
+pipenv run python -m scripts.r18_watch --collect --monitor
+pipenv run python -m scripts.r18_watch --collect --monitor --watch
+```
+
+持续模式每 5 分钟检查一次，Ctrl+C 停止，不注册系统任务。未传 `--collect` 不发出网络请求，未传 `--monitor` 不追加评估。结果原子替换研究目录下的 `watch.json`。需要独立备份研究库及 [PIT 档案](pit-archive.md)。采集受阻时检查退出状态、最新检查时间和档案链，不能用旧记录证明今天采集成功。
+
+1. 以 XNYS 交易日历为准。默认在收盘后 30、120 分钟和下一交易日开盘前 60 分钟进入新窗口，窗口内每个缺失来源最多尝试一次。跨假期沿用最近已收盘日，截止后不追填。已有按时回执即跳过，手工采集和持续采集共用锁。2026-12-31 只作首日信号基线，不计入前瞻收益。
+2. 只在获得独立确认的研究观测后，将下节的完整 JSON 前缀原子发布到同目录 `observations.approved.json`。顶层必须有本次报告的 `run_id`、`synthetic: false`、固定 `side` 和 `rows`，可选布尔值 `risk`、`falsified`。不得填入合成观测、修订指令或真实账户口令。每个运行编号只跟踪一个情景，勿与旧手工监控混写。
+3. 每行从 2027 年首个交易日顺序追加，`approval` 与 `price_valid` 必须确认为真，`signal` 为布尔值，`trade`、`nav`、`new_debt`、已知 `cost` 为微美元整数，`gross_bp` 为整数基点。日收益与换手为小数。信号须在上一收盘后、本日开盘前形成，`observed` 必须在本日收盘后。分别按这两个时间选择上日和当日已经收到的双源版本，保存四个回执编号。回执只证明本机能看到行情，无法替代对收益、费用、分红、公司行动和批准信息的独立核对。
+4. 缺文件时等待，缺日期、迟到、来源未确认或历史被改写时拒绝追加。重复输入不增加监控记录。覆盖落后时仍显示已完成窗口的结果。63、126、252 日窗口和人工复核、失效规则沿用冻结协议，暂停后不会自动恢复。无券商、通知或自动下单操作。
+
 ## 手工监控
 
 仅在具有专门冻结后观测时使用 monitor --research-db ... --run-id ... --observations output/r18/observations.json --output-dir output/r18/check。输入包含 synthetic 布尔值和按日期递增的 rows，每次提交完整不可改写前缀。每行提供 day、p、b0、b2、rf 日收益率、trade 成交绝对额、cost 单边费用、turnover、signal。缺费用明确用 null。真实来源顶层还需固定 side（U 或 L），每行还需 nav、gross_bp、new_debt、source、signal_at、observed 的真实时区时间、approval 和 price_valid，按 XNYS 顺序校验。risk、falsified 为显式研究阻断标记。合成窗口仅 L0。修订演练使用 revision 的 version、repair、confirmed、replay（独立重算 verification.json 的研究目录内路径，需保留同级 recomputed/r18.db）以及全新窗口，不覆盖原结果。无定时调度、通知或下单功能。真实新版本需另行冻结并复核。

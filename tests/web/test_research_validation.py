@@ -104,3 +104,20 @@ def test_monitor_projection_and_incomplete_run(store):
     with sqlite3.connect(store) as db:
         db.execute("PRAGMA application_id=0")
     assert client.get(URL+"?side=L").status_code == 503
+
+
+def test_watch_status_is_read_only_and_bound_to_run(store):
+    key = runs.execute(store, meta(), fixture)
+    client = TestClient(app)
+    watch = store.parent / "watch.json"
+    receipt = dict(run_id=key, checked_at="2027-01-04T22:00:00Z", collecting=True,
+                   monitor="WAITING_INPUT", session="2027-01-04", expected=2, complete=1,
+                   pairs=0, gaps=["2027-01-04"], feeds={"VIX":"TIMELY","SPY":"PENDING"},
+                   head="DO_NOT_RETURN")
+    watch.write_bytes(snap.encode(receipt))
+    response = client.get(URL)
+    assert response.json()["watch"]["pairs"] == 0 and "DO_NOT_RETURN" not in response.text
+    assert watch.read_bytes() == snap.encode(receipt)
+    watch.write_bytes(snap.encode(dict(receipt, run_id="wrong")))
+    body = client.get(URL).json()
+    assert body["watch_error"] and body["watch"] is None and body["results"]["monitor"] is None

@@ -38,6 +38,11 @@ type Results = {
 type Report = {
   level:"L0"|"L1"; state:string; protocol:string; core:string; side:string;
   snapshot:string; run_id:string; results:Results|null;
+  watch_error:boolean;
+  watch:null|{
+    checked_at:string; collecting:boolean; monitor:string; session:string|null;
+    expected:number; complete:number; pairs:number; gaps:string[]; feeds:Record<string,string>;
+  };
 };
 const tabs = ["样本外表现","成本压力","验证条件","前瞻监控"];
 const folds = ["F1","F2","F3","F4","F5"];
@@ -191,6 +196,32 @@ function Conditions({results}:{results:Results}) {
   </>;
 }
 
+const receiptStates:Record<string,string> = {
+  TIMELY:"按时收到", MISSING:"缺失", EARLY:"过早", LATE:"迟到", PENDING:"等待采集",
+  NETWORK_ERROR:"网络异常",HTTP_ERROR:"来源异常",STALE:"行情过旧",INVALID:"格式异常",
+  WAITING_INPUT:"等待已批准的策略观测", INPUT_BLOCKED:"观测校验失败，保留此前结果", OFF:"未处理策略观测",
+  INPUT_BEHIND:"观测尚未覆盖最新收盘日，以下为上次评估",
+};
+
+function Receipts({report}:{report:Report}) {
+  const w=report.watch;
+  return <section className="v-receipts">
+    <h3>前瞻行情采集</h3>
+    {report.watch_error ? <p role="alert">采集记录不可用，请核对运行编号与报告目录。</p> :
+      !w ? <p>尚无采集检查记录。请在本机运行 R18 前瞻采集工具。</p> : <>
+        <p>上次检查 {new Date(w.checked_at).toLocaleString("zh-CN",{hour12:false})} · {w.collecting?"已检查采集窗口":"仅核对已有回执"}</p>
+        <div className="v-feed">
+          <span>双源齐全 <b>{w.complete} / {w.expected} 日</b></span>
+          <span>相邻完整 <b>{w.pairs} 对</b></span>
+          {Object.entries(w.feeds).map(([symbol,status])=><span key={symbol}>{w.session} · {symbol} <b className={status==="TIMELY"?"v-ok":"v-warn"}>{receiptStates[status]??status}</b></span>)}
+        </div>
+        {w.gaps.length>0 && <p>最近未齐日期　{w.gaps.join("、")}</p>}
+        <p>含冻结日收盘基线。仅核对本机接收时间，未认证行情终值或官方首次发布时间。</p>
+        <p role="status" className={w.monitor==="INPUT_BLOCKED"?"v-warn":""}>上次观测处理 · {receiptStates[w.monitor]??states[w.monitor]??w.monitor}</p>
+      </>}
+  </section>;
+}
+
 function Monitoring({monitor:m}:{monitor:Monitor|null}) {
   return <>
     <h3><Activity size={18} aria-hidden/> 前瞻监控 · {m?states[m.state]:"尚未启动"}</h3>
@@ -256,7 +287,7 @@ export default function Validation({refreshKey,onRetry}:ViewProps) {
       }}/>}
       {tab===1 && <Costs results={results} period={period}/>}
       {tab===2 && <Conditions results={results}/>}
-      {tab===3 && <Monitoring monitor={results.monitor}/>}
+      {tab===3 && <><Receipts report={report}/><Monitoring monitor={results.monitor}/></>}
       <details className="v-source"><summary>报告来源与版本</summary>
         <p>工程计算通过 · {report.protocol} · 生成时 pios_core {report.core}</p>
         <p>运行编号　{report.run_id}</p><p>数据快照　{report.snapshot}</p>

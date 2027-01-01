@@ -56,6 +56,11 @@
 .v-source summary { color:var(--muted); cursor:pointer; font-weight:550; padding:6px 0; }
 .v-empty { padding:64px 14px; text-align:center; color:var(--muted); }
 .v-empty h3 { justify-content:center; margin-top:14px; }
+.v-receipts { border-bottom:1px solid var(--line); margin-bottom:22px; padding-bottom:16px; }
+.v-feed { display:flex; flex-wrap:wrap; gap:12px 32px; margin:14px 0; }
+.v-feed span { display:grid; gap:4px; color:var(--muted); font-size:13px; }
+.v-feed b { font-size:17px; }
+.validation .v-warn { color:var(--warning-text); }
 @media(max-width:980px) {
   .v-summary { grid-template-columns:repeat(3,1fr); }
   .v-summary div:nth-child(4) { border:0; padding-left:0; }
@@ -64,6 +69,7 @@
   .v-folds { grid-template-columns:repeat(3,1fr); }
 }
 @media(max-width:650px) {
+  .v-feed { display:grid; grid-template-columns:repeat(2,1fr); gap:12px; }
   .v-head h2 { font-size:21px; }
   .v-summary div { padding-left:10px; }
   .v-summary strong { font-size:clamp(16px,4.8vw,21px); }

@@ -241,7 +241,18 @@ def capture(symbol, day, *, redirected=False):
     return status
 
 
+def collector_lock():
+    from data.pios_validation_runs import writer
+    path("collector.lock")
+    return writer(path("collector"))
+
+
 def collect(*, retry=False):
+    with collector_lock():
+        return _collect(retry)
+
+
+def _collect(retry):
     protocol()
     at = now()
     days = grid((at - timedelta(days=15)).date(), at.date())
