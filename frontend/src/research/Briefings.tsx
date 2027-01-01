@@ -4,6 +4,7 @@ import { postLocal, useApiResource } from "../api";
 import { ErrorBlock, LoadingBlock } from "../components/Shared";
 import "./briefings.css";
 import BriefingReview from "./BriefingReview";
+import BriefingBody from "./BriefingBody";
 
 const slots = {"08:00":"每日晨报","14:00":"午间更新"};
 type Slot = keyof typeof slots;
@@ -70,7 +71,7 @@ function ImportForm({day,slot,done,cancel}:{day:string;slot:Slot;done:(r:Result)
         "将保存为 V"+preview.version+"，旧版本仍可查阅。"}</p>
       {slot==="14:00" && <p>{preview.baseline?"晨报基线 V"+preview.baseline:"比较基线缺失 · 没有符合获取时间的同日晨报"}</p>}
       <Metadata item={preview.item}/>
-      <pre>{preview.item.content}</pre>
+      <BriefingBody content={preview.item.content}/>
       <div className="brief-actions">
         <button className="primary-button" disabled={busy} onClick={()=>preview.duplicate?done(preview):submit()}>
           {preview.duplicate?"查看原版本":"确认导入"}</button>
@@ -106,7 +107,7 @@ function Original({row,refreshKey,onRetry}:{row:Info;refreshKey:number;onRetry:(
     <Metadata item={row}/>
     <details><summary>导入时间与原文指纹</summary>
       <p>{stamp(row.imported_at)} · SHA-256</p><code>{row.digest}</code></details>
-    {loading?<LoadingBlock rows={3}/>:error?<ErrorBlock message={error} onRetry={onRetry}/>:data && <pre>{data.content}</pre>}
+    {loading?<LoadingBlock rows={3}/>:error?<ErrorBlock message={error} onRetry={onRetry}/>:data && <BriefingBody content={data.content}/>}
   </article>;
 }
 
@@ -120,22 +121,20 @@ const evidence:Record<string,string> = {
 };
 
 function Captured({item}:{item:Capture}) {
-  const linked = item.research_version;
   return <article>
     <h3>{slots[item.slot]} · 抓取 {item.capture_version}</h3>
-    {linked ? <p>原文归档记录 · 已关联研究版 V{linked}</p> :
-      <strong className="brief-warning">原文待核验 · 仅供阅读，不用于研究或基线</strong>}
-    <dl>
-      <div><dt>原发布时间</dt><dd>{stamp(item.published_at)}</dd></div>
-      <div><dt>实际获取</dt><dd>{stamp(item.acquired_at)}</dd></div>
-      <div><dt>源版本</dt><dd>{item.source_version ? "V"+item.source_version : "未知"}</dd></div>
-      <div><dt>原消息</dt><dd><a href={item.message_url??item.source} target="_blank" rel="noopener noreferrer">{item.message_url?"打开原消息":"打开原会话"}</a> · {item.message_id}</dd></div>
-    </dl>
-    <details open={!linked}><summary>抓取时缺项及原文</summary>
+    <strong className="brief-warning">原文待核验 · 仅供阅读，不用于研究或基线</strong>
+    <details><summary>查看抓取信息与待核项</summary>
+      <dl>
+        <div><dt>原发布时间</dt><dd>{stamp(item.published_at)}</dd></div>
+        <div><dt>实际获取</dt><dd>{stamp(item.acquired_at)}</dd></div>
+        <div><dt>源版本</dt><dd>{item.source_version ? "V"+item.source_version : "未知"}</dd></div>
+        <div><dt>原消息</dt><dd><a href={item.message_url??item.source} target="_blank" rel="noopener noreferrer">{item.message_url?"打开原消息":"打开原会话"}</a> · {item.message_id}</dd></div>
+      </dl>
       {Object.entries(item.missing).map(([field,reason])=><p key={field}>{evidence[field]} · {reason}</p>)}
-      <pre>{item.content}</pre>
+      <p>原始字节 SHA-256</p><code>{item.raw_sha256}</code>
     </details>
-    <details><summary>原始字节 SHA-256</summary><code>{item.raw_sha256}</code></details>
+    <BriefingBody content={item.content}/>
   </article>;
 }
 
@@ -149,7 +148,8 @@ function Daily({targetDate:day,refreshKey,onRetry}:Props) {
   const launch=useRef<HTMLButtonElement>(null);
   const {data,error,loading}=useApiResource<History>("/api/v1/"+api+"?day="+day,refreshKey+reload);
   const archive=useApiResource<Capture[]>("/api/v1/"+api+"/archive?day="+day,refreshKey+reload);
-  const captures=archive.data?.filter(c=>c.slot===slot)??[];
+  const pending=archive.data?.filter(c=>c.research_version == null)??[];
+  const captures=pending.filter(c=>c.slot===slot);
   const list=data?.rows.filter(r=>r.slot===slot)??[];
   const row=list.find(r=>r.version===version)??list[0];
   const baseline=data?.rows.find(r=>r.slot==="08:00" && r.version===row?.baseline);
@@ -165,7 +165,7 @@ function Daily({targetDate:day,refreshKey,onRetry}:Props) {
     <div className="brief-slots">{(Object.keys(slots) as Slot[]).map(s=>{
       const latest=data?.rows.find(r=>r.slot===s);
       return <button key={s} disabled={editing} aria-pressed={slot===s} onClick={()=>{setSlot(s);pick(0);notify("");toggle(false)}}>
-        <b>{s}</b> {slots[s]}<small>{!data?"—":latest?"研究版 V"+latest.version:archive.data?.some(c=>c.slot===s)?"原文待核验":"未导入"}</small>
+        <b>{s}</b> {slots[s]}<small>{!data?"—":latest?"研究版 V"+latest.version:pending.some(c=>c.slot===s)?"原文待核验":"未导入"}</small>
       </button>;
     })}</div>
     {notice && <p role="status" className="brief-note">{notice}</p>}
