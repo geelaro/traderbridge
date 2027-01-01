@@ -12,6 +12,7 @@ from api.book_setup import LocalOwner, book_path
 from api.services.wealth import archive_close
 from api.dependencies import get_config
 from api.services.daily_archive import archive
+from api.services import scheduled_delivery
 from data import DataProvider, briefings
 from data.cache import CacheManager
 from utils import get_logger
@@ -73,8 +74,12 @@ def schedule(stop):
     slot = None
     destination = os.getenv("TRADERBRIDGE_BRIEFING_AUDIT_TARGET")
     previous = None
+    delivery = {}
     while not stop.is_set():
         now = datetime.now(BEIJING)
+        delivery = scheduled_delivery.tick(now, stop.is_set, delivery)
+        if stop.is_set():
+            return
         if destination:
             previous = check_briefings(now, destination, previous)
             if stop.is_set():
