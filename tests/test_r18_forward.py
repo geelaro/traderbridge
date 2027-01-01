@@ -176,7 +176,7 @@ def test_foreground_retries_without_disclosing_input(monkeypatch, capsys):
         return dict(capture={}, monitor="WAITING_INPUT")
 
     def stop(seconds):
-        assert seconds == 300
+        assert seconds == 900
         if len(passes) == 2:
             raise KeyboardInterrupt()
 

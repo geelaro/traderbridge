@@ -83,6 +83,7 @@ def tick(collect, monitor):
 
 def main():
     setup_runtime()
+    from data.r18_forward import CHECK_SECONDS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collect", action="store_true", help="allow scheduled public PIT requests")
     parser.add_argument("--monitor", action="store_true", help="process approved, complete observation prefixes")
@@ -99,7 +100,7 @@ def main():
             failed = True
         if not args.watch:
             return int(failed)
-        time.sleep(300)
+        time.sleep(CHECK_SECONDS)
 
 
 if __name__ == "__main__":

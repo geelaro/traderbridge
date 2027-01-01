@@ -10,6 +10,7 @@ from data import pios_validation_runs as runs, pios_validation_snapshot as snap
 
 FIRST = "2026-12-31"  # previous close for the first post-freeze trading session
 MINUTE = 60_000_000
+CHECK_SECONDS = 15 * 60
 
 
 def calendar(at):

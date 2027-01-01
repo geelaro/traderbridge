@@ -36,8 +36,18 @@ def action(c, command, revision=""):
 
 
 def test_owner_only_and_no_get_writes(local):
+    assert local.get(URL).json()["interval"] == 900
     assert local.get(URL).json()["enabled"] is False
     assert not scheduler.path().exists()
+
+
+def test_interval_and_prior_schedule():
+    assert scheduler.next_check({"due":0}) == 0
+    assert scheduler.next_check({"due":1300}) == 1900
+    assert scheduler.next_check({"due":1900, "interval":900}) == 1900
+
+
+def test_only_local_owner_can_change_collection(local):
     assert local.get(URL, headers={"Forwarded":"for=remote"}).status_code == 403
     local.auth = READER
     assert local.get(URL).status_code == 403

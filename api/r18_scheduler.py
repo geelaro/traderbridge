@@ -12,10 +12,17 @@ from fastapi import HTTPException
 
 from api.schemas.research_validation import Watch
 from data.cache import default_db_path
+from data.r18_forward import CHECK_SECONDS as INTERVAL
 from data import pios_validation_snapshot as snap
 
 logger = logging.getLogger(__name__)
-INTERVAL = 300
+RUNNING_TIMEOUT = 300
+
+
+def next_check(cfg):
+    # Existing schedules stored only a due time, calculated with the old 5-minute interval.
+    due = cfg.get("due", 0)
+    return due - cfg.get("interval", 300) + INTERVAL if due else 0
 
 
 def path(suffix=".r18.db"):
@@ -73,8 +80,8 @@ def status(active):
         problem = "当前为隔离环境，采集已停用。"
     return dict(enabled=enabled, active=active and available(), revision=cfg.get("revision",""),
                 problem=problem, watch=receipt, interval=INTERVAL,
-                next_check=cfg.get("due") if enabled and active and not problem else None,
-                running=cfg.get("started",0) > time.time()-INTERVAL,
+                next_check=next_check(cfg) if enabled and active and not problem else None,
+                running=cfg.get("started",0) > time.time()-RUNNING_TIMEOUT,
                 last=cfg.get("last") if cfg.get("run")==key else None)
 
 
@@ -107,7 +114,7 @@ def execute(stop, *, manual=False, revision=None):
             return
         cfg = settings()
         enabled = cfg.get("enabled") is True
-        if not manual and (not enabled or time.time() < cfg.get("due",0)):
+        if not manual and (not enabled or time.time() < next_check(cfg)):
             return
         token = cfg.get("revision","")
         if manual and revision != token:
@@ -145,7 +152,7 @@ def execute(stop, *, manual=False, revision=None):
                     data.update(run=key, last=dict(at=time.time(), manual=manual,
                                                   outcome=outcome, capture=captured))
                     if not manual:
-                        data["due"] = time.time()+INTERVAL
+                        data.update(due=time.time()+INTERVAL, interval=INTERVAL)
             change(finish)
 
 
@@ -154,7 +161,7 @@ def poll(stop):
         if not available() or stop.is_set() or not path().exists():
             return
         cfg = settings()
-        if cfg.get("enabled") is True and time.time() >= cfg.get("due",0):
+        if cfg.get("enabled") is True and time.time() >= next_check(cfg):
             execute(stop)
     except Exception:
         logger.warning("R18 collector configuration unavailable")
