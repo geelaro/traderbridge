@@ -42,6 +42,15 @@ def archive(tmp_path, monkeypatch):
     return ctx
 
 
+def test_required_receipt_can_precede_report_range_but_not_cutoff(archive):
+    head = pit.collect()["head"]
+    next_day = "2026-12-29"
+    view = pit.report(next_day, next_day, AT + timedelta(days=1), required_receipt=head)
+    assert not view["attempts"]
+    with pytest.raises(ValueError, match="checkpoint receipt missing"):
+        pit.report(DAY, DAY, AT - timedelta(seconds=1), required_receipt=head)
+
+
 def test_roundtrip_and_recovery(archive, tmp_path, monkeypatch):
     result = pit.collect()
     assert result["session"] == DAY and all(result["timely"].values())

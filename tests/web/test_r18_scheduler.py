@@ -71,7 +71,7 @@ def test_lifecycle_switch_and_single_flight(local, monkeypatch):
     started, release, finished = Event(), Event(), Event()
     calls = []
 
-    def collect(*, manual, allowed):
+    def collect(*, manual, allowed, required_receipt):
         calls.append(manual)
         started.set()
         release.wait(6)

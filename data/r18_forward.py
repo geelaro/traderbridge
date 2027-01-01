@@ -20,7 +20,7 @@ def calendar(at):
             if day >= FIRST and bounds[0] < pit.micros(at)}
 
 
-def collect_due(*, manual=False, allowed=lambda: True):
+def collect_due(*, manual=False, allowed=lambda: True, required_receipt=None):
     """One attempt per missing symbol per slot. Recover scheduling state from receipts."""
     with pit.collector_lock():
         at = pit.now()
@@ -33,7 +33,8 @@ def collect_due(*, manual=False, allowed=lambda: True):
         due = [s for s in slots if s <= pit.micros(at) < deadline]
         if pit.micros(at) >= deadline or (not manual and not due):
             return {}
-        view = pit.report(day, day, at)
+        # Check continuity under the collector lock before any network or archive write.
+        view = pit.report(day, day, at, required_receipt=required_receipt)
         attempted = {e["symbol"] for e in view["attempts"]
                      if pit.micros(pit.utc(e["started_at"])) >= (
                          pit.micros(at) - MINUTE if manual else max(due))}
@@ -115,12 +116,13 @@ def checkpoint(collect, monitor=None, *, manual=False, allowed=lambda: True, run
         prior = json.loads(target.read_bytes(), object_pairs_hook=snap.unique) if target.exists() else None
         if prior:
             check(prior["run_id"] == key and pit.utc(prior["checked_at"]) <= pit.now())
-        capture = collect_due(manual=manual, allowed=allowed) if collect else {}
+        anchor = prior["head"] if prior else None
+        capture = collect_due(manual=manual, allowed=allowed, required_receipt=anchor) if collect else {}
         at = pit.now()
         rows, attempts = coverage(at)
         # Preserve the previous checkpoint if a valid-looking archive lost its tail.
-        if prior and prior["head"]:
-            check(any(event["receipt"] == prior["head"] for event in attempts))
+        if anchor is not None:
+            check(any(event["receipt"] == anchor for event in attempts))
         report = summary(rows, attempts)
         state = prior.get("monitor", "OFF") if prior and monitor is None else "OFF"
         if monitor:

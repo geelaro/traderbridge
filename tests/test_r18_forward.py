@@ -17,7 +17,7 @@ def test_close_retry_and_duplicate(monkeypatch, tmp_path):
     monkeypatch.setattr(pit, "now", lambda: pit.utc(clock[0]))
     events = []
     view = {"coverage":{"2026-12-31":{"VIX":None,"SPY":True}}, "attempts":events}
-    monkeypatch.setattr(pit, "report", lambda *_: view)
+    monkeypatch.setattr(pit, "report", lambda *_, **kwargs: view)
 
     def capture(symbol, day):
         events.append(dict(symbol=symbol, started_at=clock[0]))
@@ -172,6 +172,29 @@ def test_continuous_windows_and_invalidation(feed, monkeypatch):
     publish(db, dict(request, rows=request["rows"][:63]))
     assert watch.tick(False, True)["monitor"] == "INPUT_BLOCKED"
     assert runs.status(db, request["run_id"])["monitor"]["state"] == "INVALIDATED"
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_truncation_blocks_capture_before_network(feed, monkeypatch, manual):
+    db, _, events = feed
+    monkeypatch.setattr(pit, "ROOT", db.parent)
+    monkeypatch.setattr(pit, "BASE", db.parent / "pit")
+    watch.tick(False, False)
+    target = db.parent / "watch.json"
+    before = target.read_bytes()
+    missing = events.pop()
+    calls = []
+    monkeypatch.setattr(pit, "capture", lambda *args: calls.append(args) or "STALE")
+    with pytest.raises(ValueError):
+        forward.checkpoint(True, manual=manual)
+    assert not calls
+    assert target.read_bytes() == before
+
+    # A restored anchor remains valid when another collector has appended since.
+    events.append(missing)
+    events.append(dict(missing, receipt="4", status="STALE"))
+    assert forward.checkpoint(True, manual=manual)["head"] == "4"
+    assert not calls
 
 
 def test_truncation_keeps_checkpoint(feed):

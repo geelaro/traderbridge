@@ -270,9 +270,13 @@ def _collect(retry):
             "timely": {s: view["coverage"][day][s] is not None for s in FEEDS}}
 
 
-def report(first, last, cutoff):
+def report(first, last, cutoff, *, required_receipt=None):
     days = grid(first, last)
     events = replay()
+    # An older checkpoint may precede the requested day or newer valid appends.
+    if required_receipt is not None and not any(
+            e["receipt"] == required_receipt and utc(e["committed_at"]) <= cutoff for e in events):
+        raise ValueError("PIT checkpoint receipt missing")
     index = {day: i for i, day in enumerate(days)}
     rows = []
     observations = []
