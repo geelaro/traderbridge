@@ -185,6 +185,10 @@ npm --prefix frontend run build
 
 ### R04B 单向同步增量验收
 
+**双级核验增量（基于 cefe5dc）** · [归档契约与五份合成样例](briefing-archive.md)。Linux Python 3.10 临时研究库跑通同一后端生命周期、CLI 和模拟私有 GitHub。五份原文均无截止证据，三份无源版本，两份午报无基线。实际 CLI 预检 5，首次 archived_unverified 5，重跑 duplicate 5，研究版 0。验证只读拦截、确认前撤权、并发、修订冲突、午报先到、后续严格版只读关联。未改变 pending、研究级准入或交易流程。
+
+`pipenv run python -m pytest -q tests/web tests/test_daily_archive.py tests/test_briefing_delivery.py tests/test_golden.py` 对应范围共 487 通过，6 项 Windows DPAPI 和托管调度测试跳过。前端生产构建通过。Chromium 加载构建产物和隔离 API 响应，1366、820、390、320 像素验证晨午切换、键盘焦点、纯文本转义、无横向溢出，另测加载、错误重试和空态。未验证 Windows 本机、真实私有仓库、真实历史五份或线上端到端，未启用真实同步。
+
 同步分支已接入 master 的 ea9a5fc。保留工作台资源管理、归档与预热退出流程，简报线程共享停止信号。Linux Python 3.10 全量回归 2449 项通过、3 项条件跳过、61 条警告。Rust 工作区 61 项通过，pios_core 0.29.0 的 42 个接口、前端构建及 Pipenv 锁校验通过。该轮未连接真实 Windows 和私有仓库接收端，未启用实际导入。
 
 [协议与操作](briefing-sync.md) · [接收端测试](../../tests/web/test_briefing_sync.py)。Linux 临时研究库使用合成 JSON 跑通 CLI 预检、确认、跨日补录、重启、确认响应丢失、并发、映射错位、精确基线、冲突拦截、撤销权限和现有 edition API 回读。GitHub 只使用模拟 HTTP。未改手工导入逻辑和页面，未启动调度。

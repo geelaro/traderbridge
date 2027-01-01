@@ -2,6 +2,10 @@
 
 ChatGPT 生成，小橘负责导出。原聊天、Page 和研究看板沿用原流程。这里仅提供接收器，不创建数据仓库、导出任务、交易信号、订单或飞书投递。不要把私聊地址、真实正文、配置、回执或密钥放进源码仓库。使用独立私有数据仓库，并限制写权限给可信导出器。
 
+## 两级独立授权
+
+完整原文已有可信消息身份和抓取证据、但缺资料截止时间等研究证据时，按[原文归档协议 archive-1](briefing-archive.md)单独导出。只有 owner 打开 allow_archive 才会读取 archive/。allow_import 只授权下文的严格 v1。设置页分别勾选「保存待核原文」和「导入符合严格规则的研究版」。旧配置的权限沿用，未声明的原文权限默认关闭。
+
 ## 导出契约 v1
 
 UTF-8 JSON（无 BOM）。每个新加坡业务日一个目录，如 `briefings/2025-01-02/`。每次在同一提交追加新文件及新清单，保留全部旧文件。晨报文件名 `0800-v1.json`，午报 `1400-v1.json`，修订依次 v2、v3。单文件最大 2,000,000 字节。以下为字段模板，占位符须由导出器填入实际值。可运行的合成样例见 [export 和 publish](../../tests/web/test_briefing_sync.py)。
@@ -50,6 +54,7 @@ UTF-8 JSON（无 BOM）。每个新加坡业务日一个目录，如 `briefings/
   "directory":"/home/me/private/inbox",
   "database":"/home/me/private/test.db",
   "allowed_sources":["https://chatgpt.com/c/synthetic"],
+  "allow_archive":false,
   "allow_import":false
 }
 ```
@@ -89,7 +94,7 @@ briefings/2025-01-02/1400-v1.json pending_baseline PIOS - baseline -
 
 ## 待核区与正式导出的边界
 
-资料不足时，导出器可在私有仓库的 pending/YYYY-MM-DD/ 下保留待核材料。接收器仅消费 briefings/ 下的清单和对应版本。GitHub 递归目录树可包含待核文件名，但不会请求其 blob。正式目录只有清单且两期均为 not_acquired 时，dry-run 输出两行 not_acquired，退出码 1 表示待核。重复运行不写研究库和回执。不要把原始待核文件移入正式目录。
+资料不足时，导出器可在私有仓库的 pending/YYYY-MM-DD/ 下保留待核材料。严格研究导入仅消费 briefings/ 下的清单和对应版本。GitHub 递归目录树可包含待核文件名，但不会请求其 blob。正式目录只有清单且两期均为 not_acquired 时，dry-run 输出两行 not_acquired，退出码 1 表示待核。重复运行不写研究库和回执。不要把原始待核文件移入正式目录。
 
 生成端应在形成简报时同步保留以下证据，缺失时维持待核状态。
 

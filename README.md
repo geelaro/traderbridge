@@ -1,6 +1,6 @@
 # TraderBridge
 
-[ChatGPT 每日简报单向同步](docs/pios/briefing-sync.md)支持本地目录及私有 GitHub，默认只预检。[PIOS 后端内置同步](deploy/briefing-sync/README.md)默认关闭。启用后随工作台启动补录，按新加坡时间 09:00、15:00 拉取，无需另装系统计划任务。Linux 隔离合成样例已验证，真实远端和 Windows 尚未验收。
+[ChatGPT 每日简报单向同步](docs/pios/briefing-sync.md)支持本地目录及私有 GitHub，默认只预检。[待核原文归档](docs/pios/briefing-archive.md)与严格研究导入分别授权，待核原文只能阅读。[PIOS 后端内置同步](deploy/briefing-sync/README.md)默认关闭。启用后随工作台启动补录，按新加坡时间 09:00、15:00 拉取，无需另装系统计划任务。Linux 隔离合成样例已验证，真实远端和 Windows 尚未验收。
 
 TraderBridge 是运行在本机的个人投资工作台。它把多券商记账、组合估值、研究、模拟执行与复盘放在一起，也提供策略回测、风险分析和报告。**网页不连接券商下单。** 交易守护进程是独立入口，不需要随工作台启动。
 
