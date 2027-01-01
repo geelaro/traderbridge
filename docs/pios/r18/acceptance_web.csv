@@ -1,0 +1,10 @@
+case_id,subcase,test_node,fixture_kind,expected,actual,status,evidence_path,reason
+P04,Web-read,tests/web/test_research_validation.py::test_P04_get_is_read_only_and_separates_scenarios,isolated,GET 不改研究库且情景隔离,1/1 pytest,PASS,reports/r18-focused.xml,补充原矩阵的 Web 范围
+P04,Web-confirm,tests/web/test_r18_scheduler.py::test_web_observation_single_use_and_background,isolated,预览不追加且确认一次后拒绝重复和过期预览,1/1 pytest,PASS,reports/r18-focused.xml,校验大整数精度及回执变更
+P04,Web-access,tests/web/test_r18_scheduler.py::test_web_observation_stale_and_denied,isolated,拒绝转发和过期版本及被替换的时点回执,1/1 pytest,PASS,reports/r18-focused.xml,无研究记录写入
+P04,Web-routes,tests/web/test_boundaries.py::test_only_explicit_non_trading_writes,route audit,明确列举非交易写入路由,1/1 pytest,PASS,reports/r18-web.xml,初次全量回归发现新路由漏列后修正
+P04,Web-guards,tests/web/test_boundaries.py::test_r18_writes_require_local_owner_and_confirmation_header,route audit,所有 R18 配置写入均要求本机所有者及确认请求头,1/1 pytest,PASS,reports/r18-web.xml,检查实际路由依赖
+P04,Web-pause,tests/web/test_r18_scheduler.py::test_web_appends_one_day_and_stops_on_risk,isolated,逐日追加和固定情景及独立风险暂停,1/1 pytest,PASS,reports/r18-focused.xml,结合分层检查验证与交易控制隔离
+P05,Forward,tests/test_r18_forward.py::test_continuous_windows_and_invalidation,synthetic,63日样本不足及126日复核和252日失效,1/1 pytest,PASS,reports/r18-focused.xml,仅证明软件行为
+P04,Browser,frontend/tests/r18_browser.cjs,Edge mocked API,键盘和加载及重试与单次确认,1440/768/390/320,PASS,frontend/tests/r18_browser.cjs,隔离页面回归
+P05,Prospective,,actual,按冻结规则持续监测真实前瞻样本,仅有首日双源基线,WAITING_INPUT,output/r18/review/final/watch.json,尚无已确认策略日且不作有效性判断

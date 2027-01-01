@@ -25,6 +25,8 @@ def test_only_explicit_non_trading_writes():
         ("/api/v1/config/watchlist", "POST"),
         ("/api/v1/config/briefing-sync", "POST"),
         ("/api/v1/config/r18", "POST"),
+        ("/api/v1/config/r18/preview", "POST"),
+        ("/api/v1/config/r18/confirm", "POST"),
         ("/api/v1/holdings", "POST"),
         ("/api/v1/holdings/correct", "POST"),
         ("/api/v1/holdings/intraday", "POST"),
@@ -42,6 +44,17 @@ def test_only_explicit_non_trading_writes():
         ("/api/v1/risk-report/send", "POST"),
         ("/api/v1/decision-summary/snapshot", "POST"),
     }
+
+
+def test_r18_writes_require_local_owner_and_confirmation_header():
+    from fastapi.routing import iter_route_contexts
+    from api.routes.settings import local_owner
+    from api.services.local_actions import require_local
+
+    for route in iter_route_contexts(app.routes):
+        if (route.path or "").startswith("/api/v1/config/r18") and "POST" in route.original_route.methods:
+            guards = {dep.call for dep in route.original_route.dependant.dependencies}
+            assert {local_owner, require_local} <= guards, route.path
 
 
 def test_api_does_not_import_ui_or_trading_layers():

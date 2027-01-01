@@ -137,7 +137,7 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 [![TraderBridge 项目总览，五条运行路径与共享模块](docs/architecture.png)](docs/architecture.svg)
 
-点击图片查看矢量原图。网页和交易守护进程独立启动。R18 离线实验读取冻结快照，VIX/SPY 前瞻档案由独立 CLI 手动采集。
+点击图片查看矢量原图。网页和交易守护进程独立启动。R18 离线实验读取冻结快照，VIX/SPY 前瞻档案支持[设置页自动采集与策略观测确认](docs/pios/r18/README.md#每日策略观测与长期跟踪)，也可使用独立 CLI。
 
 [架构说明](docs/architecture.md) · [PIOS 长期开发计划](docs/pios/pios-v1.md) · [开发计划进度书](docs/pios/pios-progress.md) · [项目路线图](docs/ROADMAP.md)
 
