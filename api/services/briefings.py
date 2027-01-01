@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from analysis.briefing_delta import content_digest
 from api.schemas.briefings import SGT
 from api.services import local_actions
-from data import briefings
+from data import briefings, briefing_captures
 
 
 def _query(fn, *args):
@@ -54,3 +54,18 @@ def confirm(path, token, *, sync=False):
         return _query(briefings.append, path, item, expected, datetime.now(SGT).isoformat())
     except briefings.PreviewChanged as exc:
         raise HTTPException(409, "简报版本或晨报基线已变化，请返回重新预览") from exc
+
+
+def captures(path, day):
+    return _query(briefing_captures.history, path, day.isoformat())
+
+
+def preview_capture(path, raw):
+    state = _query(briefing_captures.inspect, path, raw)
+    token = None if state["mapped"] else local_actions.remember(("capture", path), raw)
+    return dict(state, token=token)
+
+
+def confirm_capture(path, token, authorize):
+    raw = local_actions.consume(("capture", path), token)
+    return _query(briefing_captures.inspect, path, raw, True, authorize)

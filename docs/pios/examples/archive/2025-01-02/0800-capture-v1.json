@@ -1,0 +1,25 @@
+{
+  "day": "2025-01-02",
+  "slot": "08:00",
+  "source": "https://chatgpt.com/c/synthetic",
+  "source_id": "2025-01-0208:00",
+  "message_id": "fake-2025-01-02-08:00-1",
+  "schema_version": "archive-1",
+  "source_version": 1,
+  "event_at": null,
+  "published_at": "2025-01-02T08:00:00+08:00",
+  "acquired_at": "2025-01-02T18:00:00Z",
+  "complete": true,
+  "content": "# 合成 08:00 1\r\n[来源](https://example.org)",
+  "original_bytes": 47,
+  "content_sha256": "7d772d6f746ad628271c1dd4cbeea0fdd39b1c7d0975eb703d595ef26e0d0fdc",
+  "status": "archived_unverified",
+  "capture_version": 1,
+  "baseline": null,
+  "fact_sources": null,
+  "missing": {
+    "event_at": "原消息未注明截止时间",
+    "fact_sources": "原生引用未解析"
+  },
+  "raw_sha256": "4ef079e220c5725f432310da233c8de9ad0cd2f7d60228ca14835581a39fab1c"
+}

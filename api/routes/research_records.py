@@ -21,6 +21,11 @@ def briefing_history(request: Request, day: date, cache=Depends(get_cache)):
     return briefings.history(cache.db_path, day, writable)
 
 
+@router.get("/briefings/archive")
+def briefing_archive(day: date, cache=Depends(get_cache)):
+    return briefings.captures(cache.db_path, day)
+
+
 @router.get("/briefings/edition", response_model=briefs.Edition)
 def briefing_edition(day: date, slot: briefs.Slot, version: int = Query(ge=1), cache=Depends(get_cache)):
     return briefings.edition(cache.db_path, day, slot, version)

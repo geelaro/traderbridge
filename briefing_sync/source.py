@@ -35,19 +35,22 @@ class GitHubReadError(Rejected):
 
 
 def snapshot(config, client, *, stopped=lambda: False, token=None):
+    roots = ("briefings/", "archive/") if config.get("allow_archive") is True else ("briefings/",)
     repo = config.get("repository")
     if repo is None:
         root = Path(config["directory"])
-        folder = root / "briefings"
-        check(root.is_absolute() and folder.is_dir() and not folder.is_symlink(), "invalid_directory")
+        folders = [root / name for name in roots if (root / name).exists()]
+        check(root.is_absolute() and folders and all(f.is_dir() and not f.is_symlink() for f in folders),
+              "invalid_directory")
 
         def read(name):
             path = root / name
+            folder = root / name.split("/")[0]
             check(path.resolve().is_relative_to(folder.resolve()) and not path.is_symlink()
                   and path.is_file() and path.stat().st_size <= LIMIT, "invalid_file")
             return path.read_bytes()
 
-        return {p.relative_to(root).as_posix() for p in folder.rglob("*.json")}, read
+        return {p.relative_to(root).as_posix() for folder in folders for p in folder.rglob("*.json")}, read
 
     check("directory" not in config and re.fullmatch(r"[\w-]+/[\w.-]+", repo)
           and repo.split("/")[1] not in (".", ".."), "invalid_repository")
@@ -73,7 +76,7 @@ def snapshot(config, client, *, stopped=lambda: False, token=None):
     tree = get("tree", "/git/trees/HEAD?recursive=1")
     check(tree["truncated"] is False, "truncated_tree")
     files = {entry["path"]: entry for entry in tree["tree"]
-             if entry["path"].startswith("briefings/") and entry["path"].endswith(".json")}
+             if entry["path"].startswith(roots) and entry["path"].endswith(".json")}
 
     def read(name):
         entry = files[name]

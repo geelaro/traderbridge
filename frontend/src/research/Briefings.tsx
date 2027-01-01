@@ -110,6 +110,35 @@ function Original({row,refreshKey,onRetry}:{row:Info;refreshKey:number;onRetry:(
   </article>;
 }
 
+type Capture = {
+  slot:Slot; capture_version:number; source_version:number|null; research_version:number|null;
+  message_id:string; message_url?:string; source:string; published_at:string; acquired_at:string; content:string;
+  missing:Record<string,string>; raw_sha256:string;
+};
+const evidence:Record<string,string> = {
+  event_at:"资料截止时间",source_id:"期次标识",source_version:"源版本",fact_sources:"事实来源",baseline:"晨报基线"
+};
+
+function Captured({item}:{item:Capture}) {
+  const linked = item.research_version;
+  return <article>
+    <h3>{slots[item.slot]} · 抓取 {item.capture_version}</h3>
+    {linked ? <p>原文归档记录 · 已关联研究版 V{linked}</p> :
+      <strong className="brief-warning">原文待核验 · 仅供阅读，不用于研究或基线</strong>}
+    <dl>
+      <div><dt>原发布时间</dt><dd>{stamp(item.published_at)}</dd></div>
+      <div><dt>实际获取</dt><dd>{stamp(item.acquired_at)}</dd></div>
+      <div><dt>源版本</dt><dd>{item.source_version ? "V"+item.source_version : "未知"}</dd></div>
+      <div><dt>原消息</dt><dd><a href={item.message_url??item.source} target="_blank" rel="noopener noreferrer">{item.message_url?"打开原消息":"打开原会话"}</a> · {item.message_id}</dd></div>
+    </dl>
+    <details open={!linked}><summary>抓取时缺项及原文</summary>
+      {Object.entries(item.missing).map(([field,reason])=><p key={field}>{evidence[field]} · {reason}</p>)}
+      <pre>{item.content}</pre>
+    </details>
+    <details><summary>原始字节 SHA-256</summary><code>{item.raw_sha256}</code></details>
+  </article>;
+}
+
 function Daily({targetDate:day,refreshKey,onRetry}:Props) {
   const [slot,setSlot]=useState<Slot>("08:00");
   const [version,pick]=useState(0);
@@ -119,6 +148,8 @@ function Daily({targetDate:day,refreshKey,onRetry}:Props) {
   const [compare,toggle]=useState(false);
   const launch=useRef<HTMLButtonElement>(null);
   const {data,error,loading}=useApiResource<History>("/api/v1/"+api+"?day="+day,refreshKey+reload);
+  const archive=useApiResource<Capture[]>("/api/v1/"+api+"/archive?day="+day,refreshKey+reload);
+  const captures=archive.data?.filter(c=>c.slot===slot)??[];
   const list=data?.rows.filter(r=>r.slot===slot)??[];
   const row=list.find(r=>r.version===version)??list[0];
   const baseline=data?.rows.find(r=>r.slot==="08:00" && r.version===row?.baseline);
@@ -128,19 +159,23 @@ function Daily({targetDate:day,refreshKey,onRetry}:Props) {
     notify((result.duplicate?"原文重复，已定位至":"已导入 ")+slots[slot]+" V"+result.version);
   }
   return <section className="briefings">
-    <div className="brief-bar"><div><h2>每日投资简报</h2><p>{day} · 新加坡时间（UTC+8） · 手工归档</p></div>
+    <div className="brief-bar"><div><h2>每日投资简报</h2><p>{day} · 新加坡时间（UTC+8）</p></div>
       {!editing && data?.can_import && <button ref={launch} className="primary-button" onClick={()=>{edit(true);notify("")}}>
         <Upload size={16} aria-hidden/> 导入{slots[slot]}</button>}</div>
     <div className="brief-slots">{(Object.keys(slots) as Slot[]).map(s=>{
       const latest=data?.rows.find(r=>r.slot===s);
       return <button key={s} disabled={editing} aria-pressed={slot===s} onClick={()=>{setSlot(s);pick(0);notify("");toggle(false)}}>
-        <b>{s}</b> {slots[s]}<small>{!data?"—":latest?"最新 V"+latest.version:"未导入"}</small>
+        <b>{s}</b> {slots[s]}<small>{!data?"—":latest?"研究版 V"+latest.version:archive.data?.some(c=>c.slot===s)?"原文待核验":"未导入"}</small>
       </button>;
     })}</div>
     {notice && <p role="status" className="brief-note">{notice}</p>}
+    {!editing && (archive.loading ? <LoadingBlock rows={1}/> : archive.error ?
+      <ErrorBlock message={archive.error} onRetry={onRetry}/> : captures.length>0 &&
+      <div className="brief-originals brief-captures">{captures.map(item=>
+        <Captured item={item} key={slot+item.capture_version}/>)}</div>)}
     {editing ? <ImportForm day={day} slot={slot} done={done} cancel={close}/> :
       loading ? <LoadingBlock rows={4}/> : error ? <ErrorBlock message={error} onRetry={onRetry}/> :
-      !row ? <div className="brief-empty">当日{slots[slot]}尚未导入。{!data?.can_import?"当前为只读模式。":""}</div> : <>
+      !row ? (archive.loading || archive.error || captures.length) ? null : <div className="brief-empty">当日{slots[slot]}尚未导入。{!data?.can_import?"当前为只读模式。":""}</div> : <>
         <div className="brief-actions">
           <label>查看版本 <select value={row.version} onChange={e=>{pick(Number(e.target.value));toggle(false);notify("")}}>
             {list.map(r=><option key={r.version} value={r.version}>V{r.version} · {stamp(r.acquired_at)}</option>)}</select></label>

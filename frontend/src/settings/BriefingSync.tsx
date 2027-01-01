@@ -5,12 +5,13 @@ import "./briefingSync.css";
 
 const endpoint="config/briefing-sync";
 type Settings={
+  allow_archive:boolean; allow_import:boolean;
   unavailable?:string; configured:boolean; revision:string; repository:string;
   repository_id:number; allowed_sources:string[]; pull_times:string[]; automatic:boolean;
   last?:{at:string; automatic:boolean; counts:Record<string,number>; issue:string; code:number};
 };
 const labels:Record<string,string>={
-  archived:"已导入",duplicate:"已存在",not_acquired:"待核验",not_generated:"未生成",
+  archived_unverified:"原文已归档 · 待核验",archived:"研究版已导入",duplicate:"已存在",not_acquired:"待核验",not_generated:"未生成",
   pending_baseline:"等待晨报基线",source_conflict:"来源冲突",missing_version:"版本缺失",
   unauthorized_source:"来源未获授权",invalid_export:"格式不符",missing_links:"缺少引用链接",
   invalid_manifest:"清单异常",retry:"等待重试",digest_mismatch:"摘要不一致"
@@ -34,6 +35,7 @@ function Editor({initial,refresh}:{initial:Settings;refresh:()=>void}) {
     const body={action,revision:state.revision,...(editing?{
       repository:read("repo"),repository_id:Number(read("repoId")),token:read("token"),
       allowed_sources:action==="test"?[]:read("sources").split(/\s+/).filter(Boolean),
+      allow_archive:fields.has("archive"),allow_import:fields.has("research"),
       pull_times:[read("morning"),read("noon")],automatic:auto,
     }:{})};
     setBusy(action);fail("");notify("");
@@ -51,11 +53,11 @@ function Editor({initial,refresh}:{initial:Settings;refresh:()=>void}) {
     <div className="sync-summary">
       <div><small>自动同步 · 新加坡时间</small><strong>{state.automatic?state.pull_times.join(" / "):"已关闭"}</strong></div>
       <div><small>最近同步</small><strong>{last?last.at.slice(0,19).replace("T"," ")+" · "+(last.automatic?"自动":"手动"):"暂无记录"}</strong></div>
-      <button className="primary-button" disabled={!state.configured||dirty||!!busy} onClick={()=>act("sync")}>
+      <button className="primary-button" disabled={!state.configured||(!state.allow_archive&&!state.allow_import)||dirty||!!busy} onClick={()=>act("sync")}>
         {busy==="sync"?"正在同步…":"立即同步"}</button>
     </div>
     {last && <p>{Object.entries(last.counts).map(([key,n])=>(labels[key]??key)+" "+n).join(" · ")} {last.issue}</p>}
-    <p>立即同步将核对全部正式版本并导入当前研究库。待核原文会跳过，重复版本会去重。</p>
+    <p>仅同步已授权的类别。待核原文可阅读，不参与研究或午报基线。</p>
     <form ref={form} key={state.revision} onChange={()=>{change(true);notify("");fail("")}}
       onSubmit={e=>{e.preventDefault();act("save")}}>
       <fieldset disabled={!!busy}>
@@ -70,6 +72,8 @@ function Editor({initial,refresh}:{initial:Settings;refresh:()=>void}) {
         <button type="button" onClick={()=>act("test")}>{busy==="test"?"正在连接…":"测试连接"}</button>
         <label>允许导入的 ChatGPT 链接，每行一个<textarea required name="sources" rows={3}
           placeholder="https://chatgpt.com/c/…" defaultValue={state.allowed_sources.join("\n")}/></label>
+        <label className="sync-auto"><input type="checkbox" name="archive" defaultChecked={state.allow_archive}/>保存待核原文</label>
+        <label className="sync-auto"><input type="checkbox" name="research" defaultChecked={state.allow_import}/>导入符合严格规则的研究版</label>
         <label className="sync-auto"><input type="checkbox" checked={auto} onChange={e=>toggle(e.target.checked)}/>开启自动同步</label>
         <div className="sync-grid">
           <label>晨报检查时间<input name="morning" type="time" required defaultValue={state.pull_times[0]}/></label>

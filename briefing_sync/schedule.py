@@ -9,7 +9,7 @@ import time
 import requests
 
 from api.schemas.briefings import SGT
-from briefing_sync.runtime import Rejected, check, exclusive, read_config
+from briefing_sync.runtime import Rejected, check, exclusive, read_config, may_write
 
 
 def due(now, times):
@@ -35,7 +35,7 @@ def run(path, apply, remote, sync, *, stop=None, backend_config=None):
     stopped = stop.is_set if stop is not None else lambda: False
     emit = print if not backend else lambda *args, **kwargs: None
     if apply:
-        check(config.get("allow_import") is True and config.get("schedule_verified") is True,
+        check(may_write(config) and config.get("schedule_verified") is True,
               "schedule_not_authorized")
     target = Path(config["database"])
     leadership = nullcontext() if backend else exclusive(target, ".briefing-worker.lock")
@@ -58,14 +58,17 @@ def run(path, apply, remote, sync, *, stop=None, backend_config=None):
             check(not stopped(), "stopped")
             check(read_config(path) == config, "schedule_changed")
             expected = due(datetime.now(SGT), config.get("pull_times", ["09:00", "15:00"]))
+            tiers = {root for root, flag in (("briefings", "allow_import"), ("archive", "allow_archive"))
+                     if config.get(flag) is True}
+            expected = {(root, day, slot) for root in tiers for day, slot in expected}
             latest = {}
 
             def observe(name, status, state):
-                match = re.fullmatch(r"briefings/([0-9-]+)/(0800|1400)-v\d+.json", name)
+                match = re.fullmatch(r"(briefings|archive)/([0-9-]+)/(0800|1400)(?:-capture)?-v\d+.json", name)
                 if match:
-                    day, slot = match.groups()
-                    latest[day, slot[:2] + ":" + slot[2:]] = (
-                        status in ("archived", "duplicate") and state.get("mapped") is True)
+                    root, day, slot = match.groups()
+                    latest[root, day, slot[:2] + ":" + slot[2:]] = (
+                        status in ("archived", "archived_unverified", "duplicate") and state.get("mapped") is True)
 
             try:
                 with exclusive(target) if managed else nullcontext():
@@ -83,6 +86,6 @@ def run(path, apply, remote, sync, *, stop=None, backend_config=None):
             if not missing and result != 2:
                 emit("due_verified" if not result else "due_verified_other_issues")
                 return result
-            for day, slot in sorted(missing):
-                emit(day, slot, "due_unconfirmed")
+            for root, day, slot in sorted(missing):
+                emit(root, day, slot, "due_unconfirmed")
         return result or 1

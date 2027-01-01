@@ -41,3 +41,7 @@ def exclusive(target, suffix=".schedule.lock"):
                 raise Rejected("already_running") from None
             raise
         yield
+
+
+def may_write(config):
+    return config.get("allow_import") is True or config.get("allow_archive") is True

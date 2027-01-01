@@ -16,3 +16,5 @@ class Action(BaseModel):
     allowed_sources: list[Source] = Field(default_factory=list, max_length=100)
     pull_times: list[Clock] = Field(default_factory=lambda: ["09:00", "15:00"], min_length=2, max_length=2)
     automatic: StrictBool = False
+    allow_archive: StrictBool = False
+    allow_import: StrictBool = False

@@ -17,9 +17,9 @@ from pydantic import ValidationError
 from api.access import DashboardAccess
 from api.book_setup import LocalOwner, book_path
 from api.routes.briefing_sync import router
-from api.schemas.briefing_sync import Export
+from api.schemas.briefing_sync import Capture, Export
 from briefing_sync.source import GitHubSession, snapshot
-from briefing_sync.runtime import Rejected, check, credential, exclusive, read_config
+from briefing_sync.runtime import Rejected, check, credential, exclusive, read_config, may_write
 
 HOST = "http://127.0.0.1:8000"
 SLOTS = ("08:00", "14:00")
@@ -52,29 +52,33 @@ def post(client, endpoint, payload):
     return response.json()
 
 
-def reconcile(client, item, apply):
-    payload = item.model_dump(mode="json")
-    state = post(client, "/preview", payload)
+def reconcile(client, item, apply, raw=None):
+    capture = isinstance(item, Capture)
+    payload = raw.decode("utf-8") if capture else item.model_dump(mode="json")
+    prefix = "/capture" if capture else ""
+    archived = "archived_unverified" if capture else "archived"
+    state = post(client, prefix + "/preview", payload)
     if not state["mapped"]:
         if not apply:
             return ("duplicate" if state["duplicate"] else "pending_import"), state
-        post(client, "/confirm", {"token": state["token"]})
+        post(client, prefix + "/confirm", {"token": state["token"]})
         # Also covers a concurrent confirmation. Never advance on the response alone.
-        saved = post(client, "/preview", payload)
+        saved = post(client, prefix + "/preview", payload)
         check(saved["mapped"] and saved["digest"] == item.content_sha256
               and saved["baseline"] == state["baseline"], "retry")
-        return ("duplicate" if state["duplicate"] else "archived"), saved
+        return ("duplicate" if state["duplicate"] else archived), saved
     return "duplicate", state
 
 
-def parse(raw, day, slot, version, allowed):
+def parse(raw, day, slot, version, allowed, capture=False):
     data = json.loads(raw.decode("utf-8"))
-    check(data["day"] == day and data["slot"] == slot and data["source_version"] == version,
+    version_key = "capture_version" if capture else "source_version"
+    check(data["day"] == day and data["slot"] == slot and data[version_key] == version,
           "path_mismatch")
-    check(all(isinstance(data.get(k), str) for k in ("event_at", "published_at", "acquired_at")),
+    check(capture or all(isinstance(data.get(k), str) for k in ("event_at", "published_at", "acquired_at")),
           "missing_time")
     try:
-        item = Export.model_validate(data)
+        item = (Capture if capture else Export).model_validate(data)
     except ValidationError as exc:
         error = exc.errors(include_input=False)[0]
         reason = error["msg"].removeprefix("Value error, ")
@@ -83,8 +87,8 @@ def parse(raw, day, slot, version, allowed):
     return item
 
 
-def manifests(files, read, day, pin):
-    prefix = f"briefings/{day}/"
+def manifests(files, read, day, pin, root="briefings"):
+    prefix = f"{root}/{day}/"
     names = [name for name in files if name.startswith(prefix + "manifest-")]
     check(names, "missing_manifest")
     previous = {}
@@ -93,7 +97,7 @@ def manifests(files, read, day, pin):
         check(name in files, "missing_manifest_version")
         raw = read(name)
         doc = json.loads(raw.decode("utf-8"))
-        check(doc["day"] == day and doc["schema_version"] == "1", "invalid_manifest")
+        check(doc["day"] == day and doc["schema_version"] == ("archive-1" if root == "archive" else "1"), "invalid_manifest")
         for slot in SLOTS:
             value = doc[slot]
             old = previous.get(slot)
@@ -120,24 +124,53 @@ def sync(config_path, apply, remote, *, observe=None, scheduled_config=None, sto
     allowed = config["allowed_sources"]
     check(isinstance(allowed, list) and allowed, "invalid_allowlist")
 
+    check(not apply or may_write(config), "disabled")
+    files, read = snapshot(config, remote, stopped=stopped, token=token)
+    roots = []
+    if config.get("allow_archive") is True:
+        roots.append("archive")
+    if config.get("allow_import") is True or (not apply and not roots):
+        roots.append("briefings")
+    results = []
+    for root in roots:
+        names = {name for name in files if name.startswith(root + "/")}
+        results.append(sync_tier(config_path, config, target, allowed, names, read, root, apply,
+                                 observe, stopped, quiet, owner_header))
+    check(files, "empty_source")
+    return max(results)
+
+
+def sync_tier(config_path, config, target, allowed, files, read, root, apply,
+              observe, stopped, quiet, owner_header):
+    capture = root == "archive"
+    flag = "allow_archive" if capture else "allow_import"
+    suffix = "-capture" if capture else ""
+
     def authorize():
         check(not stopped(), "stopped")
         current = read_config(config_path)
-        check(apply and current == config and current.get("allow_import") is True, "disabled")
+        check(apply and current == config and current.get(flag) is True, "disabled")
 
     if apply:
         authorize()
-    files, read = snapshot(config, remote, stopped=stopped, token=token)
+    if not files:
+        if not quiet:
+            print(root, "empty_source")
+        if observe:
+            observe(root, "empty_source", {})
+        return 1
     days = set()
     for name in files:
-        match = re.fullmatch(r"briefings/(\d{4}-\d\d-\d\d)/(manifest|0800|1400)-v[1-9]\d{0,5}\.json", name)
+        match = re.fullmatch(root + r"/(\d{4}-\d\d-\d\d)/(?:manifest|(?:0800|1400)"
+                             + suffix + r")-v[1-9]\d{0,5}\.json", name)
         check(match, "invalid_path")
         days.add(date.fromisoformat(match[1]).isoformat())
-    check(days, "empty_source")
     journal = target.with_name(target.name + ".sync.sqlite")
     check(not journal.is_symlink(), "invalid_journal")
     failed = False
     with local_client(target, authorize, owner_header) as client:
+        client.app.state.capture_only = capture
+        client.app.state.allowed_sources = allowed
         post(client, "/authorize", {})
         location = journal if apply else (
             journal.as_uri() + "?mode=ro" if journal.exists() else ":memory:")
@@ -160,29 +193,29 @@ def sync(config_path, apply, remote, *, observe=None, scheduled_config=None, sto
                 state = state or {}
                 if observe:
                     observe(name, status, state)
-                failed |= status not in ("archived", "duplicate", "pending_import", "pending_prior", "not_generated")
+                failed |= status not in ("archived", "archived_unverified", "duplicate", "pending_import", "pending_prior", "not_generated")
                 if not quiet:
-                    print(name, status, "PIOS", state.get("version", "-"), "baseline", state.get("baseline", "-"))
+                    print(name, status, "capture" if capture else "PIOS", state.get("version", "-"), "baseline", state.get("baseline", "-"))
                 if apply:
                     authorize()
                     db.execute("INSERT OR REPLACE INTO results VALUES (?,?,?,?,?)",
                                (name, status, state.get("version"), state.get("baseline"), state.get("digest")))
 
             for (name,) in db.execute("SELECT name FROM pins").fetchall():
-                if name not in files:
+                if name.startswith(root + "/") and name not in files:
                     report(name, "missing_version")
                     days.discard(name.split("/")[1])
             for day in sorted(days):
                 try:
-                    doc = manifests(files, read, day, pin)
+                    doc = manifests(files, read, day, pin, root)
                 except (Rejected, ValueError, KeyError, TypeError) as exc:
-                    report(day, str(exc) if isinstance(exc, Rejected) else "invalid_manifest")
+                    report(root + "/" + day, str(exc) if isinstance(exc, Rejected) else "invalid_manifest")
                     continue
                 for slot in SLOTS:
-                    prefix = f"briefings/{day}/{slot.replace(':', '')}-v"
+                    prefix = f"{root}/{day}/{slot.replace(':', '')}{suffix}-v"
                     hashes = doc[slot]
                     if isinstance(hashes, str):
-                        report(day + " " + slot, hashes)
+                        report(("archive/" if capture else "") + day + " " + slot, hashes)
                         hashes = []
                     names = {prefix + str(i) + ".json" for i in range(1, len(hashes)+1)}
                     if any(f.startswith(prefix) and f not in names for f in files):
@@ -195,12 +228,12 @@ def sync(config_path, apply, remote, *, observe=None, scheduled_config=None, sto
                             check(name in files, "missing_version")
                             raw = read(name)
                             check(sha256(raw).hexdigest() == digest, "source_conflict")
-                            item = parse(raw, day, slot, version, allowed)
+                            item = parse(raw, day, slot, version, allowed, capture)
                             pin(name, digest)
                             if waiting:
                                 report(name, "pending_prior")
                                 continue
-                            status, state = reconcile(client, item, apply)
+                            status, state = reconcile(client, item, apply, raw)
                             waiting = not apply and not state["mapped"]
                             report(name, status, state)
                         except (requests.RequestException, httpx2.HTTPError):
@@ -226,7 +259,7 @@ def main():
                 return run(args.config, args.apply, remote, sync)
             if args.apply:
                 config = json.loads(args.config.read_text("utf-8"))
-                check(config.get("allow_import") is True, "disabled")
+                check(may_write(config), "disabled")
                 with exclusive(Path(config["database"])):
                     return sync(args.config, True, remote, scheduled_config=config)
             return sync(args.config, False, remote)

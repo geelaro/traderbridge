@@ -14,7 +14,7 @@ from .test_briefings import HOST, READER
 
 PATH = "/api/v1/config/briefing-sync"
 TOKEN = "github_pat_private_sample"
-BODY = dict(repository="org/data", repository_id=42, token=TOKEN, revision="", allowed_sources=[URL])
+BODY = dict(allow_import=True, repository="org/data", repository_id=42, token=TOKEN, revision="", allowed_sources=[URL])
 
 
 @pytest.fixture

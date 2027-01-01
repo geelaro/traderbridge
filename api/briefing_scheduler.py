@@ -10,6 +10,7 @@ from threading import Thread
 
 from api.schemas.briefings import SGT
 from data.cache import default_db_path
+from briefing_sync.runtime import may_write
 
 logger = logging.getLogger("briefing_sync")
 
@@ -27,7 +28,7 @@ def load_enabled(path, target):
     config = json.loads(path.read_text("utf-8"))
     if (config.get("schedule_mode") != "backend"
             or any(config.get(k) is not True for k in (
-                "schedule_enabled", "schedule_verified", "allow_import"))
+                "schedule_enabled", "schedule_verified")) or not may_write(config)
             or Path(config["database"]) != target):
         logger.warning("briefing_sync disabled_or_target_mismatch")
         return None

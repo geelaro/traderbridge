@@ -35,6 +35,7 @@ def status():
                 repository_id=config.get("repository_id", 1519273063),
                 allowed_sources=config.get("allowed_sources", []),
                 pull_times=config.get("pull_times", ["09:00", "15:00"]),
+                allow_archive=config.get("allow_archive", False), allow_import=config.get("allow_import", False),
                 automatic=config.get("schedule_enabled", False), last=state.get("last"))
 
 
@@ -72,14 +73,18 @@ def update(body, header):
     config = dict(repository=repo, repository_id=body.repository_id, database=str(target),
                   allowed_sources=sorted(set(body.allowed_sources)), pull_times=body.pull_times,
                   schedule_mode="backend", schedule_enabled=body.automatic,
-                  schedule_verified=body.automatic, allow_import=True, revision=uuid4().hex)
+                  schedule_verified=body.automatic, allow_import=body.allow_import,
+                  allow_archive=body.allow_archive, revision=uuid4().hex)
+    check(not body.automatic or body.allow_archive or body.allow_import, "no_tier")
     schedule.due(datetime.now(SGT), body.pull_times)
     with remote() as client:
         files, _ = source.snapshot(config, client, token=token)
     if body.action == "test":
         editions = sum(bool(re.fullmatch(r"briefings/\d{4}-\d\d-\d\d/(0800|1400)-v[1-9]\d*\.json", f))
                        for f in files)
-        return f"已连接私有仓库，正式目录有 {editions} 个简报版本文件。测试连接不会导入。"
+        captures = sum(f.startswith("archive/") and "-capture-v" in f for f in files)
+        extra = f"原文目录有 {captures} 个抓取文件。" if body.allow_archive else ""
+        return f"已连接私有仓库，正式目录有 {editions} 个简报版本文件。{extra}测试连接不会导入。"
     check(bool(config["allowed_sources"]), "missing_sources")
     value = dict(config=config, token=token)
     if body.automatic:
@@ -162,6 +167,8 @@ def reason(exc):
             hint = "请稍后重试或检查代理"
         return f"GitHub 读取{stage}失败（HTTP {exc.status}），{hint}"
     return {
+        "no_tier": "启用自动同步前请选择至少一项写入权限",
+        "disabled": "没有启用写入权限",
         "missing_config": "请先保存配置",
         "missing_credential": "请填写有效的 GitHub 令牌。更换仓库时须重新填写。",
         "missing_sources": "请填写至少一个允许导入的 ChatGPT 会话链接",
