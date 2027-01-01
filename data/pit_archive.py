@@ -6,6 +6,7 @@ import os
 import time
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 
 import exchange_calendars as xc
 import pandas as pd
@@ -33,10 +34,18 @@ def grid(first, last):
     a, b = pd.Timestamp(first), pd.Timestamp(last)
     if a > b or b - a > pd.Timedelta(days=10000):
         raise ValueError("invalid date range")
+    return dict(_session_bounds(a, b))
+
+
+@lru_cache(maxsize=16)
+def _session_bounds(a, b):
+    # Only immutable exchange bounds are reusable. Never cache receipts or cutoffs.
     cal = xc.get_calendar("XNYS", start=a - pd.Timedelta(days=15), end=b + pd.Timedelta(days=15))
-    return {str(d.date()): (micros(cal.session_close(d).to_pydatetime()),
-                           micros(cal.session_open(cal.next_session(d)).to_pydatetime()))
-            for d in cal.sessions_in_range(a, b)}
+    return tuple(
+        (str(d.date()), (micros(cal.session_close(d).to_pydatetime()),
+                         micros(cal.session_open(cal.next_session(d)).to_pydatetime())))
+        for d in cal.sessions_in_range(a, b)
+    )
 
 
 def select(days, observations, cutoff):

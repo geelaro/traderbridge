@@ -102,6 +102,17 @@ def test_failure_record(archive, code, raw, status):
     assert pit.report(DAY, DAY, AT)["coverage"][DAY]["VIX"] is None
 
 
+def test_repeated_calendar_queries_share_only_immutable_bounds():
+    first = pit.grid(DAY, DAY)
+    bounds = first.pop(DAY)
+    hits = pit._session_bounds.cache_info().hits
+    assert pit.grid(AT.date(), AT.date()) == {DAY: bounds}
+    assert pit._session_bounds.cache_info().hits == hits + 1
+    assert DAY not in pit.grid("2026-12-29", "2026-12-30")
+    with pytest.raises(ValueError, match="invalid date range"):
+        pit.grid("2026-12-29", DAY)
+
+
 def test_invalid_instrument_and_calendar():
     with pytest.raises(ValueError):
         pit.parse("SPY", spy("QQQ"), DAY)
