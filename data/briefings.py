@@ -454,6 +454,16 @@ def reserve_delivery(path, day, slot, version, destination):
         return _reserve(db, day, slot, version, destination)
 
 
+def delivery_text(path, day, slot, version, digest):
+    row = edition(path, day, slot, version)
+    if not row or content_digest(row["content"]) != digest:
+        raise ValueError("简报已变更，请重新预检")
+    text = row["content"].removeprefix("\ufeff").strip()
+    if not text or len(json.dumps({"text": text}, ensure_ascii=False).encode()) > 19000:
+        raise ValueError("简报为空或超出单条文本容量，请先修订原文")
+    return text
+
+
 def prepare_delivery(path, day, slot, version, destination, *, reserve=False,
                      expected_digest=None, expected_context=None):
     """Check one daily handoff. Only explicit reservation changes the local DB."""

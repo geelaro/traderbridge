@@ -11,10 +11,9 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from analysis.briefing_delta import content_digest
 from data import briefings
 from scripts.briefing_target import archive_alias
-from scripts.feishu_channel import ConfigError, app_token, configured_target, send_app, send_hook
+from utils.feishu_channel import ConfigError, app_token, configured_target, send_app, send_hook
 
 
 def deliver(args):
@@ -30,12 +29,7 @@ def deliver(args):
     if not plan["ready"]:
         return plan, 1
 
-    row = briefings.edition(*key[:-1])
-    if not row or content_digest(row["content"]) != plan["digest"]:
-        raise ConfigError("简报已变更，请重新预检")
-    text = row["content"].removeprefix("\ufeff").strip()
-    if not text or len(json.dumps({"text": text}, ensure_ascii=False).encode()) > 19000:
-        raise ConfigError("简报为空或超出单条文本容量，请先修订原文")
+    text = briefings.delivery_text(*key[:-1], plan["digest"])
     confirmation = hashlib.sha256(json.dumps(
         [str(path), destination, day, args.slot, args.version, text, channel, app, plan["context"]],
         ensure_ascii=False, sort_keys=True,

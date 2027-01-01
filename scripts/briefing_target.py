@@ -1,12 +1,12 @@
 """Local target selection for archived briefing records."""
-import hashlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def archive_alias(target):
-    return "feishu-" + hashlib.sha256(target.encode()).hexdigest()[:24]
+    from utils.feishu_channel import archive_alias as alias
+    return alias(target)
 
 
 def add_target_options(parser):
@@ -19,7 +19,7 @@ def resolve_target(parser, args):
     if args.destination is not None:
         return args.destination
     # Explicit aliases must remain usable without transport dependencies.
-    from scripts.feishu_channel import ConfigError, configured_target
+    from utils.feishu_channel import ConfigError, configured_target
     try:
         _, target, _, _ = configured_target(ROOT, args.channel, address_only=True)
     except ConfigError as exc:

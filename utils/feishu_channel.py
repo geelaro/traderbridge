@@ -1,4 +1,4 @@
-"""Synchronous Feishu transports for local CLI use. No implicit retries."""
+"""Synchronous Feishu transports for local CLI and opt-in scheduled delivery. No implicit retries."""
 import hashlib
 import json
 import os
@@ -55,6 +55,10 @@ def configured_target(root, channel=None, chat=None, *, address_only=False):
         if not setting(key):
             raise ConfigError(f"缺少 {key}")
     return channel, configured, setting("FEISHU_APP_ID"), setting("FEISHU_APP_SECRET")
+
+
+def archive_alias(target):
+    return "feishu-" + hashlib.sha256(target.encode()).hexdigest()[:24]
 
 
 def target_alias(target):

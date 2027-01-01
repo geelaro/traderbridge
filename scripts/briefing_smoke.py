@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from analysis.briefing_delta import content_digest
 from data import briefings
 
-from scripts.feishu_channel import (
+from utils.feishu_channel import (
     ConfigError, app_token, configured_target, send_app, send_hook, target_alias,
 )
 
