@@ -66,6 +66,25 @@ def check(browser, width):
     assert page.locator("#quick-options a").count() < 50
     page.keyboard.press("Enter")
     expect(page.locator(".catalog-entry")).to_have_count(1)
+    tablet = 760 < width <= 1100
+    if tablet:
+        page.get_by_label("打开导航").click()
+    nav = page.locator(".workspace-drawer nav" if tablet else ".workspace-rail nav" if width > 1100 else ".mobile-nav")
+    expect(nav.locator("a")).to_have_count(8 if width > 760 else 5)
+    expect(nav.locator('a[aria-current]')).to_have_text("研究")
+    expect(nav.get_by_role("link", name="决策", exact=True)).to_have_attribute("href", f"/research/opportunities?date={DAY}")
+    if tablet:
+        page.keyboard.press("Escape")
+    if width > 940:
+        picker = page.locator(".research-picker button")
+        picker.click()
+        menu = page.get_by_role("navigation", name="研究视图")
+        expect(menu.get_by_text("样本外验证")).to_be_visible()
+        expect(menu.get_by_text("交易执行")).to_have_count(0)
+        page.keyboard.press("Escape")
+        expect(picker).to_be_focused()
+    else:
+        expect(page.get_by_label("研究视图").locator("option")).to_have_count(13)
     assert f"date={DAY}" in page.url and "symbol=T1499" in page.url
     page.locator(".catalog-name").click()
     expect(page.locator(".catalog-info")).to_be_visible()
@@ -77,6 +96,7 @@ def check(browser, width):
     page.keyboard.press("Control+k")
     page.get_by_role("combobox", name="输入代码、名称或页面").fill("绩效")
     page.keyboard.press("Enter")
+    expect(nav.locator("a[aria-current]")).to_have_text("复盘")
     expect(page.get_by_text("该区间暂无平仓成交")).to_be_visible()
     expect(page.get_by_text("策略持仓", exact=True)).to_be_visible()
     with page.expect_response("**/pnl/realized?*period=7d"):

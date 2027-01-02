@@ -22,24 +22,20 @@ const icons: Record<string, LucideIcon> = {
   "/risk/report": FileChartColumn,
 };
 
-const sections = [
-  { title: "研究资料", paths: ["catalog", "briefings", "evidence", "coverage", "company"] },
-  { title: "决策复盘", paths: ["opportunities", "execution", "reviews", "knowledge", "cards"] },
-  { title: "策略检验", paths: ["studies", "r18", "", "portfolio", "signals", "forward", "analog"] },
-  { title: "收益归因与模拟", paths: ["brinson", "factors", "monte-carlo"] },
-];
-
 type Link = [string, string];
 
 function grouped(links: Link[]) {
-  const groups = sections.map(({title,paths}) => ({
-    title, items: links.filter(([href]) => paths.includes(href.split("/")[2] ?? "")),
-  }));
-  const rest = links.filter(link => !groups.some(group => group.items.includes(link)));
-  return rest.length ? [...groups, { title: "其他", items: rest }] : groups;
+  const review = links.some(([href]) => href === "/research/cards");
+  const main = review
+    ? ["/research/cards", "/research/reviews", "/research/knowledge", "/performance"]
+    : ["/research/catalog", "/research/briefings", "/research/evidence", "/research/coverage", "/research/company"];
+  return [
+    {title: review ? "持仓与判断" : "研究资料", items:links.filter(([href])=>main.includes(href))},
+    {title: review ? "归因与记录" : "高级研究", items:links.filter(([href])=>!main.includes(href))},
+  ];
 }
 
-function ResearchMenu({links, active, suffix}: {links:Link[]; active:string; suffix:string}) {
+function ResearchMenu({links, active, suffix, label}: {label:string; links:Link[]; active:string; suffix:string}) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -63,7 +59,7 @@ function ResearchMenu({links, active, suffix}: {links:Link[]; active:string; suf
       <Icon size={16}/>{links.find(([href]) => href === active)?.[1]}
       <span>切换视图</span><ChevronDown size={15}/>
     </button>
-    {open && <nav aria-label="研究视图" className="research-options">
+    {open && <nav aria-label={label} className="research-options">
       {grouped(links).map(({title,items}) => <div key={title}>
         <strong>{title}</strong>
         {items.map(([href,name]) => {
@@ -88,11 +84,11 @@ type Props = {
 export default function ViewNav({title,tabs,active,date,note}: Props) {
   const suffix = date === localToday() ? "" : "?date=" + encodeURIComponent(date);
   const links = Object.entries(tabs);
-  const research = active.startsWith("/research");
+  const research = links.length > 4;
   const label = title + "视图";
   return <div className="view-bar">
     <h1>{title}</h1>
-    {research ? <ResearchMenu links={links} active={active} suffix={suffix}/> : <nav className="research-nav" aria-label={label}>
+    {research ? <ResearchMenu label={label} links={links} active={active} suffix={suffix}/> : <nav className="research-nav" aria-label={label}>
       {links.map(([href,name]) => {
         const Icon = icons[href];
         return <a onClick={followLink} key={href} href={href+suffix} aria-current={active===href?"page":undefined}>

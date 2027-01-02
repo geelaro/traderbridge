@@ -1,3 +1,4 @@
+import { reviewTitles } from "../components/researchTitles";
 import { loadView } from "../components/loadView";
 import "./breakdown.css";
 import { memo, useMemo, useState } from "react";
@@ -112,12 +113,12 @@ function Profit({ targetDate, refreshKey, onRetry }: PageProps) {
   </>;
 }
 
-const tabs = { "/performance": "盈亏分析", "/performance/decisions": "决策复盘", "/performance/operations": "运行记录" };
+
 
 export default function PerformancePage(props: PageProps) {
   const path = window.location.pathname.replace(/\/$/, "");
   return <main className="main-content">
-    <ViewNav title="绩效" tabs={tabs} active={path} date={props.targetDate}
+    <ViewNav title="复盘" tabs={reviewTitles} active={path} date={props.targetDate}
       note={path.endsWith("/decisions") ? "截至当前" : undefined}/>
     {path.endsWith("/decisions") ? <Decisions {...props} /> : path.endsWith("/operations") ?
       <Operations {...props} renderTrades={trades => <Trades trades={trades} />} /> : <Profit {...props} />}

@@ -136,15 +136,11 @@ export default function WealthPage() {
     <div className="pios">
     <main>
       <nav aria-label="投资总览导航" className="wealth-nav">
-        <button disabled={busy} aria-current={view==="home"?"page":undefined} onClick={()=>navigate(false)}>全局仪表盘</button>
+        <button disabled={busy} aria-current={view==="home"?"page":undefined} onClick={()=>navigate(false)}>投资总览</button>
         <button disabled={busy} aria-current={view!=="home"?"page":undefined} onClick={()=>navigate(true)}>财富战略</button>
-        <a href="/research/catalog">投资研究</a><a href="/research/opportunities">投资决策</a>
-        <a href="/research/execution">交易执行</a><a href="/research/reviews">认知复盘</a>
-        <a href="/research/knowledge">个人知识库</a>
       </nav>
       <div className="w-row"><div><h1 ref={title} tabIndex={-1}>{{home:"投资总览",vix:"VIX 与逆周期仓位",contribution:"风险贡献",budget:"组合风险预算",exposure:"ETF 穿透",strategy:"财富战略",edit:"管理资产与目标",preview:"核对估值与目标"}[view]}</h1>
         {r && view!=="vix" && view!=="contribution" && view!=="budget" && view!=="exposure" && view!=="edit" && <small>{version||view==="preview"?"手工估值 · "+r.day+" · "+r.base:"已登记资产 · 自动估值 · "+r.base}{view==="preview"?" · 尚未保存":version?" · 历史快照 V"+version:book?.version?" · 沿用方案 V"+book.version+"（"+book.settings_day+"）":""}</small>}</div>
-        {view==="home" && <button className="w-primary" onClick={()=>navigate(true)}>财富战略 →</button>}
         {view==="strategy" && book && !version && !!book.accounts.length && <button className="w-primary" onClick={()=>{edit(book.plan);show("edit")}}>管理资产与目标</button>}
       </div>
       {view==="strategy" && <div className="w-actions">

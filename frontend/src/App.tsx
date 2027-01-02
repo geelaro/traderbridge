@@ -1,3 +1,4 @@
+import { workspace } from "./components/researchTitles";
 import { ConfigurationScope } from "./configuration";
 import { loadView } from "./components/loadView";
 import { useCallback, useEffect, useState } from "react";
@@ -52,7 +53,8 @@ export default function App() {
     else url.searchParams.set("date", targetDate);
     window.history.replaceState(history.state, "", url);
   }, [targetDate]);
-  useEffect(() => { document.title = "TraderBridge | " + page.title; }, [page]);
+  const title = page.path === "/research" || page.path === "/performance" ? workspace(path).title : page.title;
+  useEffect(() => { document.title = "TraderBridge | " + title; }, [title]);
   const isLoading = summary.loading || market.loading || signals.loading || positions.loading;
   const navDate = targetDate === today ? "" : `?${dateParam}`;
 

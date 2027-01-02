@@ -1,48 +1,30 @@
 import { followLink } from "../navigation";
 import QuickSearch from "./QuickSearch";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { workspace } from "./researchTitles";
 import {
-  BookOpen, BriefcaseBusiness, Building2, ChartNoAxesCombined, ChevronRight,
-  ChevronsLeft, ChevronsRight, ClipboardCheck, Compass, FileChartColumn,
-  House, LibraryBig, Menu, Moon, Sun, Newspaper, PieChart, Settings, ShieldCheck,
+  BookOpen, BriefcaseBusiness, ChevronRight, ChevronsLeft, ChevronsRight,
+  ClipboardCheck, Compass, House, Menu, Moon, Sun, PieChart, Settings, ShieldCheck,
   Wallet, X, type LucideIcon,
 } from "lucide-react";
 
-type Link = { path: string; title: string; icon: LucideIcon; nested?: boolean };
-const groups: {name: string; links: Link[]}[] = [
-  { name: "工作台", links: [
-    {path: "/", title: "今日概览", icon: House},
-    {path: "/wealth", title: "投资总览", icon: PieChart},
-  ]},
-  { name: "投资组合", links: [
-    {path: "/holdings", title: "真实持仓", icon: Wallet},
-    {path: "/research/cards", title: "持仓复盘", icon: ClipboardCheck, nested: true},
-  ]},
-  { name: "投资研究", links: [
-    {path: "/research", title: "研究", icon: BookOpen},
-    {path: "/research/catalog", title: "研究目录", icon: LibraryBig, nested: true},
-    {path: "/research/briefings", title: "每日简报", icon: Newspaper, nested: true},
-    {path: "/research/studies", title: "策略与事件", icon: ClipboardCheck, nested: true},
-    {path: "/research/r18", title: "样本外验证", icon: ChartNoAxesCombined, nested: true},
-    {path: "/research/company", title: "公司深研", icon: Building2, nested: true},
-    {path: "/research/opportunities", title: "机会池", icon: Compass, nested: true},
-  ]},
-  { name: "分析与风险", links: [
-    {path: "/performance", title: "绩效", icon: ChartNoAxesCombined},
-    {path: "/risk", title: "风控", icon: ShieldCheck},
-    {path: "/risk/report", title: "综合报告", icon: FileChartColumn, nested: true},
-  ]},
-  { name: "系统", links: [{path: "/settings", title: "设置", icon: Settings}] },
+type Link = { path: string; title: string; icon: LucideIcon };
+const shortcuts: Link[] = [
+  {path:"/", title:"今日", icon:House},
+  {path:"/holdings", title:"持仓", icon:Wallet},
+  {path:"/research/catalog", title:"研究", icon:BookOpen},
+  {path:"/research/opportunities", title:"决策", icon:Compass},
+  {path:"/research/cards", title:"复盘", icon:ClipboardCheck},
 ];
-
+const groups = [
+  {name:"工作台", links:shortcuts},
+  {name:"资产与风险", links:[
+    {path:"/wealth", title:"投资总览", icon:PieChart},
+    {path:"/risk", title:"风控", icon:ShieldCheck},
+  ]},
+  {name:"系统", links:[{path:"/settings", title:"设置", icon:Settings}]},
+];
 const links = groups.flatMap(group => group.links);
-const shortcuts = [
-  {path: "/", title: "今日", icon: House},
-  {path: "/wealth", title: "总览", icon: PieChart},
-  {path: "/holdings", title: "持仓", icon: Wallet},
-  {path: "/research", title: "研究", icon: BookOpen},
-  {path: "/performance", title: "绩效", icon: ChartNoAxesCombined},
-];
 
 const preference = "traderbridge.nav.compact";
 
@@ -68,7 +50,9 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
     desktop.addEventListener("change", close);
     return () => desktop.removeEventListener("change", close);
   }, []);
-  const active = links.find(item => item.path === path) ?? links.find(item => item.path === section)!;
+  const parent = section === "/research" || section === "/performance" ? workspace(path).path : section;
+  const active = links.find(item => item.path === parent) ?? shortcuts[0];
+  const mobilePath = parent === "/wealth" ? "/holdings" : parent === "/risk" ? "/" : parent;
   const group = groups.find(item => item.links.includes(active))!;
   function toggle() {
     setCompact(!compact);
@@ -94,8 +78,7 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
         {groups.map(({name, links}) => <div className="workspace-group" key={name}>
           <div className="workspace-label">{name}</div>
           {links.map(item => <a onClick={followLink} key={item.path} href={item.path + suffix}
-            title={item.title} aria-label={item.title} aria-current={active === item ? "page" : undefined}
-            className={item.nested ? "sub-link" : undefined}>
+            title={item.title} aria-label={item.title} aria-current={active === item ? (path === item.path ? "page" : "location") : undefined}>
             <item.icon size={17} aria-hidden="true"/><span>{item.title}</span>
           </a>)}
           {name === "系统" && <button type="button" className="theme-toggle" onClick={toggleTheme}
@@ -127,8 +110,7 @@ export default function WorkspaceHeader({path, section, suffix, children}: {
     </header>
     <nav className="mobile-nav" aria-label="快捷导航">
       {shortcuts.map(item => <a onClick={followLink} key={item.path} href={item.path + suffix}
-        aria-current={active.path === item.path ? "page" :
-          group.links[0].path === item.path && (item.path === "/holdings" || item.path === "/research") ? "location" : undefined}>
+        aria-current={mobilePath === item.path ? (path === item.path ? "page" : "location") : undefined}>
         <item.icon size={19} aria-hidden="true"/>{item.title}
       </a>)}
     </nav>

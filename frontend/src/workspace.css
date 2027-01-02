@@ -73,39 +73,18 @@ body:has(.workspace-drawer[open]) { overflow: hidden; }
   font-weight: 500;
 }
 .workspace-group a svg { stroke-width: 1.8; }
-.workspace-group a:is([href^="/holdings"],[href^="/performance"],[href^="/research"]:not(.sub-link)) svg {
-  color: white;
-  padding: 3px;
-  width: 20px;
-  height: 20px;
-  margin: 0 -1.5px;
-  background: #10766b;
-  border-radius: 6px;
+.workspace-rail > nav, .workspace-drawer nav {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 80px);
 }
-.workspace-group a[href^="/research"]:not(.sub-link) svg { background: #4966c8; }
-.workspace-group a[href^="/performance"]:not(.sub-link) svg { background: #7556ae; }
-.workspace-group .sub-link { padding-left: 37px; font-size: 13px; min-height: 34px; }
-.sub-link::before {
-  content: "";
-  position: absolute;
-  top: -2px;
-  bottom: 50%;
-  left: 19px;
-  width: 10px;
-  border: solid var(--line);
-  border-width: 0 0 1px 1px;
-  border-bottom-left-radius: 6px;
-}
-.sub-link:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 19px;
-  border-left: 1px solid var(--line);
-}
+.workspace-group:last-child { margin-top: auto; }
+.workspace-group:first-child a { min-height: 42px; }
+.workspace-group a[aria-current] svg { color: var(--link); }
 .workspace-group a:hover, .workspace-brand button:hover, .workspace-menu:hover { background: var(--wash); }
 .workspace-group a[aria-current] { background: var(--nav-active); color: var(--ink); font-weight: 650; }
 .compact .workspace-brand { flex-direction: column; height: auto; padding: 16px 0; }
-.compact :is(strong, .workspace-label, a span), .compact .sub-link::before, .compact .sub-link::after { display: none; }
+.compact :is(strong, .workspace-label, a span) { display: none; }
 .compact .workspace-group a { padding: 0; justify-content: center; }
 .compact .workspace-group { margin-bottom: 14px; }
 

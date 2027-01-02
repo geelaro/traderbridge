@@ -1,6 +1,6 @@
 import { loadView } from "../components/loadView";
 import type { ViewProps } from "../components/AnalysisView";
-import { researchTitles } from "../components/researchTitles";
+import { workspace } from "../components/researchTitles";
 import ViewNav from "../components/ViewNav";
 
 const SingleResearch = loadView(() => import("./SingleResearch"));
@@ -51,7 +51,7 @@ export default function ResearchPage(props: { targetDate: string; refreshKey: nu
   ] as const;
   const [active,View] = views.find(([href])=>href===path) ?? views.find(([href])=>href==="/research")!;
   return <main className="main-content research-content">
-    <ViewNav title="研究" tabs={researchTitles} active={active} date={props.targetDate}
+    <ViewNav {...workspace(active)} active={active} date={props.targetDate}
       note={history ? "截至当前" : undefined}/>
     <View {...props}/>
   </main>;

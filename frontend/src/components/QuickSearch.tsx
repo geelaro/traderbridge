@@ -2,16 +2,17 @@ import { useConfiguration } from "../configuration";
 import { followLink, navigate } from "../navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Search, X } from "lucide-react";
-import { researchTitles } from "./researchTitles";
+import { researchTitles, decisionTitles, reviewTitles } from "./researchTitles";
 import "./quickSearch.css";
 
 const rowHeight = 48;
 const overscan = 8;
 
 const views:Record<string,string> = {
-  ...researchTitles,
+  ...researchTitles, ...decisionTitles, ...reviewTitles,
+  "/holdings":"真实持仓", "/":"今日概览",
   "/risk/analytics":"风险量化", "/risk/what-if":"What-If",
-  "/performance/decisions":"决策复盘", "/performance/operations":"运行记录",
+  "/risk/report":"综合报告",
 };
 
 export default function QuickSearch({links,suffix}: {
@@ -46,10 +47,14 @@ export default function QuickSearch({links,suffix}: {
   const options = useMemo(() => {
     if (!open) return [];
     const pages = new Map(links.map(({path,title})=>[path,title]));
+    const aliases = new Map(pages);
+    aliases.set("/wealth", "资产总览 财富总览 VIX 逆周期仓位");
+    aliases.set("/research/reviews", "认知复盘");
+    aliases.set("/performance", "盈亏分析");
     for (const [path,title] of Object.entries(views)) pages.set(path,title);
     const items = [...pages].map(([path,title])=>({
       title, detail:"页面", href:path+suffix,
-      text:(title+" "+path+" "+(path==="/settings"?"自选股 观察列表":"")).toLowerCase(),
+      text:(title+" "+(aliases.get(path) ?? "")+" "+path+" "+(path==="/settings"?"自选股 观察列表":"")).toLowerCase(),
     }));
     for (const item of data?.watchlist ?? []) {
       const params = new URLSearchParams(suffix);
