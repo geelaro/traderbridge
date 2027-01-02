@@ -77,3 +77,9 @@ test("flag a missing task widget only after its heading and preserve real lists"
   assert.doesNotMatch(read("其他内容\n\n/"),/brief-task-gap/);
   assert.match(read("**研究任务**\n\n- [ ] 项目甲\n- [x] 项目乙"),/contains-task-list.*项目甲.*项目乙/s);
 });
+
+test("numbered checklist placeholders require a task heading and preserve real checklists", () => {
+  assert.match(read("**下一交易日研究清单**\n\n/4"), /brief-task-gap/);
+  assert.doesNotMatch(read("**下一交易日研究清单**\n\n- [ ] 事件甲"), /brief-task-gap/);
+  assert.doesNotMatch(read("**其他**\n\n/4"), /brief-task-gap/);
+});

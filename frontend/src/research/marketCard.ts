@@ -15,11 +15,14 @@ function text(node?:Element):string {
 
 const numeric=/^[+−-]?\d[\d,]*(?:\.\d+)?(?:[%％]|\s*(?:bp|bps|点))?$/i;
 
-function metric(nodes:RootContent[], index:number) {
+function metric(nodes:RootContent[], index:number, overview=false) {
   const label=block(nodes[index]), value=block(nodes[index+1]);
   const number=text(value);
-  if(!label || !value || !/^.{1,36}$/.test(text(label)) || !numeric.test(number)) return;
-  const tone=/^[−-]/.test(number) ? "market-down" : number.startsWith("+") ? "market-up" : "market-number";
+  if(!label || !value || !/^.{1,36}$/.test(text(label))) return;
+  const approximate=overview && numeric.test(number.replace(/^(?:近|约|超过)\s*/,""));
+  const qualitative=overview && !/[：:。！？]/.test(text(label)) && label.tagName==="p" && emphasized(value) && /^[^。！？\n]{1,18}$/.test(number);
+  if(!numeric.test(number) && !approximate && !qualitative) return;
+  const tone=qualitative && !approximate ? "market-text" : /^[−-]/.test(number) ? "market-down" : number.startsWith("+") ? "market-up" : "market-number";
   return box("div","market-metric",[
     box("dt","market-label",label.children),box("dd",tone,value.children),
   ]);
@@ -79,22 +82,33 @@ function emphasized(node:Element) {
   return node.tagName!=="p" || (node.children.length===1 && child.type==="element" && child.tagName==="strong");
 }
 
-// Only infer branches from a named path with a distinct pair of bold outcomes.
+// Accept two emphasized outcomes or two consecutive subject / potential-impact pairs.
 function riskPath(nodes:RootContent[], start:number) {
   const heading=block(nodes[start]);
-  if(!heading || !/^(?:当前|主要)?风险传导路径[：:]?$/.test(text(heading))) return;
+  if(!heading || !/^(?:当前|主要|潜在)?风险传导(?:路径)?[：:]?$/.test(text(heading))) return;
   const cause=block(nodes[start+1]);
   if(!cause || !emphasized(cause) || !/^[^。！？\n]{1,60}$/.test(text(cause))) return;
   const stages=[box("div","risk-cause",cause.children)];
   let end=start+2;
+  const outcomes:Element[]=[];
   while(end<nodes.length && stages.length<=6) {
     const step=block(nodes[end]);
     if(!step || emphasized(step) || !/^[^。！？\n]{1,80}$/.test(text(step))) break;
+    const impact=block(nodes[end+1]);
+    if(impact?.tagName==="p" && /^潜在[^。！？\n]{1,20}$/.test(text(impact))) {
+      outcomes.push(box("div","risk-result",[
+        box("span","risk-subject",step.children),box("span","risk-impact",impact.children),
+      ]));
+      end+=2;
+      if(outcomes.length===2) break;
+      continue;
+    }
+    if(outcomes.length) return;
     stages.push(box("div","risk-step",step.children));
     end++;
   }
   if(stages.length<2) return;
-  const outcomes:Element[]=[];
+  if(outcomes.length===1 || (outcomes.length && /^潜在/.test(text(block(nodes[end+1]))))) return;
   while(end<nodes.length && outcomes.length<3) {
     const result=block(nodes[end]);
     if(!result || !emphasized(result) || !/^[^。！？\n]{1,48}$/.test(text(result))) break;
@@ -156,9 +170,9 @@ export function marketCards() {
     for(let i=0;i<nodes.length;) {
       const heading=block(nodes[i]);
       const placeholder=block(nodes[i+1]);
-      if(heading && emphasized(heading) && /^研究任务[：:]?$/.test(text(heading)) &&
+      if(heading && emphasized(heading) && /^(?:研究任务|(?:下一交易日|今日|午间|周末)?研究清单)[：:]?$/.test(text(heading)) &&
         placeholder?.tagName==="p" && placeholder.children.length===1 &&
-        placeholder.children[0].type==="text" && text(placeholder)==="/") {
+        placeholder.children[0].type==="text" && /^\/(?:\d{1,3})?$/.test(text(placeholder))) {
         output.push(heading,box("div","brief-task-gap",[]));
         i+=2;
         continue;
@@ -182,14 +196,14 @@ export function marketCards() {
         continue;
       }
       const title=block(nodes[i]), summary=block(nodes[i+1]);
-      if(!title || !summary || !/^市场状态[：:]?$/.test(text(title)) || !/^.{1,100}$/.test(text(summary))) {
+      if(!title || !summary || !/^市场状态(?:更新)?[：:]?$/.test(text(title)) || !/^.{1,100}$/.test(text(summary))) {
         output.push(nodes[i++]);
         continue;
       }
       const metrics:Element[]=[];
       let end=i+2;
       while(end+1<nodes.length) {
-        const item=metric(nodes,end);
+        const item=metric(nodes,end,metrics.length<2);
         if(!item) break;
         metrics.push(item);
         end+=2;
@@ -203,7 +217,7 @@ export function marketCards() {
         box("div","market-summary",summary.children),
         box("dl","market-metrics",metrics),
       ];
-      for(const pattern of [/^(?:截至|数据截至|注[：:])/,/^来源[：:]/]) {
+      for(const pattern of [/^(?:截至|数据截至|注[：:]|.{1,60}并非.{0,16}价格)/,/^来源[：:]/]) {
         const note=block(nodes[end]);
         if(note?.tagName==="p" && pattern.test(text(note))) {
           card.push(box("div","market-note",note.children));

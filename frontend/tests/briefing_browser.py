@@ -132,6 +132,47 @@ REPORT = f"""# 每日观察与午间更新
 <script>window.unsafe=true</script>
 """
 REPORT += '\n## PIOS 同步元数据\n```json\n{"source_id":"test","event_at":null,"source_version":null}\n```'
+NOON_REPORT = """## 午报独立保存
+
+市场状态更新
+
+# 关注需求变化
+
+材料成本
+
+# 近3%
+
+行业政策
+
+## 逐步明确
+
+**潜在风险传导：**
+
+**供应减少**
+
+成本上升
+
+利润分化
+
+上游行业
+
+潜在受益
+
+下游行业
+
+潜在承压
+
+以上是研究情景。
+
+**下一交易日研究清单**
+
+/4
+
+### PIOS 单向同步元数据
+```json
+{"source_id":"example","source_version":null,"event_at":null}
+```
+"""
 BASE = dict(day=DAY, source="合成样本", event_at=STAMP, acquired_at=STAMP, imported_at=STAMP,
             digest="0"*64, version=1, slot="08:00", baseline=None)
 NOON = dict(BASE, slot="14:00", baseline=1)
@@ -259,12 +300,22 @@ def check(browser, width):
     page.wait_for_function("document.activeElement.scrollLeft > 0")
     page.route("**/briefings?day=*", lambda route: route.fulfill(json=dict(day=DAY, can_import=False, rows=[])))
     page.route("**/archive?day=*", lambda route: route.fulfill(json=[
-        dict(NOON, capture_version=1, published_at=STAMP, content="午报独立保存", research_version=None)]))
+        dict(NOON, capture_version=1, published_at=STAMP, content=NOON_REPORT, message_url="https://example.org/noon", research_version=None)]))
     page.reload()
     expect(page.locator(".brief-empty")).to_contain_text("暂无晨报")
     page.locator(".brief-slots button").last.click()
     expect(page.locator(".brief-reading")).to_contain_text("午报独立保存")
     expect(page.locator(".briefings")).not_to_contain_text("基线")
+    noon = page.locator(".brief-reading")
+    expect(noon.locator(".market-metric dd")).to_have_text(["近3%", "逐步明确"])
+    expect(noon.locator(".risk-step")).to_have_count(2)
+    expect(noon.locator(".risk-impact")).to_have_text(["潜在受益", "潜在承压"])
+    expect(noon.locator(".brief-task-gap a")).to_have_attribute("href", "https://example.org/noon")
+    expect(noon).not_to_contain_text("同步元数据")
+    expect(noon).not_to_contain_text("/4")
+    assert noon.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    page.get_by_role("button", name="原文", exact=True).click()
+    expect(page.locator(".brief-body pre")).to_have_text(NOON_REPORT)
     assert not errors, errors
     page.close()
 
