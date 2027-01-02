@@ -29,6 +29,7 @@ REPORT = f"""# 每日观察与午间更新
 
 <script>window.unsafe=true</script>
 """
+REPORT += '\n## PIOS 同步元数据\n```json\n{"source_id":"test","event_at":null,"source_version":null}\n```'
 BASE = dict(day=DAY, source="合成样本", event_at=STAMP, acquired_at=STAMP, imported_at=STAMP,
             digest="0"*64, version=1, slot="08:00", baseline=None)
 NOON = dict(BASE, slot="14:00", baseline=1)
@@ -80,7 +81,10 @@ def check(browser, width):
     page.goto(f"http://localhost/research/briefings?date={DAY}")
     capture = page.locator(".brief-captures")
     expect(capture.locator("article")).to_have_count(1)
-    expect(capture.locator(".brief-warning")).to_contain_text("待核验")
+    expect(page.locator(".briefings")).not_to_contain_text("待核验")
+    expect(page.locator(".brief-reading")).to_have_count(1)
+    expect(capture).not_to_contain_text("同步元数据")
+    expect(capture).not_to_contain_text("source_id")
     first = measure(capture.locator(".brief-reading"))
     expect(capture.locator(".brief-citation")).to_be_visible()
     assert not page.evaluate("window.unsafe")
@@ -88,9 +92,9 @@ def check(browser, width):
     expect(capture.locator("pre")).to_have_text(REPORT)
     capture.get_by_role("button", name="阅读", exact=True).click()
     page.locator(".brief-slots button").last.click()
-    page.locator(".brief-actions select").select_option("1")
+    page.locator(".brief-actions select").select_option("r1")
     expect(page.locator(".brief-reading")).to_contain_text("版本 1")
-    page.get_by_role("button", name="对照晨报 V1").click()
+    page.get_by_role("button", name="对照晨报").click()
     bodies = page.locator(".brief-reading")
     expect(bodies).to_have_count(2)
     metrics = [first, measure(bodies.first), measure(bodies.last)]
@@ -102,6 +106,14 @@ def check(browser, width):
     table.focus()
     table.press("ArrowRight")
     page.wait_for_function("document.activeElement.scrollLeft > 0")
+    page.route("**/briefings?day=*", lambda route: route.fulfill(json=dict(day=DAY, can_import=False, rows=[])))
+    page.route("**/archive?day=*", lambda route: route.fulfill(json=[
+        dict(NOON, capture_version=1, published_at=STAMP, content="午报独立保存", research_version=None)]))
+    page.reload()
+    expect(page.locator(".brief-empty")).to_contain_text("暂无晨报")
+    page.locator(".brief-slots button").last.click()
+    expect(page.locator(".brief-reading")).to_contain_text("午报独立保存")
+    expect(page.locator(".briefings")).not_to_contain_text("基线")
     assert not errors, errors
     page.close()
 
