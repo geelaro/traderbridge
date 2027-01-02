@@ -137,3 +137,5 @@
 .brief-task-gap ul {list-style-type:circle}
 .brief-reading .task-list-item {list-style:none}
 .brief-reading .task-list-item input[type=checkbox] {display:inline-block;width:17px;height:17px;min-height:0;margin:0 8px 0 0;vertical-align:middle}
+.brief-market .market-metric dd.market-text {font-size:clamp(17px,4cqi,21px)}
+.brief-risk-path .risk-impact {font-size:.9em;color:var(--muted);font-weight:400}

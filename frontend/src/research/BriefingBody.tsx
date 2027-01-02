@@ -152,7 +152,7 @@ function readingText(content:string) {
     const meta=JSON.parse(block.slice(block.indexOf("\n")+1));
     if(!meta || typeof meta.source_id!=="string" || !("event_at" in meta) ||
        !("source_version" in meta || "version_mode" in meta)) return content;
-    return text.slice(0,start).trimEnd().replace(/\n(?:#{1,6} +)?(?:PIOS *|简报 *)?同步元数据[：:]?$/i,"");
+    return text.slice(0,start).trimEnd().replace(/\n(?:#{1,6} +)?(?:PIOS *|简报 *)?(?:单向)?同步元数据[：:]?$/i,"");
   } catch { return content; }
 }
 
