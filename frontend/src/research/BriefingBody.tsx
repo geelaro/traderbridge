@@ -1,3 +1,4 @@
+import {marketCards} from "./marketCard";
 import {memo, useState} from "react";
 import Markdown, {type Components} from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -122,7 +123,7 @@ const Reading = memo(function Reading({content}:{content:string}) {
   return <div className="brief-reading">
     {parts.map((part,i)=>!part ? null : i%3===1 ? <BarChart key={i} raw={part}/> :
       i%3===2 ? <StaticChart key={i} raw={part}/> :
-      <Markdown key={i} skipHtml components={components} remarkPlugins={[remarkGfm]}>{inlineMarkers(part)}</Markdown>)}
+      <Markdown key={i} skipHtml components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[marketCards]}>{inlineMarkers(part)}</Markdown>)}
   </div>;
 });
 

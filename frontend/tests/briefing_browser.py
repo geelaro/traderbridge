@@ -13,6 +13,32 @@ REPORT = f"""# 每日观察与午间更新
 
 {TEXT}
 
+## 今日核心结论
+
+市场状态
+
+# 关注需求变化
+
+行业甲本周
+
+# -1.23%
+
+行业乙本周
+
+# -3.21%
+
+长期债券收益率
+
+# 3.45%
+
+波动指数
+
+# 18.54
+
+截至上一交易日。
+
+来源：[示例](https://example.org)
+
 ## 重点变化
 
 - **需求**：{TEXT}
@@ -85,6 +111,15 @@ def check(browser, width):
     expect(page.locator(".brief-reading")).to_have_count(1)
     expect(capture).not_to_contain_text("同步元数据")
     expect(capture).not_to_contain_text("source_id")
+    card = capture.locator(".brief-market")
+    expect(card.locator("dd")).to_have_count(4)
+    expect(card.locator("a")).to_have_text("示例")
+    assert card.evaluate("""el => {
+      const [a,b,c,d] = [...el.querySelectorAll("dt")].map(x=>x.getBoundingClientRect());
+      const values = el.querySelectorAll("dd");
+      return a.y===b.y && c.y===d.y && b.x>a.x && c.y>a.y && el.scrollWidth<=el.clientWidth
+        && getComputedStyle(values[0]).color!==getComputedStyle(values[2]).color;
+    }""")
     first = measure(capture.locator(".brief-reading"))
     expect(capture.locator(".brief-citation")).to_be_visible()
     assert not page.evaluate("window.unsafe")

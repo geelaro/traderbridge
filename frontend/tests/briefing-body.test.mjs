@@ -39,3 +39,10 @@ test("reading does not embed remote images, raw HTML or unsafe links", () => {
   assert.doesNotMatch(html, /<img|<script|href=|example\.org|javascript:/i);
   assert.match(html, /链接待核/);
 });
+
+test("market card groups signed figures, keeps sources and leaves incomplete blocks alone", () => {
+  const start="市场状态\n\n# 观察行业轮动\n\n指数甲\n\n# −1.20%";
+  assert.doesNotMatch(read(start), /brief-market/);
+  const html=read(start+"\n\n指数乙\n\n**+2.30%**\n\n来源：[公告](https://example.org/doc)\n\n## 风险");
+  assert.match(html,/brief-market.*market-down.*−1.20%.*market-up.*\+2.30%.*href="https:\/\/example.org\/doc".*<\/section>.*风险/s);
+});
