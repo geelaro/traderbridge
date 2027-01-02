@@ -79,6 +79,36 @@ REPORT = f"""# 每日观察与午间更新
 
 这是研究情景，尚未发生。
 
+### 近期重要日历
+
+以下均为新加坡时间。
+
+1月
+
+# 04
+
+周一
+
+**行业景气报告**
+
+关注订单变化。
+
+**22:30 市场恢复交易**
+
+[数据日历](https://example.org/calendar)、[交易日历](https://example.org/trading)
+
+1月
+
+# 08
+
+周五
+
+**就业报告**
+
+具体时间以公告为准。
+
+[公开资料](https://example.org/news)
+
 ## 重点变化
 
 - **需求**：{TEXT}
@@ -181,6 +211,15 @@ def check(browser, width):
         && getComputedStyle(el.querySelector(".risk-step"),"before").content.includes("↓")
         && el.scrollWidth<=el.clientWidth;
     }""")
+    days = capture.locator(".brief-calendar-day")
+    expect(days).to_have_count(2)
+    expect(days.first.locator(".calendar-event")).to_have_count(2)
+    expect(days.first.locator("a")).to_have_count(2)
+    expect(days.last.locator(".calendar-number")).to_have_text("08")
+    assert days.evaluate_all("""rows => rows.every(el => {
+      const [date,events] = [...el.children].map(n=>n.getBoundingClientRect());
+      return date.right<events.x && events.width>el.clientWidth*.7 && el.scrollWidth<=el.clientWidth;
+    })""")
     first = measure(capture.locator(".brief-reading"))
     expect(capture.locator(".brief-citation")).to_be_visible()
     assert not page.evaluate("window.unsafe")

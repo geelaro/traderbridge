@@ -63,3 +63,11 @@ test("risk paths preserve the caveat outside and skip ambiguous branches", () =>
   assert.doesNotMatch(read(pair+"\n\n**结果丙**"), /brief-risk-path/);
   assert.doesNotMatch(read(pair.replace("风险传导路径","市场观察")), /brief-risk-path/);
 });
+
+test("calendar groups dates without inventing missing events or times", () => {
+  const date="2月\n\n# 09\n\n星期二";
+  const entry=date+"\n\n**行业数据**\n\n具体时间未定。";
+  assert.doesNotMatch(read(date),/brief-calendar-day/);
+  assert.doesNotMatch(read(entry.replace("星期二","其他信息")),/brief-calendar-day/);
+  assert.match(read(entry+"\n\n## 下节"), /calendar-number[^>]*>09.*calendar-event.*具体时间未定。<\/div><\/div><\/div>.*下节/s);
+});

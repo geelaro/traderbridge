@@ -108,11 +108,58 @@ function riskPath(nodes:RootContent[], start:number) {
   return {end,diagram};
 }
 
+const monthPattern=/^(?:0?[1-9]|1[0-2])月$/;
+
+function calendarDay(nodes:RootContent[], start:number) {
+  const month=block(nodes[start]);
+  if(!month || !monthPattern.test(text(month))) return;
+  const day=block(nodes[start+1]), weekday=block(nodes[start+2]);
+  if(!day || !weekday || !/^(?:0?[1-9]|[12]\d|3[01])日?$/.test(text(day)) ||
+    !/^(?:周|星期|礼拜)[一二三四五六日天]$/.test(text(weekday))) return;
+  const events:Element[]=[];
+  let end=start+3;
+  while(end<nodes.length) {
+    const title=block(nodes[end]);
+    if(!title || !emphasized(title) || monthPattern.test(text(title)) ||
+      (title.tagName!=="p" && !/^\d{1,2}:\d{2}/.test(text(title)) && events.length)) break;
+    events.push(box("div","calendar-event",title.children));
+    end++;
+    const detail=block(nodes[end]);
+    if(detail?.tagName==="p" && !emphasized(detail) && !monthPattern.test(text(detail)) &&
+      !detail.children.some(n=>n.type==="element" && n.tagName==="a")) {
+      events.push(box("div","calendar-detail",detail.children));
+      end++;
+    }
+    const source=block(nodes[end]);
+    if(source?.tagName==="p" && !emphasized(source) &&
+      source.children.some(n=>n.type==="element" && n.tagName==="a")) {
+      events.push(box("div","calendar-source",source.children));
+      end++;
+      break;
+    }
+  }
+  if(!events.length) return;
+  return {end,element:box("div","brief-calendar-day",[
+    box("div","calendar-date",[
+      box("span","calendar-month",month.children),
+      box("strong","calendar-number",day.children),
+      box("span","calendar-weekday",weekday.children),
+    ]),
+    box("div","calendar-events",events),
+  ])};
+}
+
 export function marketCards() {
   return (tree:Root)=>{
     const nodes=tree.children.filter(n=>n.type!=="text" || n.value.trim());
     const output:RootContent[]=[];
     for(let i=0;i<nodes.length;) {
+      const date=calendarDay(nodes,i);
+      if(date) {
+        output.push(date.element);
+        i=date.end;
+        continue;
+      }
       const path=riskPath(nodes,i);
       if(path) {
         output.push(nodes[i],path.diagram);
