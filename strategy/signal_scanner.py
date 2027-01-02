@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 import pandas as pd
 
 from strategy import STRATEGY_MAP
-from strategy.actions import latest_action
+from strategy.actions import ReplayError, latest_action, require_replay
 from utils import get_logger
 
 if TYPE_CHECKING:
@@ -35,6 +35,9 @@ class SignalScanner:
         If provided, signals are persisted to the signal_history table.
     lookback_years : int
         How many years of bar data to fetch before scanning.
+    replay_backend : str
+        Opt in to read-only Rust scans for daily MACD/KDJ and Turtle only.
+        Other rules stay in Python. Signal persistence requires Python.
     """
 
     def __init__(
@@ -45,7 +48,13 @@ class SignalScanner:
         weekly_anchor: str = "W-FRI",
         *,
         preview: Optional[Callable] = None,
+        replay_backend: str = "python",
     ):
+        if replay_backend == "rust":
+            require_replay()
+        elif replay_backend != "python":
+            raise ValueError(f"Unknown replay backend: {replay_backend}")
+        self.replay_backend = replay_backend
         self.provider = provider
         self.cache = cache
         self.lookback_years = lookback_years
@@ -76,6 +85,10 @@ class SignalScanner:
             Each dict: symbol, name, strategy, signal, price, atr,
             bar_date, indicators, orphan (bool).
         """
+        if self.replay_backend == "rust" and self.replay_cache is not None:
+            raise ReplayError("Incremental replay requires the Python backend")
+        if self.replay_backend == "rust" and self.cache is not None:
+            raise ReplayError("Rust replay is read-only. Signal persistence requires Python")
         if target_date is None:
             target_date = date.today().isoformat()
 
@@ -209,10 +222,14 @@ class SignalScanner:
                 df_sig = df_sig.loc[df_sig.index <= cutoff]
                 if df_sig.empty:
                     continue
-                if self.replay_cache is None:
+                if self.replay_backend == "rust" and strat_name in ("daily_macd_kdj", "turtle_trading"):
+                    action_state = latest_action(strategy, df_sig, backend="rust")
+                elif self.replay_cache is None:
                     action_state = latest_action(strategy, df_sig)
                 else:
                     action_state = self.replay_cache.latest(("signals", symbol, strat_name), strategy, df_sig)
+            except ReplayError:
+                raise
             except Exception:
                 logger.exception("策略计算失败: %s %s", symbol, strat_name)
                 continue

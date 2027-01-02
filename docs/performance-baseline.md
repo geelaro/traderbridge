@@ -2,6 +2,8 @@
 
 [架构图](architecture.svg) · [技术分工](pios/pios-v1.md#rust-plan) · [各场景 CSV](performance-baseline.csv)
 
+[第四阶段 P0 实测](performance-replay.md)补充了优化后 Python 和 Rust 收盘回放的逐根差分、交替计时和内存对照。
+
 2027-01-01，Windows 本地测量，起始提交 `32b1048`。本轮任务是找出下一步值得投入的计算热点。频率与使用规模采用下文的合成负载，未按真实用户流量加权。所有操作均在离线研究环境和临时库内完成。
 
 ## 推荐顺序

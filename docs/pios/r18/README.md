@@ -1,6 +1,6 @@
 # R18 A–D 离线复核
 
-原复核使用项目 Pipenv 和 pios_core 0.28.1。0.28.2 和当前构建 0.29.0 同样支持 A–D，运行元数据记录实际扩展版本。[独立 PIT 档案](pit-archive.md) 要求 0.28.2 或 0.29.0，采集结果未接入冻结回测。开发环境和原生构建见 [native](../../../native/README.md)。审批范围仅限研究。按字节保存的 [原文](PIOS-R18-AD-Codex.md) 摘要为 937160191f67dce490b9f3182209d297cb2ad7037e79c6fb6ae845d29345ee23。[协议](protocol.v1.json) 规范摘要为 8be3d65e026c4312ed9e27e9cdf0d56af53d5af48976a1e7e6fed33ca871de6e。source_spec_sha256 是原 JSON 元数据，和交付指令文件摘要分别保留。
+原复核使用项目 Pipenv 和 pios_core 0.28.1。0.28.2、0.29.0 和当前构建 0.30.0 同样支持 A–D，运行元数据记录实际扩展版本。[独立 PIT 档案](pit-archive.md) 要求 0.28.2、0.29.0 或 0.30.0，采集结果未接入冻结回测。开发环境和原生构建见 [native](../../../native/README.md)。审批范围仅限研究。按字节保存的 [原文](PIOS-R18-AD-Codex.md) 摘要为 937160191f67dce490b9f3182209d297cb2ad7037e79c6fb6ae845d29345ee23。[协议](protocol.v1.json) 规范摘要为 8be3d65e026c4312ed9e27e9cdf0d56af53d5af48976a1e7e6fed33ca871de6e。source_spec_sha256 是原 JSON 元数据，和交付指令文件摘要分别保留。
 
 ## 复现
 
