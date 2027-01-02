@@ -13,6 +13,102 @@ REPORT = f"""# 每日观察与午间更新
 
 {TEXT}
 
+## 今日核心结论
+
+市场状态
+
+# 关注需求变化
+
+行业甲本周
+
+# -1.23%
+
+行业乙本周
+
+# -3.21%
+
+长期债券收益率
+
+# 3.45%
+
+波动指数
+
+# 18.54
+
+截至上一交易日。
+
+来源：[示例](https://example.org)
+
+### 区域观察
+
+工业PMI
+
+# 48.0
+
+前值47.8
+
+服务业PMI
+
+# 52.0
+
+前值51.6
+
+---
+
+产出指数
+
+**51.0**
+
+订单指数：49.0
+
+数据发布时间：示例时间，二手来源。
+
+来源：[公开报告](https://example.org/report)
+
+### 当前风险传导路径
+
+**原材料价格波动**
+
+采购预算调整
+
+供应链交付周期变化
+
+**库存管理压力上升**
+
+**现金周转放缓**
+
+这是研究情景，尚未发生。
+
+### 近期重要日历
+
+以下均为新加坡时间。
+
+1月
+
+# 04
+
+周一
+
+**行业景气报告**
+
+关注订单变化。
+
+**22:30 市场恢复交易**
+
+[数据日历](https://example.org/calendar)、[交易日历](https://example.org/trading)
+
+1月
+
+# 08
+
+周五
+
+**就业报告**
+
+具体时间以公告为准。
+
+[公开资料](https://example.org/news)
+
 ## 重点变化
 
 - **需求**：{TEXT}
@@ -85,6 +181,45 @@ def check(browser, width):
     expect(page.locator(".brief-reading")).to_have_count(1)
     expect(capture).not_to_contain_text("同步元数据")
     expect(capture).not_to_contain_text("source_id")
+    cards = capture.locator(".brief-market")
+    expect(cards).to_have_count(2)
+    card = cards.first
+    comparison = cards.last
+    expect(comparison.locator(".market-previous")).to_have_text(["前值47.8", "前值51.6"])
+    expect(comparison.locator(".market-details dd")).to_have_text(["51.0", "49.0"])
+    expect(comparison.locator(".market-note")).to_contain_text("二手来源")
+    assert comparison.evaluate("""el => {
+      const [a,b] = [...el.querySelectorAll(".market-previous")].map(n=>n.getBoundingClientRect());
+      const [c,d] = [...el.querySelectorAll(".market-details dd")].map(n=>n.getBoundingClientRect());
+      return a.y===b.y && b.x>a.x && c.y>a.bottom && d.y>c.y && c.right===d.right
+        && el.scrollWidth<=el.clientWidth;
+    }""")
+    expect(card.locator("dd")).to_have_count(4)
+    expect(card.locator("a")).to_have_text("示例")
+    assert card.evaluate("""el => {
+      const [a,b,c,d] = [...el.querySelectorAll("dt")].map(x=>x.getBoundingClientRect());
+      const values = el.querySelectorAll("dd");
+      return a.y===b.y && c.y===d.y && b.x>a.x && c.y>a.y && el.scrollWidth<=el.clientWidth
+        && getComputedStyle(values[0]).color!==getComputedStyle(values[2]).color;
+    }""")
+    flow = capture.get_by_role("figure", name="当前风险传导路径")
+    expect(flow.locator(".risk-step")).to_have_count(2)
+    expect(flow).not_to_contain_text("这是研究情景")
+    assert flow.evaluate("""el => {
+      const [a,b,c,d,e] = [...el.querySelectorAll(".risk-cause,.risk-step,.risk-result")].map(n=>n.getBoundingClientRect());
+      return a.bottom<b.y && b.bottom<c.y && c.bottom<d.y && d.y===e.y && d.right<e.x
+        && getComputedStyle(el.querySelector(".risk-step"),"before").content.includes("↓")
+        && el.scrollWidth<=el.clientWidth;
+    }""")
+    days = capture.locator(".brief-calendar-day")
+    expect(days).to_have_count(2)
+    expect(days.first.locator(".calendar-event")).to_have_count(2)
+    expect(days.first.locator("a")).to_have_count(2)
+    expect(days.last.locator(".calendar-number")).to_have_text("08")
+    assert days.evaluate_all("""rows => rows.every(el => {
+      const [date,events] = [...el.children].map(n=>n.getBoundingClientRect());
+      return date.right<events.x && events.width>el.clientWidth*.7 && el.scrollWidth<=el.clientWidth;
+    })""")
     first = measure(capture.locator(".brief-reading"))
     expect(capture.locator(".brief-citation")).to_be_visible()
     assert not page.evaluate("window.unsafe")
