@@ -69,3 +69,17 @@
 @container (max-width:240px) {
   .brief-market dl.market-metrics {grid-template-columns:1fr}
 }
+.brief-market dl.market-metrics:first-child {margin-top:0}
+.brief-market .market-metric dd.market-previous {font-size:15px;font-weight:400;margin-top:9px}
+.brief-market dl.market-details {
+  display:grid;
+  grid-template-columns:1fr;
+  gap:12px;
+  margin:16px 0 0;
+  padding:16px 0 0;
+  border-top:1px solid var(--line);
+  border-radius:0;
+  background:none;
+}
+.brief-market .market-details .market-metric {display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.brief-market .market-details dd {font-size:17px;margin:0;text-align:right}

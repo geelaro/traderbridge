@@ -46,3 +46,11 @@ test("market card groups signed figures, keeps sources and leaves incomplete blo
   const html=read(start+"\n\n指数乙\n\n**+2.30%**\n\n来源：[公告](https://example.org/doc)\n\n## 风险");
   assert.match(html,/brief-market.*market-down.*−1.20%.*market-up.*\+2.30%.*href="https:\/\/example.org\/doc".*<\/section>.*风险/s);
 });
+
+test("comparison cards require two complete groups and keep following sources outside", () => {
+  const first="指数甲\n\n# 50.0\n\n前值49.0";
+  const second="\n\n指数乙\n\n# 51.0";
+  assert.doesNotMatch(read(first+second),/brief-market/);
+  const html=read(first+second+"\n\n前值：50.5\n\n来源：[报告](https://example.org/report)");
+  assert.match(html,/market-previous.*49.0.*51.0.*前值：50.5.*<\/section>.*href="https:\/\/example.org\/report"/s);
+});

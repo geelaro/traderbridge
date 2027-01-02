@@ -39,6 +39,32 @@ REPORT = f"""# 每日观察与午间更新
 
 来源：[示例](https://example.org)
 
+### 区域观察
+
+工业PMI
+
+# 48.0
+
+前值47.8
+
+服务业PMI
+
+# 52.0
+
+前值51.6
+
+---
+
+产出指数
+
+**51.0**
+
+订单指数：49.0
+
+数据发布时间：示例时间，二手来源。
+
+来源：[公开报告](https://example.org/report)
+
 ## 重点变化
 
 - **需求**：{TEXT}
@@ -111,7 +137,19 @@ def check(browser, width):
     expect(page.locator(".brief-reading")).to_have_count(1)
     expect(capture).not_to_contain_text("同步元数据")
     expect(capture).not_to_contain_text("source_id")
-    card = capture.locator(".brief-market")
+    cards = capture.locator(".brief-market")
+    expect(cards).to_have_count(2)
+    card = cards.first
+    comparison = cards.last
+    expect(comparison.locator(".market-previous")).to_have_text(["前值47.8", "前值51.6"])
+    expect(comparison.locator(".market-details dd")).to_have_text(["51.0", "49.0"])
+    expect(comparison.locator(".market-note")).to_contain_text("二手来源")
+    assert comparison.evaluate("""el => {
+      const [a,b] = [...el.querySelectorAll(".market-previous")].map(n=>n.getBoundingClientRect());
+      const [c,d] = [...el.querySelectorAll(".market-details dd")].map(n=>n.getBoundingClientRect());
+      return a.y===b.y && b.x>a.x && c.y>a.bottom && d.y>c.y && c.right===d.right
+        && el.scrollWidth<=el.clientWidth;
+    }""")
     expect(card.locator("dd")).to_have_count(4)
     expect(card.locator("a")).to_have_text("示例")
     assert card.evaluate("""el => {
