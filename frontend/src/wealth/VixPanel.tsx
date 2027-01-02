@@ -83,7 +83,7 @@ export default function VixPanel({open,back,budget}:{open?:()=>void;back?:()=>vo
         {m.day && <p>{m.previous_day} 至 {m.day} · {amount(m.previous.close)} → {amount(m.current.close)} · 单日 {pct(m.changes[0])}</p>}
         {m.issues.map(s=><p key={s} role="alert">{s}</p>)}
         {m.stages.includes(20) && <p>第一阶段 · 下穿 20，复核融资余额、杠杆上限与战术敞口。</p>}
-        {m.stages.includes(16) && <p>第二阶段 · 下穿 16，结合趋势、估值和集中度比较现金储备方案。</p>}
+        {m.stages.includes(16) && <p>第二阶段 · 下穿 16，复核减仓、降低杠杆与保留现金方案。</p>}
         {!m.stages.length && m.day && m.current.close && m.previous.close && <p>未出现新的向下穿越。</p>}
         {!!m.day && (m.changes[0]??0)>0 && <p>VIX 回升，请独立核对保证金、流动性和回撤限制。</p>}
         {open && !!data.portfolio.issues.length && <p>组合风险待核对 · {data.portfolio.issues[0]}</p>}
@@ -91,6 +91,8 @@ export default function VixPanel({open,back,budget}:{open?:()=>void;back?:()=>vo
       </section>
       {!open && <>
         {m.day && <section><h2>市场背景</h2>
+          <p>低波动研究 · 下穿 20 或 16 时，比较减仓偿债与现金储备。</p>
+          <p>高波动研究 · VIX ≥ 30 时，分批加仓能否改善回撤后的收益？尚未验证，不能据此判断见底。</p>
           <p>5 日变化 {pct(m.changes[1])} · 20 日变化 {pct(m.changes[2])}</p>
           <div className="w-grid">{[1,3,5].map((y,i)=><div key={y}><small>{y} 年百分位</small><strong>{pct(m.ranks[i])}</strong></div>)}</div>
           <p>SPY 相对 MA200 {pct(m.ma)} · 距 5 年收盘高点 {pct(m.recent_drawdown)}</p>

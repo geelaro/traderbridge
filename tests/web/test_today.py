@@ -25,6 +25,7 @@ def test_market_state_contract_uses_historical_vix(monkeypatch):
     assert [item["symbol"] for item in body["benchmarks"]] == ["SPY", "QQQ", "CN"]
     assert body["benchmarks"][0]["as_of"] == "2024-02-23"
     assert body["vix_eod_as_of"] == "2024-02-23"
+    assert body["vix_spy_warning"] == "both_up"
     assert body["benchmarks"][2]["sentiment"]["score"] is not None
     assert body["trend"][-1]["date"] == "2024-02-23"
     assert len(body["trend"]) == 90
@@ -275,3 +276,27 @@ def test_market_state_dates_the_vix_close_actually_used():
     body = response.json()
     assert body["vix_eod_as_of"] == "2024-02-21"
     assert body["vix"] == round(provider.frames["^VIX"].loc["2024-02-21", "Close"], 2)
+
+@pytest.mark.parametrize("spy,vix,expected", [
+    (101, 18, "both_up"), (99, 14, "both_down"), (99, 18, None),
+    (100, 18, None), (101, float("nan"), None), (101, 0, None),
+])
+def test_warning_uses_only_matching_consecutive_sessions(spy, vix, expected):
+    days = pd.to_datetime(["2024-02-16", "2024-02-20"])  # NYSE holiday weekend
+    prices = pd.DataFrame({"Close": [100, spy]}, index=days)
+    volatility = pd.DataFrame({"Close": [16, vix]}, index=days)
+    assert today._vix_spy_warning(prices, volatility) == expected
+    assert today._vix_spy_warning(prices, volatility.iloc[:1]) is None
+    volatility.index = pd.to_datetime(["2024-02-15", "2024-02-20"])
+    assert today._vix_spy_warning(prices, volatility) is None
+    prices.index = volatility.index
+    assert today._vix_spy_warning(prices, volatility) is None
+
+
+def test_warning_excludes_session_before_close(monkeypatch):
+    days = pd.to_datetime(["2024-02-22", "2024-02-23"])
+    values = pd.DataFrame({"Close": [10, 11]}, index=days)
+    calendar = SimpleNamespace(previous_session=lambda day: days[0],
+                               session_close=lambda day: pd.Timestamp.now(tz="UTC") + pd.Timedelta(hours=1))
+    monkeypatch.setattr(today.xcals, "get_calendar", lambda key: calendar)
+    assert today._vix_spy_warning(values, values) is None

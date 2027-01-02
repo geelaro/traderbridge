@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import date
 from math import isfinite
 
+import exchange_calendars as xcals
 import pandas as pd
 
 from api.services.today_load import TodayLoad
@@ -110,6 +111,29 @@ def cnn_fear_greed(target_date: date) -> dict | None:
     return {"score": score, "rating": rating}
 
 
+def _vix_spy_warning(spy, vix):
+    """Compare the same two consecutive closes only. Never use the intraday VIX."""
+    if any(len(frame) < 2 or "Close" not in frame for frame in (spy, vix)):
+        return None
+    start, end = spy.index[-2:]
+    try:
+        calendar = xcals.get_calendar("XNYS")
+        if (calendar.previous_session(end) != start
+                or calendar.session_close(end) > pd.Timestamp.now(tz="UTC")
+                or not vix.index[-2:].equals(spy.index[-2:])):
+            return None
+    except (ValueError, IndexError):
+        return None
+    a, b, c, d = [_number(x) for frame in (spy, vix) for x in frame["Close"].iloc[-2:]]
+    if any(x is None or x <= 0 for x in (a, b, c, d)):
+        return None
+    if b > a and d > c:
+        return "both_up"
+    if b < a and d < c:
+        return "both_down"
+    return None
+
+
 def build_market_state(config: dict, target_date: date, provider, *, include_realtime=True) -> dict:
     """Compute market risk for the Today view."""
     end = target_date.isoformat()
@@ -185,6 +209,7 @@ def build_market_state(config: dict, target_date: date, provider, *, include_rea
         "vix": _number(indicators.get("vix")),
         "vix_source": indicators.get("vix_source"),
         "vix_eod_as_of": indicators.get("vix_eod_as_of"),
+        "vix_spy_warning": _vix_spy_warning(frames["SPY"], frames["^VIX"]),
         "benchmarks": benchmarks,
         "trend": _trend(frames["SPY"], frames["QQQ"]),
         "errors": errors,

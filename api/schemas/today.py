@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -45,6 +45,7 @@ class MarketStateResponse(BaseModel):
     vix: Optional[float] = None
     vix_source: Optional[str] = None
     vix_eod_as_of: Optional[str] = None
+    vix_spy_warning: Optional[Literal["both_up", "both_down"]] = None
     fear_greed: Optional[FearGreedReading] = None
     benchmarks: list[Benchmark]
     trend: list[TrendPoint]

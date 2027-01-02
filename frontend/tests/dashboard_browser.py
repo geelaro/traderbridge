@@ -26,7 +26,7 @@ def check(browser, width):
     def serve(route):
         path = urlsplit(route.request.url).path
         requests.append(path)
-        if path in ("/settings", "/research/catalog"):
+        if path in ("/settings", "/research/catalog", "/", "/wealth"):
             route.fulfill(path=DIST / "index.html")
         elif path.startswith("/assets/"):
             route.fulfill(path=DIST / "assets" / Path(path).name)
@@ -34,6 +34,16 @@ def check(browser, width):
             route.fulfill(json=dict(until=DAY, since=None, realized=dict(n_trades=0, by_symbol={})))
         elif path == "/api/v1/pnl/strategy":
             route.fulfill(json=dict(unrealized=dict(n_positions=0, by_symbol=[])))
+        elif path == "/api/v1/market-state":
+            route.fulfill(json=dict(level="yellow", volatility="NORMAL", vix=31.2,
+                                    vix_source="eod", vix_eod_as_of=DAY, vix_spy_warning="both_up",
+                                    reasons=[], top_risk_reasons=[], errors=[], trend=[], benchmarks=[]))
+        elif path == "/api/v1/accounts/wealth/vix":
+            coverage = dict(count=2, latest=DAY, sources=["fixture"], gaps=[])
+            market = dict(day=DAY, current=dict(close="15"), previous=dict(close="18"), stages=[16],
+                          changes=[-0.16, None, None], ranks=[None]*3, issues=[], sessions=2,
+                          vix=coverage, spy=coverage)
+            route.fulfill(json=dict(market=market, portfolio=dict(issues=["隔离样本"])))
         elif path == "/api/v1/config":
             route.fulfill(json=dict(watchlist=ROWS, revision="a", strategy_names=["demo"],
                                     strategy_params={}, settings={}))
@@ -106,6 +116,13 @@ def check(browser, width):
     with page.expect_response("**/pnl/strategy?*"):
         page.get_by_label("刷新全部数据").click()
     assert requests.count("/api/v1/pnl/strategy") == 2
+    page.goto(f"http://localhost/?date={DAY}")
+    expect(page.locator(".market-meta-row")).to_contain_text("VIX/SPY 背离 · 收盘同涨")
+    page.goto("http://localhost/wealth")
+    expect(page.locator(".budget").first).to_contain_text("下穿 16")
+    page.get_by_role("button", name="VIX 与逆周期仓位 →").click()
+    expect(page.get_by_text("高波动研究", exact=False)).to_contain_text("VIX ≥ 30")
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
     assert not errors, errors
     page.close()
 

@@ -92,6 +92,11 @@ export default function MarketSection({ data, loading, error, onRetry }: {
             <div className="market-overview">
               <div className="market-meta-row">
                 <RiskBadge level={data.level} />
+                {data.vix_spy_warning && <span className="status-chip tone-yellow"
+                  title="按最近两个连续美股交易日的收盘价比较，不使用盘中 VIX">
+                  <AlertTriangle size={13} aria-hidden="true"/>
+                  VIX/SPY 背离 · 收盘{data.vix_spy_warning === "both_up" ? "同涨" : "同跌"}
+                </span>}
                 <span><Activity size={15} aria-hidden="true" />{regimeText(data.regime)}</span>
                 <span>波动 {data.volatility === "HIGH" ? "偏高" : data.volatility === "LOW" ? "偏低" : data.volatility === "NORMAL" ? "正常" : "待定"}</span>
               </div>
