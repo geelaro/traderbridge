@@ -101,8 +101,24 @@ const components: Components = {
   h3: ({children}) => <h5>{children}</h5>,
 };
 
+// Hide only a recognizable trailing sync payload. Keep the stored and raw views intact.
+function readingText(content:string) {
+  const text=content.trimEnd();
+  if(!text.endsWith("```")) return content;
+  const start=text.lastIndexOf("\n```",text.length-5);
+  if(start<0) return content;
+  const block=text.slice(start+1,-3);
+  if(!/^```(?:json)?[ \t]*\r?\n/i.test(block)) return content;
+  try {
+    const meta=JSON.parse(block.slice(block.indexOf("\n")+1));
+    if(!meta || typeof meta.source_id!=="string" || !("event_at" in meta) ||
+       !("source_version" in meta || "version_mode" in meta)) return content;
+    return text.slice(0,start).trimEnd().replace(/\n(?:#{1,6} +)?(?:PIOS *|简报 *)?同步元数据[：:]?$/i,"");
+  } catch { return content; }
+}
+
 const Reading = memo(function Reading({content}:{content:string}) {
-  const parts=content.split(/\uE200genui\uE202([^\uE201]*)\uE201|^\x60{3}svg[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gm);
+  const parts=readingText(content).split(/\uE200genui\uE202([^\uE201]*)\uE201|^\x60{3}svg[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gm);
   return <div className="brief-reading">
     {parts.map((part,i)=>!part ? null : i%3===1 ? <BarChart key={i} raw={part}/> :
       i%3===2 ? <StaticChart key={i} raw={part}/> :
