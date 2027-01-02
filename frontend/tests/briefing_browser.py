@@ -123,6 +123,12 @@ REPORT = f"""# 每日观察与午间更新
 
 [{'x'*180}](https://example.org)
 
+**研究任务**
+
+/
+
+---
+
 <script>window.unsafe=true</script>
 """
 REPORT += '\n## PIOS 同步元数据\n```json\n{"source_id":"test","event_at":null,"source_version":null}\n```'
@@ -141,7 +147,7 @@ def serve(route):
     elif path.endswith("/briefings"):
         route.fulfill(json=dict(day=DAY, can_import=False, rows=[BASE, dict(NOON, version=2), NOON]))
     elif path.endswith("/archive"):
-        item = dict(BASE, published_at=STAMP, message_id="synthetic", capture_version=1,
+        item = dict(BASE, message_url="https://example.org/source", published_at=STAMP, message_id="synthetic", capture_version=1,
                     missing={"event_at":"未知"}, content=REPORT, research_version=None)
         route.fulfill(json=[item, dict(item, research_version=1)])
     elif path.endswith("/edition"):
@@ -220,6 +226,16 @@ def check(browser, width):
       const [date,events] = [...el.children].map(n=>n.getBoundingClientRect());
       return date.right<events.x && events.width>el.clientWidth*.7 && el.scrollWidth<=el.clientWidth;
     })""")
+    gap = capture.locator(".brief-task-gap")
+    expect(gap.locator("a")).to_have_attribute("href", "https://example.org/source")
+    gap.locator("summary").click()
+    def load_tasks(day):
+        gap.locator("input").set_input_files(dict(name="tasks.txt", mimeType="text/plain",
+            buffer=(day + " 08:00 V1\n任务甲\n任务乙\n任务丙\n任务丁\n任务戊").encode()))
+    load_tasks("2000-01-01")
+    expect(gap.locator("[role=alert]")).to_be_visible()
+    load_tasks(DAY)
+    expect(gap.locator("li")).to_have_count(5)
     first = measure(capture.locator(".brief-reading"))
     expect(capture.locator(".brief-citation")).to_be_visible()
     assert not page.evaluate("window.unsafe")

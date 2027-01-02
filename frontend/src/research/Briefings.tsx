@@ -109,14 +109,14 @@ function Original({row,refreshKey,onRetry}:{row:Info;refreshKey:number;onRetry:(
 }
 
 type Capture = {
-  slot:Slot; capture_version:number; research_version:number|null;
+  day:string; slot:Slot; capture_version:number; research_version:number|null;
   message_url?:string; source:string; published_at:string; content:string;
 };
 
 function Captured({item}:{item:Capture}) {
   const url=item.message_url??item.source;
   return <article>
-    <BriefingBody content={item.content}/>
+    <BriefingBody content={item.content} source={url} edition={item.day+" "+item.slot+" V"+item.capture_version}/>
     {/^https:\/\//i.test(url) && <a href={url} target="_blank" rel="noopener noreferrer">查看来源</a>}
   </article>;
 }
