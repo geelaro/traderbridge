@@ -65,6 +65,20 @@ REPORT = f"""# 每日观察与午间更新
 
 来源：[公开报告](https://example.org/report)
 
+### 当前风险传导路径
+
+**原材料价格波动**
+
+采购预算调整
+
+供应链交付周期变化
+
+**库存管理压力上升**
+
+**现金周转放缓**
+
+这是研究情景，尚未发生。
+
 ## 重点变化
 
 - **需求**：{TEXT}
@@ -157,6 +171,15 @@ def check(browser, width):
       const values = el.querySelectorAll("dd");
       return a.y===b.y && c.y===d.y && b.x>a.x && c.y>a.y && el.scrollWidth<=el.clientWidth
         && getComputedStyle(values[0]).color!==getComputedStyle(values[2]).color;
+    }""")
+    flow = capture.get_by_role("figure", name="当前风险传导路径")
+    expect(flow.locator(".risk-step")).to_have_count(2)
+    expect(flow).not_to_contain_text("这是研究情景")
+    assert flow.evaluate("""el => {
+      const [a,b,c,d,e] = [...el.querySelectorAll(".risk-cause,.risk-step,.risk-result")].map(n=>n.getBoundingClientRect());
+      return a.bottom<b.y && b.bottom<c.y && c.bottom<d.y && d.y===e.y && d.right<e.x
+        && getComputedStyle(el.querySelector(".risk-step"),"before").content.includes("↓")
+        && el.scrollWidth<=el.clientWidth;
     }""")
     first = measure(capture.locator(".brief-reading"))
     expect(capture.locator(".brief-citation")).to_be_visible()

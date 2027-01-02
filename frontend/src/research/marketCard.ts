@@ -74,11 +74,51 @@ function comparison(nodes:RootContent[], start:number) {
   return {end,element:box("section","brief-market",card)};
 }
 
+function emphasized(node:Element) {
+  const [child]=node.children;
+  return node.tagName!=="p" || (node.children.length===1 && child.type==="element" && child.tagName==="strong");
+}
+
+// Only infer branches from a named path with a distinct pair of bold outcomes.
+function riskPath(nodes:RootContent[], start:number) {
+  const heading=block(nodes[start]);
+  if(!heading || !/^(?:当前|主要)?风险传导路径[：:]?$/.test(text(heading))) return;
+  const cause=block(nodes[start+1]);
+  if(!cause || !emphasized(cause) || !/^[^。！？\n]{1,60}$/.test(text(cause))) return;
+  const stages=[box("div","risk-cause",cause.children)];
+  let end=start+2;
+  while(end<nodes.length && stages.length<=6) {
+    const step=block(nodes[end]);
+    if(!step || emphasized(step) || !/^[^。！？\n]{1,80}$/.test(text(step))) break;
+    stages.push(box("div","risk-step",step.children));
+    end++;
+  }
+  if(stages.length<2) return;
+  const outcomes:Element[]=[];
+  while(end<nodes.length && outcomes.length<3) {
+    const result=block(nodes[end]);
+    if(!result || !emphasized(result) || !/^[^。！？\n]{1,48}$/.test(text(result))) break;
+    outcomes.push(box("div","risk-result",result.children));
+    end++;
+  }
+  if(outcomes.length!==2) return;
+  stages.push(box("div","risk-outcomes",outcomes));
+  const diagram=box("figure","brief-risk-path",stages);
+  diagram.properties.ariaLabel=text(heading);
+  return {end,diagram};
+}
+
 export function marketCards() {
   return (tree:Root)=>{
     const nodes=tree.children.filter(n=>n.type!=="text" || n.value.trim());
     const output:RootContent[]=[];
     for(let i=0;i<nodes.length;) {
+      const path=riskPath(nodes,i);
+      if(path) {
+        output.push(nodes[i],path.diagram);
+        i=path.end;
+        continue;
+      }
       const pair=comparison(nodes,i);
       if(pair) {
         output.push(pair.element);

@@ -54,3 +54,12 @@ test("comparison cards require two complete groups and keep following sources ou
   const html=read(first+second+"\n\n前值：50.5\n\n来源：[报告](https://example.org/report)");
   assert.match(html,/market-previous.*49.0.*51.0.*前值：50.5.*<\/section>.*href="https:\/\/example.org\/report"/s);
 });
+
+test("risk paths preserve the caveat outside and skip ambiguous branches", () => {
+  const path="### 当前风险传导路径\n\n**供应变化**\n\n成本变化\n\n**结果甲**";
+  assert.doesNotMatch(read(path), /brief-risk-path/);
+  const pair=path+"\n\n**结果乙**";
+  assert.match(read(pair+"\n\n这是研究情景。"), /brief-risk-path.*成本变化.*结果甲.*结果乙.*<\/figure>.*这是研究情景。/s);
+  assert.doesNotMatch(read(pair+"\n\n**结果丙**"), /brief-risk-path/);
+  assert.doesNotMatch(read(pair.replace("风险传导路径","市场观察")), /brief-risk-path/);
+});

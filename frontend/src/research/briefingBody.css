@@ -83,3 +83,30 @@
 }
 .brief-market .market-details .market-metric {display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .brief-market .market-details dd {font-size:17px;margin:0;text-align:right}
+
+.brief-reading .brief-risk-path {
+  margin-block:16px;
+  padding:12px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  text-align:center;
+  line-height:1.5;
+}
+.brief-risk-path .risk-cause {padding:12px 0;font-weight:700}
+.brief-risk-path :is(.risk-step,.risk-outcomes) {position:relative;margin-top:26px}
+.brief-risk-path :is(.risk-step,.risk-outcomes)::before {
+  content:"↓";
+  position:absolute;
+  inset:-27px 0 auto;
+  line-height:26px;
+  color:var(--muted);
+  font-weight:600;
+}
+.brief-risk-path :is(.risk-step,.risk-result) {
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:9px;
+}
+.brief-risk-path .risk-step {background:var(--wash)}
+.brief-risk-path .risk-outcomes {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.brief-risk-path .risk-result {display:grid;align-content:center;padding-block:13px;font-weight:700}
