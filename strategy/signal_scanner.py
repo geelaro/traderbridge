@@ -16,7 +16,7 @@ import pandas as pd
 
 from strategy import STRATEGY_MAP
 from strategy.actions import ReplayError, latest_action, require_replay
-from strategy.daily_batch import DAILY_RULES, python_frame, require_scan, scan_daily
+from strategy.daily_batch import DAILY_RULES, python_frame, require_scan, scan_daily, scan_weekly
 from utils import get_logger
 
 if TYPE_CHECKING:
@@ -37,10 +37,10 @@ class SignalScanner:
     lookback_years : int
         How many years of bar data to fetch before scanning.
     replay_backend : str
-        Opt in to read-only Rust scans for daily MACD/KDJ and Turtle only.
-        Other rules stay in Python. Signal persistence requires Python.
+        Omit both options to prefer Rust with a logged Python fallback.
+        "python" forces Python. "rust" alone selects strict replay only.
     indicator_backend : str
-        Use "rust" with replay_backend="rust" to combine indicators and replay.
+        Use "rust" with replay_backend="rust" for strict read-only comparisons.
     """
 
     def __init__(
@@ -51,21 +51,29 @@ class SignalScanner:
         weekly_anchor: str = "W-FRI",
         *,
         preview: Optional[Callable] = None,
-        replay_backend: str = "python",
-        indicator_backend: str = "python",
+        replay_backend: str | None = None,
+        indicator_backend: str | None = None,
     ):
+        self._auto = replay_backend is None and indicator_backend is None
+        if replay_backend is None:
+            replay_backend = "python"
+        if indicator_backend is None:
+            indicator_backend = "python"
         if indicator_backend == "rust":
             if replay_backend != "rust":
                 raise ValueError("Rust indicators require replay_backend='rust'")
             require_scan()
         elif indicator_backend != "python":
             raise ValueError(f"Unknown indicator backend: {indicator_backend}")
-        self.indicator_backend = indicator_backend
+        self.indicator_backend = "auto" if self._auto else indicator_backend
         if replay_backend == "rust":
             require_replay()
         elif replay_backend != "python":
             raise ValueError(f"Unknown replay backend: {replay_backend}")
-        self.replay_backend = replay_backend
+        self.replay_backend = "auto" if self._auto else replay_backend
+        self._use_native = False
+        self.native_rows = 0
+        self.fallback_reason = None
         self.provider = provider
         self.cache = cache
         self.lookback_years = lookback_years
@@ -100,6 +108,15 @@ class SignalScanner:
             raise ReplayError("Incremental replay requires the Python backend")
         if self.replay_backend == "rust" and self.cache is not None:
             raise ReplayError("Rust replay is read-only. Signal persistence requires Python")
+        self.native_rows = 0
+        self.fallback_reason = None
+        self._use_native = self.indicator_backend == "rust"
+        if self._auto:
+            backend = config.get("scanner", {}).get("backend", "auto")
+            if backend not in ("auto", "python"):
+                raise ValueError(f"Unknown scanner backend: {backend}")
+            # ReplayCache owns incremental state and persisted checkpoints.
+            self._use_native = backend == "auto" and self.replay_cache is None
         if target_date is None:
             target_date = date.today().isoformat()
 
@@ -201,13 +218,36 @@ class SignalScanner:
 
         # _read_daily has already enforced the target date. Only the supported
         # daily rules share a batch. Keep original order, including duplicates.
-        native = {}
-        if self.indicator_backend == "rust":
+        def native_results():
+            native = {}
             group = {i: STRATEGY_MAP[key](**parameters(key))
                      for i, key in enumerate(strategy_names) if key in DAILY_RULES}
             if group:
                 outputs = scan_daily(df, list(group.values()), full=self.preview is not None)
                 native = {i: (group[i], result) for i, result in zip(group, outputs, strict=True)}
+            for i, key in enumerate(strategy_names):
+                if key == "weekly_macd_kdj":
+                    rule = STRATEGY_MAP[key](**parameters(key))
+                    weekly = self._fetch_weekly(symbol, start, target_date)
+                    native[i] = (rule, scan_weekly(df, weekly, rule, full=self.preview is not None))
+            return native
+
+        native = {}
+        if self._use_native:
+            try:
+                native = native_results()
+            except Exception as exc:
+                if not self._auto:
+                    raise
+                # No preview or save has run for this symbol. Retry its inputs
+                # in Python once, without replaying earlier symbols' writes.
+                self._use_native = False
+                self.fallback_reason = str(exc) or type(exc).__name__
+                logger.warning("[%s] Rust 扫描不可用，本轮从该标的起回退 Python：%s",
+                               symbol, self.fallback_reason,
+                               extra={"symbol": symbol, "scan_backend": "python",
+                                      "fallback": type(exc).__name__})
+            self.native_rows += len(native)
 
         atrs = {}
         results: List[dict] = []

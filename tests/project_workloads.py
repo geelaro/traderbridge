@@ -76,7 +76,7 @@ def batch_work(name, size, resources):
                                       monitor=["turtle_trading"]) for s in prices.frames])
 
         def scan():
-            rows = SignalScanner(prices).scan(config, target_date=prices.end)
+            rows = SignalScanner(prices, replay_backend="python").scan(config, target_date=prices.end)
             assert len(rows) == size * 2
             return [len(rows), sum(r["signal"] != 0 for r in rows)]
         scan.parts = parts

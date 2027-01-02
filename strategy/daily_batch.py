@@ -6,7 +6,7 @@ import pandas as pd
 
 from .actions import ReplayError, _builtin, _FIELDS, require_replay
 from .base import compute_atr
-from .macd_kdj import DailyMACD_KDJ
+from .macd_kdj import DailyMACD_KDJ, WeeklyMACD_KDJ
 from .turtle_trading import TurtleTrading
 
 
@@ -73,9 +73,12 @@ class BatchResult:
     columns: dict
     signals: list
     actions: list
+    signal_first: bool = False
 
     def frame(self, prices):
         """Only preview callbacks and differential tests need the complete history."""
+        if self.signal_first:
+            return prices.assign(Signal=self.signals, **self.columns)
         return prices.assign(**self.columns, Signal=self.signals)
 
     def latest(self):
@@ -107,3 +110,44 @@ def scan_daily(frame, strategies, *, full=False):
         return results
     except Exception as exc:
         raise ReplayError(f"Rust daily scan failed: {exc}") from exc
+
+
+def scan_weekly(frame, weekly, strategy, *, full=False):
+    """Use the same indicator kernel on weekly bars, then replay on daily closes."""
+    if (type(strategy) is not WeeklyMACD_KDJ or not strategy.uses_weekly_bars
+            or not strategy.long_only or weekly is None or weekly.empty
+            or not frame.index.is_unique or not frame.index.is_monotonic_increasing
+            or frame["Close"].dtype != np.float64):
+        raise ReplayError("Weekly scan requires ordered daily prices and weekly bars")
+    # The two aliases share MACDKDJStrategy. Do not bypass custom callbacks.
+    params = strategy.params
+    rule = DailyMACD_KDJ(**{**vars(params), "freq": "D"})
+    for name in ("calculate_indicators", "entry_signal", "check_exit"):
+        if getattr(getattr(strategy, name), "__func__", None) is not getattr(type(rule), name):
+            raise ReplayError("Unsupported weekly strategy callback")
+    try:
+        # Weekly actions are deliberately discarded. Mapping those actions to
+        # days would change warmup, repeated entries and stop-loss timing.
+        result, = scan_daily(weekly, [rule], full=True)
+        # Never use a partially formed future week. Index -1 is the seed slot.
+        indices = weekly.index.get_indexer(frame.index, method="ffill")
+        signals = np.asarray([*result.signals, 0])[indices].tolist()
+        atr = np.asarray([*result.columns["ATR"], 0.])[indices]
+        if np.isnan(atr).any():
+            atr = pd.Series(atr).ffill().fillna(0.).to_numpy()
+        actions, _ = require_replay()(
+            strategy="daily_macd_kdj", minimum=strategy.min_bars,
+            multiple=params.trail_atr_mult, use_stop=params.use_atr_stop,
+            close=frame["Close"].values.tolist(), signal=signals, atr=atr.tolist(), full=full)
+        if len(actions) != (len(frame) if full else 1) or len(actions[-1]) != len(_FIELDS):
+            raise ValueError("incomplete weekly replay")
+        if not full:
+            indices, signals, atr = indices[-1:], signals[-1:], atr[-1:]
+        # Match the weekly-to-daily DataFrame column order, including before
+        # the first weekly observation (NaN indicators, zero signal and ATR).
+        columns = {key: np.asarray([*result.columns[key], np.nan])[indices].tolist()
+                   for key in ("K", "D", "J", "MACD", "MACD_signal", "MACD_hist")}
+        columns["ATR"] = atr.tolist()
+        return BatchResult(columns, signals, actions, signal_first=True)
+    except Exception as exc:
+        raise ReplayError(f"Rust weekly scan failed: {exc}") from exc

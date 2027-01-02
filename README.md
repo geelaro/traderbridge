@@ -150,7 +150,7 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 | 金融计算内核 | [native/](native/README.md) 下的 `crates/` 实现新增计算，`bindings/python/` 提供 `pios_core`；日线网格保留独立进程 |
 | 调整数据处理 | `api/services/` 组合数据，`analysis/` 做纯计算，`data/` 负责行情与 SQLite |
 | 开发策略与回测 | `strategy/` 策略，`engine/` 回测与优化，`utils/` 共享工具 |
-| 日常扫描和交易 | `scripts/daily_scan.py` 和 `live_trader.py` 共用 [扫描器](strategy/signal_scanner.py)。[信号门控](strategy/signal_gate.py)与 `live/`、`broker/` 中的委托执行分开 |
+| 日常扫描和交易 | `scripts/daily_scan.py` 和 `live_trader.py` 共用 [扫描器](strategy/signal_scanner.py)，支持的三种策略[优先 Rust，异常回退 Python](docs/scan-rollout.md)。[信号门控](strategy/signal_gate.py)与 `live/`、`broker/` 中的委托执行分开 |
 | 离线实验 | [R18 A–D](docs/pios/r18/README.md) 按冻结协议运行基准、成本与样本外检验 |
 | 时点档案 | [PIT 操作与恢复](docs/pios/r18/pit-archive.md) 记录收件时间、版本与备份，历史旁证独立保存 |
 | 本地工具 | `scripts/` 日报、周报、优化、手动暂停、诊断和研究脚本 |

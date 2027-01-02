@@ -117,7 +117,7 @@ def test_scanner_order_cutoff_preview_and_mixed_rules(monkeypatch):
         rows = factory(source, preview=preview).scan(config, cutoff, orphan_positions=orphan)
         return rows, calls
 
-    expected, py = run(SignalScanner)
+    expected, py = run(lambda source, **kw: SignalScanner(source, replay_backend="python", **kw))
     actual, rs = run(fused)
     assert len(actual) == len(rs) == 5
     assert actual == expected
@@ -128,7 +128,7 @@ def test_scanner_order_cutoff_preview_and_mixed_rules(monkeypatch):
     assert all(len(c.kwargs["close"]) == 500 for c in native.call_args_list)
     assert all(c.kwargs["full"] for c in native.call_args_list)
     without = fused(source).scan(config, cutoff, orphan_positions=orphan)
-    assert without == SignalScanner(source).scan(config, cutoff, orphan_positions=orphan)
+    assert without == SignalScanner(source, replay_backend="python").scan(config, cutoff, orphan_positions=orphan)
     assert not native.call_args.kwargs["full"]
 
 
@@ -138,7 +138,7 @@ def test_scan_reuses_atr_per_symbol_and_period_only(monkeypatch):
     source = Prices(2)
     config = dict(watchlist=[dict(symbol=s, active="daily_macd_kdj", monitor=["turtle_trading"])
                              for s in source.frames])
-    scanner = SignalScanner(source)
+    scanner = SignalScanner(source, replay_backend="python")
     assert len(scanner.scan(config, source.end)) == 4
     assert calculate.call_count == 2
     config["strategy"] = dict(turtle_trading=dict(atr_period=15))

@@ -18,6 +18,7 @@ from tests.benchmark_project import digest, memory, MIB
 BACKENDS = ("generic", "python", "rust")
 SCAN_BACKENDS = ("python", "rust", "fused")
 CASES = ("scan", "daily", "turtle", "table")
+MARKET = ("market", "market-daily", "market-active")
 
 
 def workload(case, backend, size, stack):
@@ -58,7 +59,7 @@ def workload(case, backend, size, stack):
     return lambda: [actions.latest_action(strategy, df, backend=backend) for df in frames], digest
 
 
-def worker(case, backend, size):
+def worker(case, backend, args):
     with tempfile.TemporaryDirectory(prefix="tb-replay-") as folder, ExitStack() as stack:
         tempfile.tempdir = folder
         os.environ.update(TRADERBRIDGE_LOG_DIR=str(Path(folder) / "logs"),
@@ -67,7 +68,11 @@ def worker(case, backend, size):
         with redirect_stdout(io.StringIO()):
             from utils.bootstrap import setup_runtime
             setup_runtime()
-            run, check = workload(case, backend, size, stack)
+            if case in MARKET:
+                from tests.market_scan import workload as market_workload
+                run, check = market_workload(case, backend, args.market_date, args.market_db)
+            else:
+                run, check = workload(case, backend, args.symbols, stack)
         print(json.dumps(dict(start=memory()[0] / MIB)), flush=True)
         for line in sys.stdin:
             with redirect_stdout(io.StringIO()):
@@ -82,6 +87,8 @@ def worker(case, backend, size):
 
 def compare(case, args, stream):
     backends = SCAN_BACKENDS if case == "batch" else BACKENDS
+    if case in MARKET:
+        backends = ("python", "auto")
     samples = {b: [] for b in backends}
     starts = {}
     with ExitStack() as stack:
@@ -89,6 +96,8 @@ def compare(case, args, stream):
         for backend in backends:
             cmd = [sys.executable, "-m", "tests.benchmark_replay", "--worker", case, backend,
                    "--symbols", str(args.symbols)]
+            if case in MARKET:
+                cmd.extend(["--market-date", args.market_date, "--market-db", args.market_db])
             child = stack.enter_context(subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                                          stdout=subprocess.PIPE, text=True))
             workers[backend] = child
@@ -105,7 +114,8 @@ def compare(case, args, stream):
                 if reference != row["check"]:
                     raise AssertionError(f"output mismatch: {case} {backend} round {i}")
                 samples[backend].append(row)
-                print(json.dumps(dict(case=case, symbols=args.symbols, backend=backend, round=i,
+                size = row["check"]["symbols"] if case in MARKET else args.symbols
+                print(json.dumps(dict(case=case, symbols=size, backend=backend, round=i,
                                       start=starts[backend], **row)), file=stream, flush=True)
         for child in workers.values():
             child.stdin.close()
@@ -126,13 +136,17 @@ def main():
     parser.add_argument("--worker", nargs=2, help=argparse.SUPPRESS)
     parser.add_argument("--symbols", type=int, default=20)
     parser.add_argument("--repeat", type=int, default=30)
-    parser.add_argument("--cases", choices=(*CASES, "batch"), nargs="+", default=CASES)
+    parser.add_argument("--cases", choices=(*CASES, "batch", *MARKET), nargs="+", default=CASES)
+    parser.add_argument("--market-date")
+    parser.add_argument("--market-db", default="trading_data.db")
     parser.add_argument("--out", type=Path, default=Path("reports/replay.jsonl"))
     args = parser.parse_args()
     if args.repeat < 1 or args.symbols < 1:
         parser.error("positive repeat and symbols required")
+    if not args.market_date and any(c in MARKET for c in args.cases):
+        parser.error("--market-date is required for market scans")
     if args.worker:
-        return worker(*args.worker, args.symbols)
+        return worker(*args.worker, args)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x", encoding="utf8") as stream:
         for case in args.cases:

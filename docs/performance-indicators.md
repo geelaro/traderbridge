@@ -1,5 +1,7 @@
 # 第四阶段 P1 · 批量技术指标与收盘回放
 
+本文记录 P1 试点时的配置。后续[真实行情灰度验证](scan-rollout.md)通过后，普通扫描改为 Rust 优先，显式 `replay_backend="python"` 可固定使用 Python。
+
 [架构图](architecture.svg) · [P0 回放](performance-replay.md) · [后端切换条件](pios/pios-v1.md#rust-plan) · [复测脚本](../tests/benchmark_replay.py)
 
 ## 扫描结果
