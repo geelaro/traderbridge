@@ -1,5 +1,7 @@
 //! Hypothetical close-price actions only. No order execution or accounting.
 
+pub mod indicators;
+
 pub enum Rule<'a> {
     Daily { use_stop: bool },
     Turtle { high: &'a [f64], low: &'a [f64] },

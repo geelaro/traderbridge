@@ -16,6 +16,7 @@ from time import perf_counter
 from tests.benchmark_project import digest, memory, MIB
 
 BACKENDS = ("generic", "python", "rust")
+SCAN_BACKENDS = ("python", "rust", "fused")
 CASES = ("scan", "daily", "turtle", "table")
 
 
@@ -30,13 +31,15 @@ def workload(case, backend, size, stack):
         # Preserve the original DataFrame/callback path as the common reference.
         stack.enter_context(patch.object(actions, "_run", partial(actions._run, optimize=False)))
         backend = "python"
-    if case == "scan":
+    if case in ("scan", "batch"):
         source = Prices(size)
         config = dict(watchlist=[dict(symbol=s, active="daily_macd_kdj", monitor=["turtle_trading"])
                                  for s in source.frames])
 
         def run():
-            scanner = signal_scanner.SignalScanner(source, replay_backend=backend)
+            scanner = (signal_scanner.SignalScanner(
+                source, indicator_backend="rust", replay_backend="rust")
+                if backend == "fused" else signal_scanner.SignalScanner(source, replay_backend=backend))
             return scanner.scan(config, target_date=source.end)
 
         def check(rows):
@@ -78,11 +81,12 @@ def worker(case, backend, size):
 
 
 def compare(case, args, stream):
-    samples = {b: [] for b in BACKENDS}
+    backends = SCAN_BACKENDS if case == "batch" else BACKENDS
+    samples = {b: [] for b in backends}
     starts = {}
     with ExitStack() as stack:
         workers = {}
-        for backend in BACKENDS:
+        for backend in backends:
             cmd = [sys.executable, "-m", "tests.benchmark_replay", "--worker", case, backend,
                    "--symbols", str(args.symbols)]
             child = stack.enter_context(subprocess.Popen(cmd, stdin=subprocess.PIPE,
@@ -91,8 +95,8 @@ def compare(case, args, stream):
             starts[backend] = json.loads(child.stdout.readline())["start"]
         reference = None
         for i in range(args.repeat + 1):
-            offset = i % len(BACKENDS)
-            for backend in BACKENDS[offset:] + BACKENDS[:offset]:
+            offset = i % len(backends)
+            for backend in backends[offset:] + backends[:offset]:
                 child = workers[backend]
                 print("go", file=child.stdin, flush=True)
                 row = json.loads(child.stdout.readline())
@@ -122,7 +126,7 @@ def main():
     parser.add_argument("--worker", nargs=2, help=argparse.SUPPRESS)
     parser.add_argument("--symbols", type=int, default=20)
     parser.add_argument("--repeat", type=int, default=30)
-    parser.add_argument("--cases", choices=CASES, nargs="+", default=CASES)
+    parser.add_argument("--cases", choices=(*CASES, "batch"), nargs="+", default=CASES)
     parser.add_argument("--out", type=Path, default=Path("reports/replay.jsonl"))
     args = parser.parse_args()
     if args.repeat < 1 or args.symbols < 1:

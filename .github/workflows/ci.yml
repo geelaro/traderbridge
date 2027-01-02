@@ -69,7 +69,7 @@ jobs:
           pipenv run pytest -q --durations=5
           tests/test_backtest_windows.py tests/test_optimize.py
           tests/test_daily_grid.py tests/test_golden.py
-          tests/test_native_replay.py
+          tests/test_native_replay.py tests/test_native_indicators.py
           tests/test_signal_scanner.py tests/test_ensemble.py tests/test_portfolio.py
       - name: Check trading risk and order recovery with mock brokers
         run: >-

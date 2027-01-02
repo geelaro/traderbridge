@@ -47,11 +47,11 @@ def require_replay():
     try:
         import pios_core as core
     except (ImportError, OSError) as exc:
-        raise ReplayError("Rust replay requires pios_core 0.30.0") from exc
+        raise ReplayError("Rust replay requires pios_core 0.30.0 or 0.31.0") from exc
     if (getattr(core, "API_VERSION", None) != 1
-            or getattr(core, "__version__", None) != "0.30.0"
+            or getattr(core, "__version__", None) not in ("0.30.0", "0.31.0")
             or not callable(getattr(core, "close_replay", None))):
-        raise ReplayError("Rust replay requires pios_core 0.30.0 API 1 with close_replay")
+        raise ReplayError("Rust replay requires pios_core 0.30.0 or 0.31.0 API 1 with close_replay")
     return core.close_replay
 
 

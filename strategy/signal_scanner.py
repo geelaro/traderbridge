@@ -16,6 +16,7 @@ import pandas as pd
 
 from strategy import STRATEGY_MAP
 from strategy.actions import ReplayError, latest_action, require_replay
+from strategy.daily_batch import DAILY_RULES, python_frame, require_scan, scan_daily
 from utils import get_logger
 
 if TYPE_CHECKING:
@@ -38,6 +39,8 @@ class SignalScanner:
     replay_backend : str
         Opt in to read-only Rust scans for daily MACD/KDJ and Turtle only.
         Other rules stay in Python. Signal persistence requires Python.
+    indicator_backend : str
+        Use "rust" with replay_backend="rust" to combine indicators and replay.
     """
 
     def __init__(
@@ -49,7 +52,15 @@ class SignalScanner:
         *,
         preview: Optional[Callable] = None,
         replay_backend: str = "python",
+        indicator_backend: str = "python",
     ):
+        if indicator_backend == "rust":
+            if replay_backend != "rust":
+                raise ValueError("Rust indicators require replay_backend='rust'")
+            require_scan()
+        elif indicator_backend != "python":
+            raise ValueError(f"Unknown indicator backend: {indicator_backend}")
+        self.indicator_backend = indicator_backend
         if replay_backend == "rust":
             require_replay()
         elif replay_backend != "python":
@@ -184,8 +195,23 @@ class SignalScanner:
             logger.warning("[%s] %s 无 K 线数据, 使用最新 bar %s",
                            symbol, target_date, df.index[-1].strftime("%Y-%m-%d"))
 
+        def parameters(key):
+            params = item.get("_strategy_params", {}).get(key, {})
+            return {**params, **item.get("params", {})} if key == active_strat else params
+
+        # _read_daily has already enforced the target date. Only the supported
+        # daily rules share a batch. Keep original order, including duplicates.
+        native = {}
+        if self.indicator_backend == "rust":
+            group = {i: STRATEGY_MAP[key](**parameters(key))
+                     for i, key in enumerate(strategy_names) if key in DAILY_RULES}
+            if group:
+                outputs = scan_daily(df, list(group.values()), full=self.preview is not None)
+                native = {i: (group[i], result) for i, result in zip(group, outputs, strict=True)}
+
+        atrs = {}
         results: List[dict] = []
-        for strat_name in strategy_names:
+        for i, strat_name in enumerate(strategy_names):
             if strat_name not in STRATEGY_MAP:
                 # Common pitfall: user wrote `active = "ensemble"` instead of
                 # `active = ["turtle_trading", "rsi2_mean_reversion"]`.
@@ -199,9 +225,7 @@ class SignalScanner:
                         symbol, strat_name,
                     )
                 continue
-            strat_params = item.get("_strategy_params", {}).get(strat_name, {})
-            if strat_name == active_strat:
-                strat_params = {**strat_params, **item.get("params", {})}
+            strat_params = parameters(strat_name)
             if strat_name == "spy_ma_breakout" and "spy_df" not in strat_params:
                 # Share one SPY history per scan, including a failed lookup. Retry next scan.
                 period = int(strat_params.get("ma_period", 200))
@@ -214,20 +238,28 @@ class SignalScanner:
                         history = None
                     self._spy_history[since] = history if history is not None else pd.DataFrame()
                 strat_params = {**strat_params, "spy_df": self._spy_history[since]}
-            strategy = STRATEGY_MAP[strat_name](**strat_params)
+            if i in native:
+                strategy, batch = native[i]
+            else:
+                strategy, batch = STRATEGY_MAP[strat_name](**strat_params), None
             try:
-                weekly = (self._fetch_weekly(symbol, start, target_date)
-                          if getattr(strategy, "uses_weekly_bars", True) else None)
-                df_sig = strategy.calculate_indicators(df, df_weekly=weekly)
-                df_sig = df_sig.loc[df_sig.index <= cutoff]
-                if df_sig.empty:
-                    continue
-                if self.replay_backend == "rust" and strat_name in ("daily_macd_kdj", "turtle_trading"):
-                    action_state = latest_action(strategy, df_sig, backend="rust")
-                elif self.replay_cache is None:
-                    action_state = latest_action(strategy, df_sig)
+                if batch is not None:
+                    df_sig = df if self.preview is None else batch.frame(df)
+                    action_state = batch.latest()
                 else:
-                    action_state = self.replay_cache.latest(("signals", symbol, strat_name), strategy, df_sig)
+                    weekly = (self._fetch_weekly(symbol, start, target_date)
+                              if getattr(strategy, "uses_weekly_bars", True) else None)
+                    df_sig = python_frame(strategy, df, weekly, atrs)
+                    if not df_sig.index.equals(df.index):
+                        df_sig = df_sig.loc[df_sig.index <= cutoff]
+                    if df_sig.empty:
+                        continue
+                    if self.replay_backend == "rust" and strat_name in DAILY_RULES:
+                        action_state = latest_action(strategy, df_sig, backend="rust")
+                    elif self.replay_cache is None:
+                        action_state = latest_action(strategy, df_sig)
+                    else:
+                        action_state = self.replay_cache.latest(("signals", symbol, strat_name), strategy, df_sig)
             except ReplayError:
                 raise
             except Exception:
@@ -235,14 +267,18 @@ class SignalScanner:
                 continue
 
             last_idx = -1
-            signal = int(df_sig["Signal"].iloc[last_idx])
+            signal = batch.signals[-1] if batch else int(df_sig["Signal"].iloc[last_idx])
             price = float(df_sig["Close"].iloc[last_idx])
-            atr = float(df_sig["ATR"].iloc[last_idx]) if "ATR" in df_sig.columns else 0
+            if batch:
+                atr = batch.columns["ATR"][-1]
+            else:
+                atr = float(df_sig["ATR"].iloc[last_idx]) if "ATR" in df_sig.columns else 0
 
             indicators: Dict[str, float] = {}
-            for col in df_sig.columns:
+            extra = batch.columns if batch else {}
+            for col in dict.fromkeys([*df_sig.columns, *extra]):
                 if col not in ("Open", "High", "Low", "Close", "Volume", "Signal"):
-                    val = df_sig[col].iloc[last_idx]
+                    val = extra[col][-1] if col in extra else df_sig[col].iloc[last_idx]
                     if isinstance(val, (float, int)) and not pd.isna(val):
                         indicators[col] = round(float(val), 4)
 

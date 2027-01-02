@@ -51,7 +51,7 @@ def strategy_work(name, size):
 def batch_work(name, size, resources):
     from time import perf_counter
     from unittest.mock import patch
-    from strategy import signal_scanner, STRATEGY_MAP
+    from strategy import signal_scanner
     from strategy.signal_scanner import SignalScanner
     from engine.portfolio import PortfolioBacktest, Leg
 
@@ -71,8 +71,7 @@ def batch_work(name, size, resources):
     prices = Prices(size)
     if name == "scan":
         instrument(signal_scanner, "latest_action", "replay")
-        for strategy in ("daily_macd_kdj", "turtle_trading"):
-            instrument(STRATEGY_MAP[strategy], "calculate_indicators", "indicators")
+        instrument(signal_scanner, "python_frame", "indicators")
         config = dict(watchlist=[dict(symbol=s, active="daily_macd_kdj",
                                       monitor=["turtle_trading"]) for s in prices.frames])
 

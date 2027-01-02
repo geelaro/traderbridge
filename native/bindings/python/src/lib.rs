@@ -1,11 +1,12 @@
 use pyo3::prelude::*;
 mod replay;
-use replay::close_replay;
+use replay::{close_replay, scan_daily};
 
 #[pymodule]
 fn pios_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(close_replay, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_daily, module)?)?;
     module.add_function(wrap_pyfunction!(pit_select, module)?)?;
     module.add_function(wrap_pyfunction!(vix_market, module)?)?;
     module.add_function(wrap_pyfunction!(vix_simulation, module)?)?;

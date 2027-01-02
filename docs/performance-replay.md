@@ -1,5 +1,7 @@
 # 第四阶段 P0 · 收盘策略回放
 
+[P1 批量指标与回放实测](performance-indicators.md)进一步对照相同输入下三条完整扫描路径。
+
 [第三阶段基准](performance-baseline.md) · [架构图](architecture.svg) · [原生模块](../native/README.md) · [替换门槛](pios/pios-v1.md#rust-plan)
 
 **决定保留优化后的 Python 为默认后端。** Rust 单独计算日线 MACD/KDJ 和海龟回放的收益明显。20 标的完整扫描的 P95 从 729.64 ms 降至 597.94 ms，改善 18.1%，低于建议的 25%。主进程峰值多 0.41 MiB，增幅约 0.47%，在 10% 以内。下一步更值得测量的是指标计算、行情切片与结果提取。
