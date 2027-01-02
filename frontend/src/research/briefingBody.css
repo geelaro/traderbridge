@@ -130,3 +130,10 @@
   .calendar-date {font-size:14px}
   .calendar-event {font-size:16px}
 }
+
+.brief-task-gap,.brief-reading ul.contains-task-list {border:1px solid var(--line);border-radius:14px;padding:16px;margin-block:12px}
+.brief-task-gap a {margin-inline-start:6px}
+.brief-task-gap details {margin-top:10px}
+.brief-task-gap ul {list-style-type:circle}
+.brief-reading .task-list-item {list-style:none}
+.brief-reading .task-list-item input[type=checkbox] {display:inline-block;width:17px;height:17px;min-height:0;margin:0 8px 0 0;vertical-align:middle}

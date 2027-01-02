@@ -154,6 +154,15 @@ export function marketCards() {
     const nodes=tree.children.filter(n=>n.type!=="text" || n.value.trim());
     const output:RootContent[]=[];
     for(let i=0;i<nodes.length;) {
+      const heading=block(nodes[i]);
+      const placeholder=block(nodes[i+1]);
+      if(heading && emphasized(heading) && /^研究任务[：:]?$/.test(text(heading)) &&
+        placeholder?.tagName==="p" && placeholder.children.length===1 &&
+        placeholder.children[0].type==="text" && text(placeholder)==="/") {
+        output.push(heading,box("div","brief-task-gap",[]));
+        i+=2;
+        continue;
+      }
       const date=calendarDay(nodes,i);
       if(date) {
         output.push(date.element);

@@ -1,5 +1,5 @@
 import {marketCards} from "./marketCard";
-import {memo, useState} from "react";
+import {createContext, memo, useContext, useState} from "react";
 import Markdown, {type Components} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import "./briefingBody.css";
@@ -89,7 +89,45 @@ function StaticChart({raw}:{raw:string}) {
   </svg>;
 }
 
+type Supplement = {source?:string;edition?:string;tasks:string[];setTasks:(tasks:string[])=>void};
+const TaskContext=createContext<Supplement|null>(null);
+
+function MissingTasks() {
+  const context=useContext(TaskContext);
+  const [error,setError]=useState("");
+  const url=webUrl(context?.source);
+  async function load(file:File) {
+    try {
+      if(file.size>32000) throw Error();
+      const [id,...items]=(await file.text()).trim().split(/\r?\n/);
+      if(!context || id!==context.edition || !items.length || items.some(line=>!line.trim())) throw Error();
+      context.setTasks(items);
+      setError("");
+    } catch {
+      setError("请使用与本期日期、时段和版本匹配的清单文件。");
+    }
+  }
+  return <div className="brief-task-gap">
+    {context?.tasks.length ? <>
+      <small>本地补充 · 仅本次查看</small>
+      <ul>{context.tasks.map((task,i)=><li key={i}>{task}</li>)}</ul>
+    </> : <span>归档中没有清单内容。</span>}
+    {url && <a href={url} target="_blank" rel="noopener noreferrer">查看原消息</a>}
+    {context?.edition && <details><summary>加载本地清单</summary>
+      <label>选择文本文件，首行填写 {context.edition}，其后每行一项。
+        <input type="file" accept=".txt" onChange={e=>{
+          const file=e.target.files?.[0];
+          if(file) void load(file);
+          e.target.value="";
+        }}/>
+      </label>
+      {error && <div role="alert">{error}</div>}
+    </details>}
+  </div>;
+}
+
 const components: Components = {
+  div: ({className,children})=>className==="brief-task-gap" ? <MissingTasks/> : <div className={className}>{children}</div>,
   a({href,children}) {
     if(href==="#citation-pending") return <small className="brief-citation">引用待核</small>;
     const url=webUrl(href);
@@ -127,13 +165,14 @@ const Reading = memo(function Reading({content}:{content:string}) {
   </div>;
 });
 
-export default function BriefingBody({content}:{content:string}) {
+export default function BriefingBody({content,source,edition}:{content:string;source?:string;edition?:string}) {
+  const [tasks,setTasks]=useState<string[]>([]);
   const [raw,setRaw] = useState(false);
   return <div className="brief-body">
     <div className="brief-mode" role="group" aria-label="正文显示方式">
       <button type="button" aria-pressed={!raw} onClick={()=>setRaw(false)}>阅读</button>
       <button type="button" aria-pressed={raw} onClick={()=>setRaw(true)}>原文</button>
     </div>
-    {raw ? <pre>{content}</pre> : <Reading content={content}/>}
+    {raw ? <pre>{content}</pre> : <TaskContext.Provider value={{source,edition,tasks,setTasks}}><Reading content={content}/></TaskContext.Provider>}
   </div>;
 }

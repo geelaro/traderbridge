@@ -71,3 +71,9 @@ test("calendar groups dates without inventing missing events or times", () => {
   assert.doesNotMatch(read(entry.replace("星期二","其他信息")),/brief-calendar-day/);
   assert.match(read(entry+"\n\n## 下节"), /calendar-number[^>]*>09.*calendar-event.*具体时间未定。<\/div><\/div><\/div>.*下节/s);
 });
+
+test("flag a missing task widget only after its heading and preserve real lists", () => {
+  assert.match(read("**研究任务**\n\n/\n\n---\n\n后文"),/brief-task-gap.*后文/s);
+  assert.doesNotMatch(read("其他内容\n\n/"),/brief-task-gap/);
+  assert.match(read("**研究任务**\n\n- [ ] 项目甲\n- [x] 项目乙"),/contains-task-list.*项目甲.*项目乙/s);
+});
