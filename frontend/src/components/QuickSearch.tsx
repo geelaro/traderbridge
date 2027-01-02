@@ -84,7 +84,7 @@ export default function QuickSearch({links,suffix}: {
     <button className="quick-trigger" aria-label="搜索标的或页面" aria-haspopup="dialog" onClick={show}>
       <Search size={16}/><span>搜索标的或页面</span><kbd>{navigator.platform.includes("Mac")?"⌘":"Ctrl"} K</kbd>
     </button>
-    <dialog className="quick-search" ref={dialog} aria-label="全局搜索" onClose={()=>setOpen(false)}
+    <dialog className="quick-search" ref={dialog} aria-label="全局搜索" onClose={e=>{if(!e.currentTarget.open) setOpen(false);}}
       onClick={e=>{if(e.target===e.currentTarget) dialog.current?.close();}}>
       <div>
         <div className="quick-input">

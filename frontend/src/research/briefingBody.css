@@ -36,3 +36,104 @@
   .brief-bars {padding:12px 8px;font-size:13px}
   .brief-bars>div {gap:4px}
 }
+
+.brief-market {
+  margin-block:16px 24px;
+  padding:clamp(14px,2vw,18px);
+  border:1px solid var(--line);
+  border-radius:16px;
+  background:var(--surface);
+  line-height:1.45;
+  container-type:inline-size;
+}
+.brief-market .market-label,.brief-market .market-note {color:var(--muted);font-size:15px}
+.brief-market .market-summary {font-size:20px;font-weight:700;margin-top:10px}
+.brief-market dl.market-metrics {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:14px 18px;
+  padding:0;
+  margin:12px 0 0;
+  background:none;
+}
+.brief-market .market-metric dd {font-size:26px;line-height:1.3;font-weight:700;font-variant-numeric:tabular-nums;margin:6px 0 0}
+.brief-market .market-down {color:var(--red)}
+.brief-market .market-up {color:var(--green)}
+.brief-market .market-note {margin-top:12px}
+.brief-market .market-note a {color:var(--ink);text-decoration-style:dotted}
+@container (max-width:360px) {
+  .brief-market .market-label,.brief-market .market-note {font-size:13px}
+  .brief-market .market-metric dd {font-size:21px}
+  .brief-market .market-summary {font-size:18px}
+}
+@container (max-width:240px) {
+  .brief-market dl.market-metrics {grid-template-columns:1fr}
+}
+.brief-market dl.market-metrics:first-child {margin-top:0}
+.brief-market .market-metric dd.market-previous {font-size:15px;font-weight:400;margin-top:9px}
+.brief-market dl.market-details {
+  display:grid;
+  grid-template-columns:1fr;
+  gap:12px;
+  margin:16px 0 0;
+  padding:16px 0 0;
+  border-top:1px solid var(--line);
+  border-radius:0;
+  background:none;
+}
+.brief-market .market-details .market-metric {display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.brief-market .market-details dd {font-size:17px;margin:0;text-align:right}
+
+.brief-reading .brief-risk-path {
+  margin-block:16px;
+  padding:12px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  text-align:center;
+  line-height:1.5;
+}
+.brief-risk-path .risk-cause {padding:12px 0;font-weight:700}
+.brief-risk-path :is(.risk-step,.risk-outcomes) {position:relative;margin-top:26px}
+.brief-risk-path :is(.risk-step,.risk-outcomes)::before {
+  content:"↓";
+  position:absolute;
+  inset:-27px 0 auto;
+  line-height:26px;
+  color:var(--muted);
+  font-weight:600;
+}
+.brief-risk-path :is(.risk-step,.risk-result) {
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:9px;
+}
+.brief-risk-path .risk-step {background:var(--wash)}
+.brief-risk-path .risk-outcomes {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.brief-risk-path .risk-result {display:grid;align-content:center;padding-block:13px;font-weight:700}
+
+.brief-calendar-day {
+  display:grid;
+  grid-template-columns:3.5em minmax(0,1fr);
+  gap:10px;
+  padding:18px 0;
+  line-height:1.5;
+}
+.brief-calendar-day + .brief-calendar-day {border-top:1px solid var(--line)}
+.calendar-date {display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--muted);font-size:15px;padding-top:3px}
+.calendar-number {font-size:22px;color:var(--ink);font-variant-numeric:tabular-nums}
+.calendar-weekday {margin-top:6px}
+.calendar-events {display:grid;align-content:start;gap:5px;min-width:0;font-size:15px}
+.calendar-event {font-size:17px;font-weight:700}
+.calendar-source,.brief-reading .calendar-source a {color:var(--muted);text-decoration-style:dotted}
+@media (max-width:540px) {
+  .brief-calendar-day {grid-template-columns:3em minmax(0,1fr);gap:6px}
+  .calendar-date {font-size:14px}
+  .calendar-event {font-size:16px}
+}
+
+.brief-task-gap,.brief-reading ul.contains-task-list {border:1px solid var(--line);border-radius:14px;padding:16px;margin-block:12px}
+.brief-task-gap a {margin-inline-start:6px}
+.brief-task-gap details {margin-top:10px}
+.brief-task-gap ul {list-style-type:circle}
+.brief-reading .task-list-item {list-style:none}
+.brief-reading .task-list-item input[type=checkbox] {display:inline-block;width:17px;height:17px;min-height:0;margin:0 8px 0 0;vertical-align:middle}

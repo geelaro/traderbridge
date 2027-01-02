@@ -24,7 +24,7 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 打开[今日概览](http://127.0.0.1:8000/)或[接口文档](http://127.0.0.1:8000/docs)。请只绑定本机回环地址。首次构建前若已启动 API，构建后需重启才能挂载页面。开发时可另开终端运行 `npm --prefix frontend run dev`，见[开发模式](docs/local_api.md#启动)。
 
-**升级已有工作台**：先备份账本并停止旧 API，再执行上述步骤。当前仓库构建 `pios_core 0.29.0`。只更新 Python 依赖不会更新扩展。检查命令核对接口可用性，不验证账本或计算结果。正常启动默认启用今日预热和[每日收盘归档](#每日收盘归档)。
+**升级已有工作台**：先备份账本并停止旧 API，再执行上述步骤。当前仓库构建 `pios_core 0.31.0`。只更新 Python 依赖不会更新扩展。检查命令核对接口可用性，不验证账本或计算结果。正常启动默认启用今日预热和[每日收盘归档](#每日收盘归档)。
 
 ## Dashboard
 
@@ -152,7 +152,7 @@ pipenv run uvicorn api.main:app --host 127.0.0.1 --port 8000
 | 金融计算内核 | [native/](native/README.md) 下的 `crates/` 实现新增计算，`bindings/python/` 提供 `pios_core`；日线网格保留独立进程 |
 | 调整数据处理 | `api/services/` 组合数据，`analysis/` 做纯计算，`data/` 负责行情与 SQLite |
 | 开发策略与回测 | `strategy/` 策略，`engine/` 回测与优化，`utils/` 共享工具 |
-| 日常扫描和交易 | `scripts/daily_scan.py` 和 `live_trader.py` 共用 [扫描器](strategy/signal_scanner.py)。[信号门控](strategy/signal_gate.py)与 `live/`、`broker/` 中的委托执行分开 |
+| 日常扫描和交易 | `scripts/daily_scan.py` 和 `live_trader.py` 共用 [扫描器](strategy/signal_scanner.py)，支持的三种策略[优先 Rust，异常回退 Python](docs/scan-rollout.md)。[信号门控](strategy/signal_gate.py)与 `live/`、`broker/` 中的委托执行分开 |
 | 离线实验 | [R18 A–D](docs/pios/r18/README.md) 按冻结协议运行基准、成本与样本外检验 |
 | 时点档案 | [PIT 操作与恢复](docs/pios/r18/pit-archive.md) 记录收件时间、版本与备份，历史旁证独立保存 |
 | 本地工具 | `scripts/` 日报、周报、优化、手动暂停、诊断和研究脚本 |

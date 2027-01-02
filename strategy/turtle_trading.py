@@ -109,7 +109,7 @@ class TurtleTrading(BaseStrategy):
     # -- indicators ---------------------------------------------------------
 
     def calculate_indicators(
-        self, df: pd.DataFrame, df_weekly: pd.DataFrame = None,
+        self, df: pd.DataFrame, df_weekly: pd.DataFrame = None, *, _atr=None,
     ) -> pd.DataFrame:
         df = df.copy()
         p = self.params
@@ -124,7 +124,7 @@ class TurtleTrading(BaseStrategy):
 
         # ATR (Welles Wilder)
         from .base import compute_atr
-        df["ATR"] = compute_atr(df, p.atr_period)
+        df["ATR"] = compute_atr(df, p.atr_period) if _atr is None else _atr
 
         # Trend filter — suppress shorts when long-term SMA is rising
         trend_up = pd.Series(False, index=df.index)

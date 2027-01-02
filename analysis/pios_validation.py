@@ -17,9 +17,9 @@ def independent(sources):
 
 def native():
     import pios_core
-    if (pios_core.API_VERSION!=1 or pios_core.__version__ not in ('0.28.1','0.28.2','0.29.0') or
+    if (pios_core.API_VERSION!=1 or pios_core.__version__ not in ('0.28.1','0.28.2','0.29.0','0.30.0','0.31.0') or
             not all(callable(getattr(pios_core,'r18_'+k,None)) for k in ('replay','metrics','bootstrap','buffer'))):
-        raise RuntimeError('R18 requires pios_core 0.28.1/0.28.2/0.29.0 API 1')
+        raise RuntimeError('R18 requires pios_core 0.28.1/0.28.2/0.29.0/0.30.0/0.31.0 API 1')
     return pios_core
 
 

@@ -1,4 +1,5 @@
-import {memo, useState} from "react";
+import {marketCards} from "./marketCard";
+import {createContext, memo, useContext, useState} from "react";
 import Markdown, {type Components} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import "./briefingBody.css";
@@ -88,7 +89,45 @@ function StaticChart({raw}:{raw:string}) {
   </svg>;
 }
 
+type Supplement = {source?:string;edition?:string;tasks:string[];setTasks:(tasks:string[])=>void};
+const TaskContext=createContext<Supplement|null>(null);
+
+function MissingTasks() {
+  const context=useContext(TaskContext);
+  const [error,setError]=useState("");
+  const url=webUrl(context?.source);
+  async function load(file:File) {
+    try {
+      if(file.size>32000) throw Error();
+      const [id,...items]=(await file.text()).trim().split(/\r?\n/);
+      if(!context || id!==context.edition || !items.length || items.some(line=>!line.trim())) throw Error();
+      context.setTasks(items);
+      setError("");
+    } catch {
+      setError("请使用与本期日期、时段和版本匹配的清单文件。");
+    }
+  }
+  return <div className="brief-task-gap">
+    {context?.tasks.length ? <>
+      <small>本地补充 · 仅本次查看</small>
+      <ul>{context.tasks.map((task,i)=><li key={i}>{task}</li>)}</ul>
+    </> : <span>归档中没有清单内容。</span>}
+    {url && <a href={url} target="_blank" rel="noopener noreferrer">查看原消息</a>}
+    {context?.edition && <details><summary>加载本地清单</summary>
+      <label>选择文本文件，首行填写 {context.edition}，其后每行一项。
+        <input type="file" accept=".txt" onChange={e=>{
+          const file=e.target.files?.[0];
+          if(file) void load(file);
+          e.target.value="";
+        }}/>
+      </label>
+      {error && <div role="alert">{error}</div>}
+    </details>}
+  </div>;
+}
+
 const components: Components = {
+  div: ({className,children})=>className==="brief-task-gap" ? <MissingTasks/> : <div className={className}>{children}</div>,
   a({href,children}) {
     if(href==="#citation-pending") return <small className="brief-citation">引用待核</small>;
     const url=webUrl(href);
@@ -101,22 +140,39 @@ const components: Components = {
   h3: ({children}) => <h5>{children}</h5>,
 };
 
+// Hide only a recognizable trailing sync payload. Keep the stored and raw views intact.
+function readingText(content:string) {
+  const text=content.trimEnd();
+  if(!text.endsWith("```")) return content;
+  const start=text.lastIndexOf("\n```",text.length-5);
+  if(start<0) return content;
+  const block=text.slice(start+1,-3);
+  if(!/^```(?:json)?[ \t]*\r?\n/i.test(block)) return content;
+  try {
+    const meta=JSON.parse(block.slice(block.indexOf("\n")+1));
+    if(!meta || typeof meta.source_id!=="string" || !("event_at" in meta) ||
+       !("source_version" in meta || "version_mode" in meta)) return content;
+    return text.slice(0,start).trimEnd().replace(/\n(?:#{1,6} +)?(?:PIOS *|简报 *)?同步元数据[：:]?$/i,"");
+  } catch { return content; }
+}
+
 const Reading = memo(function Reading({content}:{content:string}) {
-  const parts=content.split(/\uE200genui\uE202([^\uE201]*)\uE201|^\x60{3}svg[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gm);
+  const parts=readingText(content).split(/\uE200genui\uE202([^\uE201]*)\uE201|^\x60{3}svg[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gm);
   return <div className="brief-reading">
     {parts.map((part,i)=>!part ? null : i%3===1 ? <BarChart key={i} raw={part}/> :
       i%3===2 ? <StaticChart key={i} raw={part}/> :
-      <Markdown key={i} skipHtml components={components} remarkPlugins={[remarkGfm]}>{inlineMarkers(part)}</Markdown>)}
+      <Markdown key={i} skipHtml components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[marketCards]}>{inlineMarkers(part)}</Markdown>)}
   </div>;
 });
 
-export default function BriefingBody({content}:{content:string}) {
+export default function BriefingBody({content,source,edition}:{content:string;source?:string;edition?:string}) {
+  const [tasks,setTasks]=useState<string[]>([]);
   const [raw,setRaw] = useState(false);
   return <div className="brief-body">
     <div className="brief-mode" role="group" aria-label="正文显示方式">
       <button type="button" aria-pressed={!raw} onClick={()=>setRaw(false)}>阅读</button>
       <button type="button" aria-pressed={raw} onClick={()=>setRaw(true)}>原文</button>
     </div>
-    {raw ? <pre>{content}</pre> : <Reading content={content}/>}
+    {raw ? <pre>{content}</pre> : <TaskContext.Provider value={{source,edition,tasks,setTasks}}><Reading content={content}/></TaskContext.Provider>}
   </div>;
 }

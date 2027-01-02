@@ -13,6 +13,102 @@ REPORT = f"""# 每日观察与午间更新
 
 {TEXT}
 
+## 今日核心结论
+
+市场状态
+
+# 关注需求变化
+
+行业甲本周
+
+# -1.23%
+
+行业乙本周
+
+# -3.21%
+
+长期债券收益率
+
+# 3.45%
+
+波动指数
+
+# 18.54
+
+截至上一交易日。
+
+来源：[示例](https://example.org)
+
+### 区域观察
+
+工业PMI
+
+# 48.0
+
+前值47.8
+
+服务业PMI
+
+# 52.0
+
+前值51.6
+
+---
+
+产出指数
+
+**51.0**
+
+订单指数：49.0
+
+数据发布时间：示例时间，二手来源。
+
+来源：[公开报告](https://example.org/report)
+
+### 当前风险传导路径
+
+**原材料价格波动**
+
+采购预算调整
+
+供应链交付周期变化
+
+**库存管理压力上升**
+
+**现金周转放缓**
+
+这是研究情景，尚未发生。
+
+### 近期重要日历
+
+以下均为新加坡时间。
+
+1月
+
+# 04
+
+周一
+
+**行业景气报告**
+
+关注订单变化。
+
+**22:30 市场恢复交易**
+
+[数据日历](https://example.org/calendar)、[交易日历](https://example.org/trading)
+
+1月
+
+# 08
+
+周五
+
+**就业报告**
+
+具体时间以公告为准。
+
+[公开资料](https://example.org/news)
+
 ## 重点变化
 
 - **需求**：{TEXT}
@@ -27,8 +123,15 @@ REPORT = f"""# 每日观察与午间更新
 
 [{'x'*180}](https://example.org)
 
+**研究任务**
+
+/
+
+---
+
 <script>window.unsafe=true</script>
 """
+REPORT += '\n## PIOS 同步元数据\n```json\n{"source_id":"test","event_at":null,"source_version":null}\n```'
 BASE = dict(day=DAY, source="合成样本", event_at=STAMP, acquired_at=STAMP, imported_at=STAMP,
             digest="0"*64, version=1, slot="08:00", baseline=None)
 NOON = dict(BASE, slot="14:00", baseline=1)
@@ -44,7 +147,7 @@ def serve(route):
     elif path.endswith("/briefings"):
         route.fulfill(json=dict(day=DAY, can_import=False, rows=[BASE, dict(NOON, version=2), NOON]))
     elif path.endswith("/archive"):
-        item = dict(BASE, published_at=STAMP, message_id="synthetic", capture_version=1,
+        item = dict(BASE, message_url="https://example.org/source", published_at=STAMP, message_id="synthetic", capture_version=1,
                     missing={"event_at":"未知"}, content=REPORT, research_version=None)
         route.fulfill(json=[item, dict(item, research_version=1)])
     elif path.endswith("/edition"):
@@ -80,7 +183,59 @@ def check(browser, width):
     page.goto(f"http://localhost/research/briefings?date={DAY}")
     capture = page.locator(".brief-captures")
     expect(capture.locator("article")).to_have_count(1)
-    expect(capture.locator(".brief-warning")).to_contain_text("待核验")
+    expect(page.locator(".briefings")).not_to_contain_text("待核验")
+    expect(page.locator(".brief-reading")).to_have_count(1)
+    expect(capture).not_to_contain_text("同步元数据")
+    expect(capture).not_to_contain_text("source_id")
+    cards = capture.locator(".brief-market")
+    expect(cards).to_have_count(2)
+    card = cards.first
+    comparison = cards.last
+    expect(comparison.locator(".market-previous")).to_have_text(["前值47.8", "前值51.6"])
+    expect(comparison.locator(".market-details dd")).to_have_text(["51.0", "49.0"])
+    expect(comparison.locator(".market-note")).to_contain_text("二手来源")
+    assert comparison.evaluate("""el => {
+      const [a,b] = [...el.querySelectorAll(".market-previous")].map(n=>n.getBoundingClientRect());
+      const [c,d] = [...el.querySelectorAll(".market-details dd")].map(n=>n.getBoundingClientRect());
+      return a.y===b.y && b.x>a.x && c.y>a.bottom && d.y>c.y && c.right===d.right
+        && el.scrollWidth<=el.clientWidth;
+    }""")
+    expect(card.locator("dd")).to_have_count(4)
+    expect(card.locator("a")).to_have_text("示例")
+    assert card.evaluate("""el => {
+      const [a,b,c,d] = [...el.querySelectorAll("dt")].map(x=>x.getBoundingClientRect());
+      const values = el.querySelectorAll("dd");
+      return a.y===b.y && c.y===d.y && b.x>a.x && c.y>a.y && el.scrollWidth<=el.clientWidth
+        && getComputedStyle(values[0]).color!==getComputedStyle(values[2]).color;
+    }""")
+    flow = capture.get_by_role("figure", name="当前风险传导路径")
+    expect(flow.locator(".risk-step")).to_have_count(2)
+    expect(flow).not_to_contain_text("这是研究情景")
+    assert flow.evaluate("""el => {
+      const [a,b,c,d,e] = [...el.querySelectorAll(".risk-cause,.risk-step,.risk-result")].map(n=>n.getBoundingClientRect());
+      return a.bottom<b.y && b.bottom<c.y && c.bottom<d.y && d.y===e.y && d.right<e.x
+        && getComputedStyle(el.querySelector(".risk-step"),"before").content.includes("↓")
+        && el.scrollWidth<=el.clientWidth;
+    }""")
+    days = capture.locator(".brief-calendar-day")
+    expect(days).to_have_count(2)
+    expect(days.first.locator(".calendar-event")).to_have_count(2)
+    expect(days.first.locator("a")).to_have_count(2)
+    expect(days.last.locator(".calendar-number")).to_have_text("08")
+    assert days.evaluate_all("""rows => rows.every(el => {
+      const [date,events] = [...el.children].map(n=>n.getBoundingClientRect());
+      return date.right<events.x && events.width>el.clientWidth*.7 && el.scrollWidth<=el.clientWidth;
+    })""")
+    gap = capture.locator(".brief-task-gap")
+    expect(gap.locator("a")).to_have_attribute("href", "https://example.org/source")
+    gap.locator("summary").click()
+    def load_tasks(day):
+        gap.locator("input").set_input_files(dict(name="tasks.txt", mimeType="text/plain",
+            buffer=(day + " 08:00 V1\n任务甲\n任务乙\n任务丙\n任务丁\n任务戊").encode()))
+    load_tasks("2000-01-01")
+    expect(gap.locator("[role=alert]")).to_be_visible()
+    load_tasks(DAY)
+    expect(gap.locator("li")).to_have_count(5)
     first = measure(capture.locator(".brief-reading"))
     expect(capture.locator(".brief-citation")).to_be_visible()
     assert not page.evaluate("window.unsafe")
@@ -88,9 +243,9 @@ def check(browser, width):
     expect(capture.locator("pre")).to_have_text(REPORT)
     capture.get_by_role("button", name="阅读", exact=True).click()
     page.locator(".brief-slots button").last.click()
-    page.locator(".brief-actions select").select_option("1")
+    page.locator(".brief-actions select").select_option("r1")
     expect(page.locator(".brief-reading")).to_contain_text("版本 1")
-    page.get_by_role("button", name="对照晨报 V1").click()
+    page.get_by_role("button", name="对照晨报").click()
     bodies = page.locator(".brief-reading")
     expect(bodies).to_have_count(2)
     metrics = [first, measure(bodies.first), measure(bodies.last)]
@@ -102,6 +257,14 @@ def check(browser, width):
     table.focus()
     table.press("ArrowRight")
     page.wait_for_function("document.activeElement.scrollLeft > 0")
+    page.route("**/briefings?day=*", lambda route: route.fulfill(json=dict(day=DAY, can_import=False, rows=[])))
+    page.route("**/archive?day=*", lambda route: route.fulfill(json=[
+        dict(NOON, capture_version=1, published_at=STAMP, content="午报独立保存", research_version=None)]))
+    page.reload()
+    expect(page.locator(".brief-empty")).to_contain_text("暂无晨报")
+    page.locator(".brief-slots button").last.click()
+    expect(page.locator(".brief-reading")).to_contain_text("午报独立保存")
+    expect(page.locator(".briefings")).not_to_contain_text("基线")
     assert not errors, errors
     page.close()
 

@@ -4,8 +4,16 @@
 
 | 入口 | 用途 | 安装与检查 |
 |---|---|---|
-| [pios_core](bindings/python/Cargo.toml) | 由 Python 加载的 PyO3 扩展，支持持仓、资金、估值、组合风险、研究和模拟执行 | 当前构建 0.29.0，`API_VERSION=1`；运行 `pipenv run check-core` |
+| [pios_core](bindings/python/Cargo.toml) | 由 Python 加载的 PyO3 扩展，支持持仓、资金、估值、组合风险、研究和模拟执行 | 当前构建 0.31.0，`API_VERSION=1`；运行 `pipenv run check-core` |
 | [daily_grid](daily_grid/README.md) | 独立的日线 MACD/KDJ 网格训练进程，显式选择 `backend="rust"` | 另行构建 release 二进制；安装 wheel 不会安装这个程序 |
+
+### 默认扫描与独立收盘回放
+
+普通 `SignalScanner` 优先用 Rust 扫描日线 MACD/KDJ、海龟和周线 MACD/KDJ。缺少兼容扩展或计算失败会记录警告，当前标的与本轮余下任务改用 Python。要强制回退，可在 watchlist.toml 的已有 `[scanner]` 下设置 `backend = "python"`。参见[真实行情灰度验证](../docs/scan-rollout.md)。
+
+0.31.0 新增 `scan_daily`，把同一标的的日线 MACD/KDJ、海龟指标和收盘回放放在一次 PyO3 调用中。用法和三组对照结果见[第四阶段 P1](../docs/performance-indicators.md)。
+
+0.30.0 新增 `close_replay`，用于日线 MACD/KDJ 和海龟策略。[回放内核](crates/pios-replay/src/lib.rs)接收一整段行情，仅计算假设动作，不接触账本和订单。默认使用优化后的 Python。显式启用、回退、输入要求及实测见[第四阶段报告](../docs/performance-replay.md)。
 
 ### 更新手工持仓与复盘内核
 
@@ -47,7 +55,7 @@ maturin -V
 cargo test --locked --release --workspace --manifest-path native/Cargo.toml
 cargo build --locked --release --manifest-path native/daily_grid/Cargo.toml
 maturin build --release --locked -i python --manifest-path native/bindings/python/Cargo.toml --out native/target/wheels
-pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.29.0
+pipenv run python -m pip install --no-index --find-links native/target/wheels --force-reinstall pios-core==0.31.0
 pipenv run check-core
 pipenv run pytest tests/test_check_core.py tests/test_company_prices.py tests/web/test_account_valuation.py tests/web/test_auto_wealth.py tests/web/test_portfolio_performance.py -q
 ```
