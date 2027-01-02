@@ -6,7 +6,7 @@
 
 ## Windows 项目根目录操作
 
-项目 Pipenv 需安装 pios_core 0.28.2 或 0.29.0（API 1）。首次部署依项目原有 Rust 工具链运行 `pipenv run install-core`，用 `pipenv run check-core` 确认 pit_select。旧版 0.28.1 可继续用于原有 R18 路径，不能运行 PIT 选择。
+项目 Pipenv 需安装 pios_core 0.28.2、0.29.0、0.30.0 或 0.31.0（API 1）。首次部署依项目原有 Rust 工具链运行 `pipenv run install-core`，用 `pipenv run check-core` 确认 pit_select。旧版 0.28.1 可继续用于原有 R18 路径，不能运行 PIT 选择。
 
 ```powershell
 pipenv run python -m scripts.pit_archive collect --retry

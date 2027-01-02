@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 import pandas as pd
 
 from strategy import STRATEGY_MAP
-from strategy.actions import latest_action
+from strategy.actions import ReplayError, latest_action, require_replay
+from strategy.daily_batch import DAILY_RULES, python_frame, require_scan, scan_daily, scan_weekly
 from utils import get_logger
 
 if TYPE_CHECKING:
@@ -35,6 +36,11 @@ class SignalScanner:
         If provided, signals are persisted to the signal_history table.
     lookback_years : int
         How many years of bar data to fetch before scanning.
+    replay_backend : str
+        Omit both options to prefer Rust with a logged Python fallback.
+        "python" forces Python. "rust" alone selects strict replay only.
+    indicator_backend : str
+        Use "rust" with replay_backend="rust" for strict read-only comparisons.
     """
 
     def __init__(
@@ -45,7 +51,29 @@ class SignalScanner:
         weekly_anchor: str = "W-FRI",
         *,
         preview: Optional[Callable] = None,
+        replay_backend: str | None = None,
+        indicator_backend: str | None = None,
     ):
+        self._auto = replay_backend is None and indicator_backend is None
+        if replay_backend is None:
+            replay_backend = "python"
+        if indicator_backend is None:
+            indicator_backend = "python"
+        if indicator_backend == "rust":
+            if replay_backend != "rust":
+                raise ValueError("Rust indicators require replay_backend='rust'")
+            require_scan()
+        elif indicator_backend != "python":
+            raise ValueError(f"Unknown indicator backend: {indicator_backend}")
+        self.indicator_backend = "auto" if self._auto else indicator_backend
+        if replay_backend == "rust":
+            require_replay()
+        elif replay_backend != "python":
+            raise ValueError(f"Unknown replay backend: {replay_backend}")
+        self.replay_backend = "auto" if self._auto else replay_backend
+        self._use_native = False
+        self.native_rows = 0
+        self.fallback_reason = None
         self.provider = provider
         self.cache = cache
         self.lookback_years = lookback_years
@@ -76,6 +104,19 @@ class SignalScanner:
             Each dict: symbol, name, strategy, signal, price, atr,
             bar_date, indicators, orphan (bool).
         """
+        if self.replay_backend == "rust" and self.replay_cache is not None:
+            raise ReplayError("Incremental replay requires the Python backend")
+        if self.replay_backend == "rust" and self.cache is not None:
+            raise ReplayError("Rust replay is read-only. Signal persistence requires Python")
+        self.native_rows = 0
+        self.fallback_reason = None
+        self._use_native = self.indicator_backend == "rust"
+        if self._auto:
+            backend = config.get("scanner", {}).get("backend", "auto")
+            if backend not in ("auto", "python"):
+                raise ValueError(f"Unknown scanner backend: {backend}")
+            # ReplayCache owns incremental state and persisted checkpoints.
+            self._use_native = backend == "auto" and self.replay_cache is None
         if target_date is None:
             target_date = date.today().isoformat()
 
@@ -171,8 +212,46 @@ class SignalScanner:
             logger.warning("[%s] %s 无 K 线数据, 使用最新 bar %s",
                            symbol, target_date, df.index[-1].strftime("%Y-%m-%d"))
 
+        def parameters(key):
+            params = item.get("_strategy_params", {}).get(key, {})
+            return {**params, **item.get("params", {})} if key == active_strat else params
+
+        # _read_daily has already enforced the target date. Only the supported
+        # daily rules share a batch. Keep original order, including duplicates.
+        def native_results():
+            native = {}
+            group = {i: STRATEGY_MAP[key](**parameters(key))
+                     for i, key in enumerate(strategy_names) if key in DAILY_RULES}
+            if group:
+                outputs = scan_daily(df, list(group.values()), full=self.preview is not None)
+                native = {i: (group[i], result) for i, result in zip(group, outputs, strict=True)}
+            for i, key in enumerate(strategy_names):
+                if key == "weekly_macd_kdj":
+                    rule = STRATEGY_MAP[key](**parameters(key))
+                    weekly = self._fetch_weekly(symbol, start, target_date)
+                    native[i] = (rule, scan_weekly(df, weekly, rule, full=self.preview is not None))
+            return native
+
+        native = {}
+        if self._use_native:
+            try:
+                native = native_results()
+            except Exception as exc:
+                if not self._auto:
+                    raise
+                # No preview or save has run for this symbol. Retry its inputs
+                # in Python once, without replaying earlier symbols' writes.
+                self._use_native = False
+                self.fallback_reason = str(exc) or type(exc).__name__
+                logger.warning("[%s] Rust 扫描不可用，本轮从该标的起回退 Python：%s",
+                               symbol, self.fallback_reason,
+                               extra={"symbol": symbol, "scan_backend": "python",
+                                      "fallback": type(exc).__name__})
+            self.native_rows += len(native)
+
+        atrs = {}
         results: List[dict] = []
-        for strat_name in strategy_names:
+        for i, strat_name in enumerate(strategy_names):
             if strat_name not in STRATEGY_MAP:
                 # Common pitfall: user wrote `active = "ensemble"` instead of
                 # `active = ["turtle_trading", "rsi2_mean_reversion"]`.
@@ -186,9 +265,7 @@ class SignalScanner:
                         symbol, strat_name,
                     )
                 continue
-            strat_params = item.get("_strategy_params", {}).get(strat_name, {})
-            if strat_name == active_strat:
-                strat_params = {**strat_params, **item.get("params", {})}
+            strat_params = parameters(strat_name)
             if strat_name == "spy_ma_breakout" and "spy_df" not in strat_params:
                 # Share one SPY history per scan, including a failed lookup. Retry next scan.
                 period = int(strat_params.get("ma_period", 200))
@@ -201,31 +278,47 @@ class SignalScanner:
                         history = None
                     self._spy_history[since] = history if history is not None else pd.DataFrame()
                 strat_params = {**strat_params, "spy_df": self._spy_history[since]}
-            strategy = STRATEGY_MAP[strat_name](**strat_params)
+            if i in native:
+                strategy, batch = native[i]
+            else:
+                strategy, batch = STRATEGY_MAP[strat_name](**strat_params), None
             try:
-                weekly = (self._fetch_weekly(symbol, start, target_date)
-                          if getattr(strategy, "uses_weekly_bars", True) else None)
-                df_sig = strategy.calculate_indicators(df, df_weekly=weekly)
-                df_sig = df_sig.loc[df_sig.index <= cutoff]
-                if df_sig.empty:
-                    continue
-                if self.replay_cache is None:
-                    action_state = latest_action(strategy, df_sig)
+                if batch is not None:
+                    df_sig = df if self.preview is None else batch.frame(df)
+                    action_state = batch.latest()
                 else:
-                    action_state = self.replay_cache.latest(("signals", symbol, strat_name), strategy, df_sig)
+                    weekly = (self._fetch_weekly(symbol, start, target_date)
+                              if getattr(strategy, "uses_weekly_bars", True) else None)
+                    df_sig = python_frame(strategy, df, weekly, atrs)
+                    if not df_sig.index.equals(df.index):
+                        df_sig = df_sig.loc[df_sig.index <= cutoff]
+                    if df_sig.empty:
+                        continue
+                    if self.replay_backend == "rust" and strat_name in DAILY_RULES:
+                        action_state = latest_action(strategy, df_sig, backend="rust")
+                    elif self.replay_cache is None:
+                        action_state = latest_action(strategy, df_sig)
+                    else:
+                        action_state = self.replay_cache.latest(("signals", symbol, strat_name), strategy, df_sig)
+            except ReplayError:
+                raise
             except Exception:
                 logger.exception("策略计算失败: %s %s", symbol, strat_name)
                 continue
 
             last_idx = -1
-            signal = int(df_sig["Signal"].iloc[last_idx])
+            signal = batch.signals[-1] if batch else int(df_sig["Signal"].iloc[last_idx])
             price = float(df_sig["Close"].iloc[last_idx])
-            atr = float(df_sig["ATR"].iloc[last_idx]) if "ATR" in df_sig.columns else 0
+            if batch:
+                atr = batch.columns["ATR"][-1]
+            else:
+                atr = float(df_sig["ATR"].iloc[last_idx]) if "ATR" in df_sig.columns else 0
 
             indicators: Dict[str, float] = {}
-            for col in df_sig.columns:
+            extra = batch.columns if batch else {}
+            for col in dict.fromkeys([*df_sig.columns, *extra]):
                 if col not in ("Open", "High", "Low", "Close", "Volume", "Signal"):
-                    val = df_sig[col].iloc[last_idx]
+                    val = extra[col][-1] if col in extra else df_sig[col].iloc[last_idx]
                     if isinstance(val, (float, int)) and not pd.isna(val):
                         indicators[col] = round(float(val), 4)
 

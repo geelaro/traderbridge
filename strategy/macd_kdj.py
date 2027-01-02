@@ -131,7 +131,8 @@ class MACDKDJStrategy(ChandelierTrailingExit, BaseStrategy):
 
     # -- indicators -----------------------------------------------------------
 
-    def calculate_indicators(self, df: pd.DataFrame, df_weekly: pd.DataFrame = None) -> pd.DataFrame:
+    def calculate_indicators(self, df: pd.DataFrame, df_weekly: pd.DataFrame = None,
+                             *, _atr=None) -> pd.DataFrame:
         p = self.params
         if p.freq == "W":
             if df_weekly is not None and not df_weekly.empty:
@@ -162,7 +163,7 @@ class MACDKDJStrategy(ChandelierTrailingExit, BaseStrategy):
         df = df.copy()
         df = compute_macd(df, p.macd_fast, p.macd_slow, p.macd_signal)
         df = compute_kdj(df, p.kdj_n, p.kdj_k, p.kdj_d)
-        df["ATR"] = compute_atr(df, p.atr_period)
+        df["ATR"] = compute_atr(df, p.atr_period) if _atr is None else _atr
 
         df["Signal"] = 0
         golden_kdj = kdj_cross_up(df)
